@@ -20,6 +20,12 @@ const FOCUSABLE_SELECTOR = [
   ".pd-btn-secondary",
   ".back-pill",
   ".dock-btn",
+  "#btn-devices",
+  ".device-row",
+  ".device-transfer-btn",
+  ".devices-mini-btn",
+  "#btn-remote-transfer-here",
+  "#btn-remote-disconnect",
   "#btn-like",
   ".island-more-btn",
   ".popover-item",
@@ -155,6 +161,11 @@ function getScopedCandidates() {
   const morePopover = document.getElementById("more-popover");
   if (morePopover && !morePopover.hidden) {
     return Array.from(morePopover.querySelectorAll(FOCUSABLE_SELECTOR)).filter(isElementVisible);
+  }
+
+  const devicesPopover = document.getElementById("devices-popover");
+  if (devicesPopover && !devicesPopover.hidden) {
+    return Array.from(devicesPopover.querySelectorAll(FOCUSABLE_SELECTOR)).filter(isElementVisible);
   }
 
   const searchResults = document.getElementById("search-results");

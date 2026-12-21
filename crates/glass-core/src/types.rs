@@ -230,3 +230,149 @@ pub struct SmartRadioRequest {
     #[serde(default)]
     pub limit: Option<usize>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceInfo {
+    pub device_id: String,
+    pub name: String,
+    pub device_type: String,
+    pub ip: String,
+    pub port: u16,
+    pub is_playing: bool,
+    pub now_playing_title: String,
+    pub now_playing_artist: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerDevice {
+    pub device_id: String,
+    pub name: String,
+    pub device_type: String,
+    pub ip: String,
+    pub port: u16,
+    pub is_playing: bool,
+    pub now_playing_title: String,
+    pub now_playing_artist: String,
+    pub manual: bool,
+    pub last_seen_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceIdentityUpdate {
+    pub name: Option<String>,
+    pub device_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualPeerRequest {
+    pub host: String,
+    #[serde(default)]
+    pub port: Option<u16>,
+}
+
+fn default_queue_mode() -> String {
+    "radio".to_string()
+}
+
+fn default_repeat() -> String {
+    "off".to_string()
+}
+
+fn default_quality() -> String {
+    "high".to_string()
+}
+
+fn default_volume() -> f64 {
+    0.85
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybackSnapshot {
+    #[serde(default)]
+    pub queue: Vec<Track>,
+    #[serde(default = "default_active_index")]
+    pub active_index: i32,
+    #[serde(default)]
+    pub is_playing: bool,
+    #[serde(default)]
+    pub current_time: f64,
+    #[serde(default)]
+    pub duration: f64,
+    #[serde(default = "default_volume")]
+    pub volume: f64,
+    #[serde(default)]
+    pub shuffle: bool,
+    #[serde(default = "default_repeat")]
+    pub repeat: String,
+    #[serde(default = "default_quality")]
+    pub quality: String,
+    #[serde(default = "default_queue_mode")]
+    pub queue_mode: String,
+    #[serde(default)]
+    pub updated_at_ms: u64,
+}
+
+fn default_active_index() -> i32 {
+    -1
+}
+
+impl Default for PlaybackSnapshot {
+    fn default() -> Self {
+        Self {
+            queue: Vec::new(),
+            active_index: -1,
+            is_playing: false,
+            current_time: 0.0,
+            duration: 0.0,
+            volume: 0.85,
+            shuffle: false,
+            repeat: "off".to_string(),
+            quality: "high".to_string(),
+            queue_mode: "radio".to_string(),
+            updated_at_ms: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteCommand {
+    pub action: String,
+    #[serde(default)]
+    pub position: Option<f64>,
+    #[serde(default)]
+    pub volume: Option<f64>,
+    #[serde(default)]
+    pub index: Option<i32>,
+    #[serde(default)]
+    pub from_index: Option<usize>,
+    #[serde(default)]
+    pub to_index: Option<usize>,
+    #[serde(default)]
+    pub track: Option<Track>,
+    #[serde(default)]
+    pub tracks: Option<Vec<Track>>,
+    #[serde(default)]
+    pub start_index: Option<usize>,
+    #[serde(default)]
+    pub shuffle_start: Option<bool>,
+    #[serde(default)]
+    pub shuffle: Option<bool>,
+    #[serde(default)]
+    pub repeat: Option<String>,
+    #[serde(default)]
+    pub quality: Option<String>,
+    #[serde(default)]
+    pub snapshot: Option<PlaybackSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferRequest {
+    pub target_peer_id: String,
+}

@@ -27,7 +27,13 @@ def patch_manifest(manifest_path: Path) -> None:
     existing_perms = {
         el.get(a("name")) for el in root.findall("uses-permission")
     }
-    for perm in ("android.permission.INTERNET", "android.permission.WAKE_LOCK"):
+    for perm in (
+        "android.permission.INTERNET",
+        "android.permission.WAKE_LOCK",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+    ):
         if perm not in existing_perms:
             el = ET.Element("uses-permission")
             el.set(a("name"), perm)

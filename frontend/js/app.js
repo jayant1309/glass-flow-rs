@@ -36,6 +36,18 @@ import {
   toggleLikeTrack,
   toggleStarterSeed,
 } from "./taste.js";
+import {
+  addManualPeer,
+  fetchPeers,
+  fetchRemoteState,
+  getSavedDeviceName,
+  pushLocalState,
+  saveDeviceName,
+  sendRemoteCommand,
+  subscribeConnectEvents,
+  transferPlaybackTo,
+  updateDeviceIdentity,
+} from "./connect.js";
 import { detectPlatform, initTvAndMobileNav } from "./tvNav.js";
 
 const STORAGE_KEY = "glass_player_v2";
@@ -74,6 +86,14 @@ const state = {
   homeTasteDirty: false,
   homeListenChanges: 0,
   tasteTunerDismissed: false,
+  devicesOpen: false,
+  selfDevice: null,
+  peers: [],
+  remotePeer: null,
+  remoteSnapshot: null,
+  remoteSnapshotReceivedAt: 0,
+  remoteLastTrackKey: "",
+  remoteQueueSig: "",
 };
 
 const dom = {
@@ -193,6 +213,24 @@ const dom = {
   btnLyrics: document.getElementById("btn-lyrics"),
   btnQueue: document.getElementById("btn-queue"),
 
+  remoteBanner: document.getElementById("remote-banner"),
+  remoteBannerText: document.getElementById("remote-banner-text"),
+  btnRemoteTransferHere: document.getElementById("btn-remote-transfer-here"),
+  btnRemoteDisconnect: document.getElementById("btn-remote-disconnect"),
+
+  devicesAnchor: document.getElementById("devices-anchor"),
+  btnDevices: document.getElementById("btn-devices"),
+  devicesPopover: document.getElementById("devices-popover"),
+  devicesSelfIp: document.getElementById("devices-self-ip"),
+  devicesSelfRow: document.getElementById("devices-self-row"),
+  devicesSelfName: document.getElementById("devices-self-name"),
+  devicesSelfStatus: document.getElementById("devices-self-status"),
+  devicesSelfPill: document.getElementById("devices-self-pill"),
+  btnDeviceRename: document.getElementById("btn-device-rename"),
+  devicesPeerList: document.getElementById("devices-peer-list"),
+  devicesManualForm: document.getElementById("devices-manual-form"),
+  devicesManualIp: document.getElementById("devices-manual-ip"),
+
   volumeAnchor: document.getElementById("volume-anchor"),
   btnVolume: document.getElementById("btn-volume"),
   volumePopover: document.getElementById("volume-popover"),
@@ -220,6 +258,11 @@ let scrubPreviewFrac = 0;
 let visualRafId = null;
 let playRequestSeq = 0;
 const preparedKeys = new Set();
+let remotePollTimer = null;
+let remotePollFailures = 0;
+let peerRefreshTimer = null;
+let lastStatePushAt = 0;
+let savedLocalQueueBeforeRemote = null;
 
 // Implicit listen telemetry (counts actual played seconds, never paused time)
 let activeListenTrack = null;
@@ -266,13 +309,19 @@ function flushListenTelemetry(manualSkip = false) {
 
 const audio = new AudioEngine(dom.audioEl, {
   onPlayState: (playing) => {
-    dom.btnPlay.classList.toggle("is-playing", playing);
+    if (!state.remotePeer) {
+      dom.btnPlay.classList.toggle("is-playing", playing);
+      publishLocalState(true);
+    }
   },
   onVisualWake: () => ensureVisualLoop(),
   onLoading: (loading) => {
-    dom.btnPlay.classList.toggle("is-loading", loading);
+    if (!state.remotePeer) {
+      dom.btnPlay.classList.toggle("is-loading", loading);
+    }
   },
   onTimeUpdate: ({ currentTime, duration }) => {
+    if (state.remotePeer) return;
     if (!audio.el.paused && activeListenTrack) {
       const delta = currentTime - lastAudioTimeSec;
       if (delta > 0 && delta < 3.0) {
@@ -290,11 +339,15 @@ const audio = new AudioEngine(dom.audioEl, {
       updateScrubberVisual(frac, currentTime, effectiveDur);
     }
     lyricsView.syncTime(currentTime);
+    publishLocalState(false);
   },
   onProgress: (bufferedFrac) => {
-    dom.scrubberBuffered.style.width = `${(bufferedFrac * 100).toFixed(2)}%`;
+    if (!state.remotePeer) {
+      dom.scrubberBuffered.style.width = `${(bufferedFrac * 100).toFixed(2)}%`;
+    }
   },
   onEnded: () => {
+    if (state.remotePeer) return;
     flushListenTelemetry(false);
     handleTrackEnded();
   },
@@ -303,9 +356,17 @@ const audio = new AudioEngine(dom.audioEl, {
 
 const carousel = new CoverFlowCarousel(dom.carouselStage, dom.carouselViewport, {
   onSelectTrack: (idx) => {
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "playIndex", index: idx });
+      return;
+    }
     playTrackAt(idx, true);
   },
   onTogglePlay: () => {
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "toggle" });
+      return;
+    }
     if (!getActiveTrack()) return;
     if (!audio.el.src) {
       playTrackAt(state.activeIndex, true);
@@ -317,10 +378,15 @@ const carousel = new CoverFlowCarousel(dom.carouselStage, dom.carouselViewport, 
 
 const lyricsView = new LyricsView(dom.lyricsScroll, dom.lyricsBadge, dom.lyricsResync, {
   onSeek: (sec) => {
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "seek", position: sec });
+      return;
+    }
     audio.seek(sec);
     if (audio.el.paused && getActiveTrack()) {
       audio.play();
     }
+    publishLocalState(true);
   },
 });
 
@@ -508,6 +574,7 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0) {
   updateAmbientBackdrop(track.thumbnail, track.thumbnailFallback);
   renderQueueDrawer();
   saveState();
+  publishLocalState(true);
 
   if (resumeTime <= 0) {
     loadLyricsForTrack(track);
@@ -632,11 +699,16 @@ function scheduleNeighborPrefetch() {
 
 function setQuality(nextQuality) {
   if (!["low", "medium", "high"].includes(nextQuality)) return;
+  if (state.remotePeer) {
+    dispatchRemoteCommand({ action: "setQuality", quality: nextQuality });
+    return;
+  }
   if (state.quality === nextQuality) return;
 
   state.quality = nextQuality;
   updateQualityUI();
   saveState();
+  publishLocalState(true);
 
   const active = getActiveTrack();
   if (active && audio.el.src) {
@@ -817,6 +889,10 @@ function handleTrackEnded() {
 }
 
 function playNext(fromAutoEnd = false) {
+  if (state.remotePeer) {
+    dispatchRemoteCommand({ action: "next" });
+    return;
+  }
   if (!state.queue.length) return;
 
   if (state.shuffle && state.queue.length > 1) {
@@ -836,6 +912,10 @@ function playNext(fromAutoEnd = false) {
 }
 
 function playPrev() {
+  if (state.remotePeer) {
+    dispatchRemoteCommand({ action: "prev" });
+    return;
+  }
   if (!state.queue.length) return;
   if (audio.currentTime > 3.5) {
     audio.seek(0);
@@ -852,6 +932,12 @@ function playPrev() {
 
 function startSmartQueueForTrack(clickedTrack, switchToPlayer = true) {
   if (!clickedTrack || !clickedTrack.title) return;
+  if (state.remotePeer) {
+    dispatchRemoteCommand({ action: "playTrack", track: { ...clickedTrack } });
+    if (switchToPlayer) setView("player");
+    closeSearch();
+    return;
+  }
 
   const clickedKey = trackNormKey(clickedTrack);
   const leftHistory = [];
@@ -883,6 +969,16 @@ function startSmartQueueForTrack(clickedTrack, switchToPlayer = true) {
 
 function startPlaylistPlayback(tracks, startIndex = 0, shuffleStart = false) {
   if (!tracks || !tracks.length) return;
+  if (state.remotePeer) {
+    dispatchRemoteCommand({
+      action: "playPlaylist",
+      tracks: tracks.slice(0, 60).map((t) => ({ ...t })),
+      startIndex,
+      shuffleStart,
+    });
+    setView("player");
+    return;
+  }
   let ordered = tracks.map((t) => ({ ...t, _auto: false }));
   let targetIdx = startIndex;
 
@@ -905,6 +1001,11 @@ function startPlaylistPlayback(tracks, startIndex = 0, shuffleStart = false) {
 
 function addTrackToQueue(track) {
   if (!track || !track.title) return false;
+  if (state.remotePeer) {
+    dispatchRemoteCommand({ action: "addToQueue", track: { ...track } });
+    showToast(`Added "${track.title}" to ${state.remotePeer.name}`);
+    return true;
+  }
   const k = trackNormKey(track);
   if (state.queue.some((t) => trackNormKey(t) === k)) {
     showToast("Already in queue");
@@ -1614,6 +1715,10 @@ function createQueueRow(track, idx, isActive, draggable) {
   }
 
   row.addEventListener("click", () => {
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "playIndex", index: idx });
+      return;
+    }
     if (idx !== state.activeIndex || audio.el.paused) {
       playTrackAt(idx, true);
     }
@@ -1623,6 +1728,10 @@ function createQueueRow(track, idx, isActive, draggable) {
 }
 
 function reorderQueue(fromIdx, toIdx) {
+  if (state.remotePeer) {
+    dispatchRemoteCommand({ action: "reorderQueue", fromIndex: fromIdx, toIndex: toIdx });
+    return;
+  }
   const activeTrack = getActiveTrack();
   const [moved] = state.queue.splice(fromIdx, 1);
   state.queue.splice(toIdx, 0, moved);
@@ -1632,10 +1741,15 @@ function reorderQueue(fromIdx, toIdx) {
   carousel.syncTracksInPlace(state.queue, state.activeIndex);
   renderQueueDrawer();
   saveState();
+  publishLocalState(true);
   scheduleNeighborPrefetch();
 }
 
 function removeFromQueue(idx) {
+  if (state.remotePeer) {
+    dispatchRemoteCommand({ action: "removeFromQueue", index: idx });
+    return;
+  }
   const wasActive = idx === state.activeIndex;
   state.queue.splice(idx, 1);
 
@@ -1719,13 +1833,30 @@ function setMoreOpen(open) {
   state.moreOpen = open;
   dom.morePopover.hidden = !open;
   dom.btnMore.setAttribute("aria-expanded", String(open));
-  if (open) setVolumeOpen(false);
+  if (open) {
+    setVolumeOpen(false);
+    setDevicesOpen(false);
+  }
 }
 
 function setVolumeOpen(open) {
   state.volumeOpen = open;
   dom.volumePopover.hidden = !open;
-  if (open) setMoreOpen(false);
+  if (open) {
+    setMoreOpen(false);
+    setDevicesOpen(false);
+  }
+}
+
+function setDevicesOpen(open) {
+  state.devicesOpen = open;
+  dom.devicesPopover.hidden = !open;
+  dom.btnDevices.setAttribute("aria-expanded", String(open));
+  if (open) {
+    setMoreOpen(false);
+    setVolumeOpen(false);
+    refreshPeersList();
+  }
 }
 
 function updateModePills() {
@@ -1756,9 +1887,14 @@ function setVolume(vol) {
   const clamped = Math.max(0, Math.min(1, vol));
   state.volume = clamped;
   if (clamped > 0.02) state.lastNonZeroVolume = clamped;
-  audio.setVolume(clamped);
   updateVolumeVisual(clamped);
+  if (state.remotePeer) {
+    dispatchRemoteCommand({ action: "setVolume", volume: clamped });
+    return;
+  }
+  audio.setVolume(clamped);
   saveState();
+  publishLocalState(true);
 }
 
 /* ==========================================================================
@@ -1819,10 +1955,18 @@ function bindScrubber() {
     } catch {
       // Ignore
     }
-    const dur = audio.duration || getActiveTrack()?.duration || 0;
+    const dur =
+      (state.remotePeer ? state.remoteSnapshot?.duration : audio.duration) ||
+      getActiveTrack()?.duration ||
+      0;
     if (dur > 0) {
-      audio.seek(scrubPreviewFrac * dur);
-      lyricsView.syncTime(scrubPreviewFrac * dur, true);
+      if (state.remotePeer) {
+        dispatchRemoteCommand({ action: "seek", position: scrubPreviewFrac * dur });
+      } else {
+        audio.seek(scrubPreviewFrac * dur);
+        lyricsView.syncTime(scrubPreviewFrac * dur, true);
+        publishLocalState(true);
+      }
     }
   };
 
@@ -1872,22 +2016,474 @@ function bindVolumeSlider() {
 function ensureVisualLoop() {
   if (visualRafId !== null) return;
   const tick = (now) => {
-    const bars = audio.getEqualizerBars(now);
-    for (let i = 0; i < dom.eqBars.length; i++) {
-      dom.eqBars[i].style.transform = `scaleY(${bars[i].toFixed(3)})`;
+    const remotePlaying = Boolean(state.remotePeer && state.remoteSnapshot?.isPlaying);
+
+    if (remotePlaying) {
+      const snap = state.remoteSnapshot;
+      const elapsed = Math.max(0, (performance.now() - state.remoteSnapshotReceivedAt) / 1000);
+      const dur = snap.duration || getActiveTrack()?.duration || 0;
+      const t = dur > 0 ? Math.min(dur, (snap.currentTime || 0) + elapsed) : (snap.currentTime || 0) + elapsed;
+      if (!isScrubbing) {
+        const frac = dur > 0 ? Math.max(0, Math.min(1, t / dur)) : 0;
+        updateScrubberVisual(frac, t, dur);
+      }
+      if (state.lyricsOpen) {
+        lyricsView.syncTime(t);
+      }
+      for (let i = 0; i < dom.eqBars.length; i++) {
+        const h = 0.28 + 0.52 * (0.5 + 0.5 * Math.sin(now * 0.006 + i * 1.15));
+        dom.eqBars[i].style.transform = `scaleY(${h.toFixed(3)})`;
+      }
+    } else {
+      const bars = audio.getEqualizerBars(now);
+      for (let i = 0; i < dom.eqBars.length; i++) {
+        dom.eqBars[i].style.transform = `scaleY(${bars[i].toFixed(3)})`;
+      }
+      if (state.lyricsOpen && audio.isPlaying) {
+        lyricsView.syncTime(audio.currentTime);
+      }
     }
 
-    if (state.lyricsOpen && audio.isPlaying) {
-      lyricsView.syncTime(audio.currentTime);
-    }
-
-    if (audio.needsVisualFrame() || (state.lyricsOpen && audio.isPlaying)) {
+    if (
+      remotePlaying ||
+      audio.needsVisualFrame() ||
+      (state.lyricsOpen && audio.isPlaying)
+    ) {
       visualRafId = requestAnimationFrame(tick);
     } else {
       visualRafId = null;
     }
   };
   visualRafId = requestAnimationFrame(tick);
+}
+
+/* ==========================================================================
+   Glass Connect — Multi-Device Wi-Fi Remote Control & Handoff
+   ========================================================================== */
+
+function buildLocalSnapshot() {
+  return {
+    queue: state.queue.slice(0, 60).map((t) => ({
+      id: t.id || null,
+      spotifyId: t.spotifyId || null,
+      title: t.title || "",
+      artist: t.artist || "",
+      duration: Math.round(t.duration || 0),
+      thumbnail: t.thumbnail || "",
+      thumbnailFallback: t.thumbnailFallback || "",
+      artHydrated: Boolean(t.artHydrated),
+      source: t.source || "youtube",
+    })),
+    activeIndex: state.activeIndex,
+    isPlaying: !audio.el.paused && Boolean(audio.el.src),
+    currentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+    duration: Number.isFinite(audio.duration) ? audio.duration : getActiveTrack()?.duration || 0,
+    volume: state.volume,
+    shuffle: state.shuffle,
+    repeat: state.repeat,
+    quality: state.quality,
+    queueMode: state.queueMode,
+  };
+}
+
+function publishLocalState(force = false) {
+  if (state.remotePeer) return;
+  const now = performance.now();
+  if (!force && now - lastStatePushAt < 1200) return;
+  lastStatePushAt = now;
+  pushLocalState(buildLocalSnapshot());
+}
+
+async function dispatchRemoteCommand(cmd) {
+  if (!state.remotePeer) return;
+  try {
+    await sendRemoteCommand(state.remotePeer.deviceId, cmd);
+    setTimeout(() => pollRemoteStateOnce(), 140);
+  } catch {
+    showToast(`Could not reach ${state.remotePeer.name}`);
+  }
+}
+
+function applyRemoteSnapshot(snap) {
+  if (!snap || !state.remotePeer) return;
+  state.remoteSnapshot = snap;
+  state.remoteSnapshotReceivedAt = performance.now();
+
+  const newQueue = Array.isArray(snap.queue) ? snap.queue : [];
+  const newIdx = Number.isInteger(snap.activeIndex) ? snap.activeIndex : -1;
+  const sig = `${newIdx}|${newQueue.map((t) => `${t.id || ""}:${t.title || ""}`).join(",")}`;
+
+  if (sig !== state.remoteQueueSig) {
+    state.remoteQueueSig = sig;
+    state.queue = newQueue;
+    state.activeIndex = newIdx;
+    state.queueMode = snap.queueMode || "radio";
+    updatePlayerEmptyHint();
+    carousel.setTracks(state.queue, Math.max(0, state.activeIndex), false);
+    renderQueueDrawer();
+  }
+
+  const active = getActiveTrack();
+  const trackKey = active ? trackNormKey(active) : "";
+  if (trackKey !== state.remoteLastTrackKey) {
+    state.remoteLastTrackKey = trackKey;
+    if (active) {
+      state.hasPlayedSession = true;
+      updateDockTrack(active);
+      updateAmbientBackdrop(active.thumbnail, active.thumbnailFallback);
+      loadLyricsForTrack(active);
+    } else {
+      updateDockTrack(null);
+    }
+  }
+
+  dom.btnPlay.classList.toggle("is-playing", Boolean(snap.isPlaying));
+  dom.btnPlay.classList.remove("is-loading");
+
+  if (typeof snap.volume === "number" && Math.abs(snap.volume - state.volume) > 0.01) {
+    state.volume = snap.volume;
+    updateVolumeVisual(state.volume);
+  }
+  if (typeof snap.shuffle === "boolean") state.shuffle = snap.shuffle;
+  if (snap.repeat) state.repeat = snap.repeat;
+  if (snap.quality) state.quality = snap.quality;
+  updateModePills();
+  updateQualityUI();
+
+  const dur = snap.duration || active?.duration || 0;
+  const t = snap.currentTime || 0;
+  if (!isScrubbing) {
+    const frac = dur > 0 ? Math.max(0, Math.min(1, t / dur)) : 0;
+    updateScrubberVisual(frac, t, dur);
+  }
+  if (state.lyricsOpen) {
+    lyricsView.syncTime(t);
+  }
+  if (snap.isPlaying) {
+    ensureVisualLoop();
+  }
+}
+
+async function pollRemoteStateOnce() {
+  if (!state.remotePeer) return;
+  try {
+    const snap = await fetchRemoteState(state.remotePeer.deviceId);
+    remotePollFailures = 0;
+    applyRemoteSnapshot(snap);
+  } catch {
+    remotePollFailures += 1;
+    if (remotePollFailures >= 4) {
+      const name = state.remotePeer?.name || "device";
+      disconnectRemote(false);
+      showToast(`Disconnected from ${name}`);
+    }
+  }
+}
+
+function connectToPeer(peer) {
+  if (!peer) return;
+  if (!state.remotePeer) {
+    savedLocalQueueBeforeRemote = {
+      queue: state.queue.slice(),
+      activeIndex: state.activeIndex,
+      queueMode: state.queueMode,
+    };
+  }
+  audio.pause();
+  state.remotePeer = peer;
+  state.remoteSnapshot = null;
+  state.remoteLastTrackKey = "";
+  state.remoteQueueSig = "";
+  remotePollFailures = 0;
+
+  dom.remoteBanner.hidden = false;
+  dom.remoteBannerText.textContent = `Controlling ${peer.name}`;
+  dom.btnDevices.classList.add("is-remote-active");
+  setDevicesOpen(false);
+  renderDevicesList();
+
+  clearInterval(remotePollTimer);
+  pollRemoteStateOnce();
+  remotePollTimer = setInterval(pollRemoteStateOnce, 650);
+  showToast(`Controlling ${peer.name}`);
+}
+
+function disconnectRemote(restoreLocal = true) {
+  if (!state.remotePeer) return;
+  clearInterval(remotePollTimer);
+  remotePollTimer = null;
+  state.remotePeer = null;
+  state.remoteSnapshot = null;
+  state.remoteLastTrackKey = "";
+  state.remoteQueueSig = "";
+
+  dom.remoteBanner.hidden = true;
+  dom.btnDevices.classList.remove("is-remote-active");
+
+  if (restoreLocal && savedLocalQueueBeforeRemote) {
+    state.queue = savedLocalQueueBeforeRemote.queue;
+    state.activeIndex = savedLocalQueueBeforeRemote.activeIndex;
+    state.queueMode = savedLocalQueueBeforeRemote.queueMode;
+    savedLocalQueueBeforeRemote = null;
+    carousel.setTracks(state.queue, Math.max(0, state.activeIndex), true);
+    updateDockTrack(getActiveTrack());
+    renderQueueDrawer();
+    dom.btnPlay.classList.toggle("is-playing", !audio.el.paused && Boolean(audio.el.src));
+  }
+  renderDevicesList();
+  publishLocalState(true);
+}
+
+async function transferPlaybackHere() {
+  if (!state.remotePeer) return;
+  const peer = state.remotePeer;
+  try {
+    const snap = await fetchRemoteState(peer.deviceId);
+    await sendRemoteCommand(peer.deviceId, { action: "pause" }).catch(() => {});
+    savedLocalQueueBeforeRemote = null;
+    disconnectRemote(false);
+    handleIncomingCommand({ action: "transferIn", snapshot: snap });
+    showToast("Playing on this device");
+  } catch {
+    showToast(`Could not transfer from ${peer.name}`);
+  }
+}
+
+async function transferPlaybackToPeer(peer) {
+  if (!peer) return;
+  try {
+    if (state.remotePeer) {
+      const snap = await fetchRemoteState(state.remotePeer.deviceId);
+      await sendRemoteCommand(peer.deviceId, { action: "transferIn", snapshot: snap });
+      await sendRemoteCommand(state.remotePeer.deviceId, { action: "pause" }).catch(() => {});
+    } else {
+      publishLocalState(true);
+      await transferPlaybackTo(peer.deviceId);
+    }
+    connectToPeer(peer);
+    showToast(`Transferred playback to ${peer.name}`);
+  } catch (err) {
+    showToast(err.message || `Transfer to ${peer.name} failed`);
+  }
+}
+
+function handleIncomingCommand(cmd) {
+  if (!cmd || !cmd.action) return;
+
+  if (state.remotePeer) {
+    savedLocalQueueBeforeRemote = null;
+    disconnectRemote(false);
+  }
+
+  switch (cmd.action) {
+    case "play":
+      if (audio.el.src) audio.play();
+      else if (state.queue.length > 0) playTrackAt(Math.max(0, state.activeIndex), true);
+      break;
+    case "pause":
+      audio.pause();
+      break;
+    case "toggle":
+      if (!audio.el.src && state.queue.length > 0) {
+        playTrackAt(Math.max(0, state.activeIndex), true);
+      } else {
+        audio.togglePlay();
+      }
+      break;
+    case "next":
+      playNext(false);
+      break;
+    case "prev":
+      playPrev();
+      break;
+    case "seek":
+      if (typeof cmd.position === "number") {
+        audio.seek(Math.max(0, cmd.position));
+        lyricsView.syncTime(Math.max(0, cmd.position), true);
+      }
+      break;
+    case "setVolume":
+      if (typeof cmd.volume === "number") setVolume(cmd.volume);
+      break;
+    case "playIndex":
+      if (Number.isInteger(cmd.index)) playTrackAt(cmd.index, true);
+      break;
+    case "playTrack":
+      if (cmd.track) startSmartQueueForTrack(cmd.track, true);
+      break;
+    case "playPlaylist":
+      if (Array.isArray(cmd.tracks) && cmd.tracks.length) {
+        startPlaylistPlayback(cmd.tracks, cmd.startIndex || 0, Boolean(cmd.shuffleStart));
+      }
+      break;
+    case "addToQueue":
+      if (cmd.track) addTrackToQueue(cmd.track);
+      break;
+    case "removeFromQueue":
+      if (Number.isInteger(cmd.index)) removeFromQueue(cmd.index);
+      break;
+    case "reorderQueue":
+      if (Number.isInteger(cmd.fromIndex) && Number.isInteger(cmd.toIndex)) {
+        reorderQueue(cmd.fromIndex, cmd.toIndex);
+      }
+      break;
+    case "setShuffle":
+      state.shuffle = typeof cmd.shuffle === "boolean" ? cmd.shuffle : !state.shuffle;
+      updateModePills();
+      saveState();
+      break;
+    case "setRepeat":
+      if (["off", "all", "one"].includes(cmd.repeat)) {
+        state.repeat = cmd.repeat;
+      } else {
+        const order = ["off", "all", "one"];
+        state.repeat = order[(order.indexOf(state.repeat) + 1) % order.length];
+      }
+      updateModePills();
+      saveState();
+      break;
+    case "setQuality":
+      if (cmd.quality) setQuality(cmd.quality);
+      break;
+    case "toggleLike":
+      dom.btnLike.click();
+      break;
+    case "dislike":
+      dom.menuDislike.click();
+      break;
+    case "refreshRadio":
+      if (getActiveTrack()) {
+        state.queueMode = "radio";
+        rebuildRadioTail(getActiveTrack());
+      }
+      break;
+    case "transferIn": {
+      const snap = cmd.snapshot;
+      if (!snap || !Array.isArray(snap.queue) || !snap.queue.length) break;
+      state.queue = snap.queue.map((t) => ({ ...t }));
+      state.activeIndex = Math.max(0, Math.min(snap.activeIndex ?? 0, state.queue.length - 1));
+      state.queueMode = snap.queueMode || "radio";
+      if (typeof snap.shuffle === "boolean") state.shuffle = snap.shuffle;
+      if (["off", "all", "one"].includes(snap.repeat)) state.repeat = snap.repeat;
+      if (["low", "medium", "high"].includes(snap.quality)) state.quality = snap.quality;
+      updateModePills();
+      updateQualityUI();
+      carousel.setTracks(state.queue, state.activeIndex, true);
+      setView("player");
+      playTrackAt(state.activeIndex, snap.isPlaying !== false, Math.max(0, snap.currentTime || 0));
+      break;
+    }
+    default:
+      break;
+  }
+  publishLocalState(true);
+}
+
+function deviceTypeBadge(type) {
+  switch (type) {
+    case "tv":
+      return "TV";
+    case "mobile":
+    case "android":
+      return "Phone";
+    case "windows":
+      return "Windows";
+    case "macos":
+      return "Mac";
+    default:
+      return "Device";
+  }
+}
+
+function renderDevicesList() {
+  const selfInfo = state.selfDevice;
+  if (selfInfo) {
+    dom.devicesSelfName.textContent = selfInfo.name || "This Device";
+    dom.devicesSelfIp.textContent = `Wi-Fi IP: ${selfInfo.ip}:${selfInfo.port}`;
+  }
+
+  const isLocalActive = !state.remotePeer;
+  dom.devicesSelfRow.classList.toggle("is-active", isLocalActive);
+  dom.devicesSelfStatus.textContent = isLocalActive
+    ? "Playing locally"
+    : "Tap to switch back to this device";
+  dom.devicesSelfPill.textContent = isLocalActive ? "Active" : "Play Here";
+  dom.devicesSelfPill.classList.toggle("is-active", isLocalActive);
+
+  dom.btnDevices.classList.toggle("has-peers", state.peers.length > 0);
+  dom.devicesPeerList.innerHTML = "";
+
+  if (!state.peers.length) {
+    dom.devicesPeerList.innerHTML = `<div class="devices-empty">No other Glass Flow devices found yet.<br/>Open Glass Flow on another device on the same Wi-Fi, or add its IP below.</div>`;
+    return;
+  }
+
+  const frag = document.createDocumentFragment();
+  state.peers.forEach((peer) => {
+    const isSelected = state.remotePeer?.deviceId === peer.deviceId;
+    const row = document.createElement("div");
+    row.className = `device-row${isSelected ? " is-active" : ""}`;
+    row.tabIndex = 0;
+
+    const meta = document.createElement("div");
+    meta.className = "device-row-meta";
+    const nameEl = document.createElement("div");
+    nameEl.className = "device-row-name";
+    nameEl.textContent = `${peer.name} (${deviceTypeBadge(peer.deviceType)})`;
+    const subEl = document.createElement("div");
+    subEl.className = "device-row-sub";
+    subEl.textContent = peer.isPlaying && peer.nowPlayingTitle
+      ? `Playing · ${peer.nowPlayingTitle}`
+      : `Ready · ${peer.ip}`;
+    meta.appendChild(nameEl);
+    meta.appendChild(subEl);
+
+    const actions = document.createElement("div");
+    actions.className = "device-row-actions";
+
+    if (isSelected) {
+      const pill = document.createElement("span");
+      pill.className = "device-pill is-active";
+      pill.textContent = "Controlling";
+      actions.appendChild(pill);
+    } else {
+      const transferBtn = document.createElement("button");
+      transferBtn.type = "button";
+      transferBtn.className = "device-transfer-btn";
+      transferBtn.textContent = "Transfer";
+      transferBtn.title = `Send current playback to ${peer.name}`;
+      transferBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        transferPlaybackToPeer(peer);
+      });
+      actions.appendChild(transferBtn);
+    }
+
+    row.addEventListener("click", () => {
+      if (isSelected) {
+        setDevicesOpen(false);
+      } else {
+        connectToPeer(peer);
+      }
+    });
+
+    row.appendChild(meta);
+    row.appendChild(actions);
+    frag.appendChild(row);
+  });
+
+  dom.devicesPeerList.appendChild(frag);
+}
+
+async function refreshPeersList() {
+  try {
+    const data = await fetchPeers();
+    state.selfDevice = data.self || state.selfDevice;
+    state.peers = Array.isArray(data.peers) ? data.peers : [];
+    renderDevicesList();
+  } catch {
+    // Silent background retry
+  }
 }
 
 function bindLiquidGlassSheen() {
@@ -1968,6 +2564,9 @@ function bindUIEvents() {
     const liked = toggleLikeTrack(active);
     updateLikeButton(active);
     state.homeTasteDirty = true;
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "toggleLike" });
+    }
     showToast(liked ? `Liked "${active.title}"` : "Removed like");
   });
 
@@ -1975,6 +2574,12 @@ function bindUIEvents() {
     setMoreOpen(false);
     const active = getActiveTrack();
     if (!active) return;
+    if (state.remotePeer) {
+      dislikeTrack(active);
+      dispatchRemoteCommand({ action: "dislike" });
+      showToast("Got it — playing less like this");
+      return;
+    }
     const dislikedKey = trackNormKey(active);
     dislikeTrack(active);
     resetListenTelemetry(null);
@@ -2110,6 +2715,10 @@ function bindUIEvents() {
 
   // Transport controls
   dom.btnPlay.addEventListener("click", () => {
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "toggle" });
+      return;
+    }
     if (!getActiveTrack()) {
       openSearch();
       return;
@@ -2125,6 +2734,53 @@ function bindUIEvents() {
   dom.btnPrev.addEventListener("click", () => playPrev());
   dom.btnNext.addEventListener("click", () => playNext(false));
 
+  // Glass Connect Devices UI
+  dom.btnDevices.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setDevicesOpen(!state.devicesOpen);
+  });
+
+  dom.devicesSelfRow.addEventListener("click", () => {
+    if (state.remotePeer) {
+      transferPlaybackHere();
+    }
+    setDevicesOpen(false);
+  });
+
+  dom.btnDeviceRename.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const current = state.selfDevice?.name || getSavedDeviceName() || "My Device";
+    const next = window.prompt("Name this device on Wi-Fi:", current);
+    if (next && next.trim()) {
+      saveDeviceName(next.trim());
+      const updated = await updateDeviceIdentity({ name: next.trim() });
+      if (updated) state.selfDevice = updated;
+      renderDevicesList();
+      showToast(`Device renamed to "${next.trim()}"`);
+    }
+  });
+
+  dom.devicesManualForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const host = dom.devicesManualIp.value.trim();
+    if (!host) return;
+    showToast(`Connecting to ${host}...`);
+    try {
+      const peer = await addManualPeer(host);
+      dom.devicesManualIp.value = "";
+      await refreshPeersList();
+      connectToPeer(peer);
+    } catch (err) {
+      showToast(err.message || "Could not connect to that IP");
+    }
+  });
+
+  dom.btnRemoteTransferHere.addEventListener("click", () => transferPlaybackHere());
+  dom.btnRemoteDisconnect.addEventListener("click", () => {
+    disconnectRemote(true);
+    showToast("Switched back to this device");
+  });
+
   // Utility buttons
   dom.btnLyrics.addEventListener("click", () => setLyricsOpen(!state.lyricsOpen));
   dom.btnQueue.addEventListener("click", () => setQueueOpen(!state.queueOpen));
@@ -2133,15 +2789,25 @@ function bindUIEvents() {
   dom.btnQueueRefresh.addEventListener("click", () => {
     const active = getActiveTrack();
     if (!active) return;
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "refreshRadio" });
+      showToast(`Refreshing Up Next on ${state.remotePeer.name}...`);
+      return;
+    }
     state.queueMode = "radio";
     showToast(`Refreshing Up Next for "${active.title}"...`);
     rebuildRadioTail(active);
   });
 
   dom.btnQueueShuffle.addEventListener("click", () => {
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "setShuffle", shuffle: !state.shuffle });
+      return;
+    }
     state.shuffle = !state.shuffle;
     updateModePills();
     saveState();
+    publishLocalState(true);
     showToast(state.shuffle ? "Shuffle On" : "Shuffle Off");
   });
 
@@ -2155,15 +2821,26 @@ function bindUIEvents() {
     setMoreOpen(!state.moreOpen);
   });
   dom.menuShuffle.addEventListener("click", () => {
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "setShuffle", shuffle: !state.shuffle });
+      return;
+    }
     state.shuffle = !state.shuffle;
     updateModePills();
     saveState();
+    publishLocalState(true);
   });
   dom.menuRepeat.addEventListener("click", () => {
     const order = ["off", "all", "one"];
-    state.repeat = order[(order.indexOf(state.repeat) + 1) % order.length];
+    const nextRep = order[(order.indexOf(state.repeat) + 1) % order.length];
+    if (state.remotePeer) {
+      dispatchRemoteCommand({ action: "setRepeat", repeat: nextRep });
+      return;
+    }
+    state.repeat = nextRep;
     updateModePills();
     saveState();
+    publishLocalState(true);
   });
   dom.qualitySegmented.addEventListener("click", (e) => {
     const btn = e.target.closest?.(".quality-seg");
@@ -2227,6 +2904,9 @@ function bindUIEvents() {
     if (state.volumeOpen && !dom.volumeAnchor.contains(e.target)) {
       setVolumeOpen(false);
     }
+    if (state.devicesOpen && !dom.devicesAnchor.contains(e.target)) {
+      setDevicesOpen(false);
+    }
   });
 
   // Keyboard shortcuts
@@ -2244,6 +2924,7 @@ function bindUIEvents() {
       closeSearch();
       setMoreOpen(false);
       setVolumeOpen(false);
+      setDevicesOpen(false);
       if (!dom.spotifyModal.hidden) dom.spotifyModal.hidden = true;
       else if (!dom.playlistDetail.hidden) dom.playlistDetail.hidden = true;
       else if (state.queueOpen) setQueueOpen(false);
@@ -2314,6 +2995,10 @@ function handleBackAction() {
     setVolumeOpen(false);
     return;
   }
+  if (state.devicesOpen) {
+    setDevicesOpen(false);
+    return;
+  }
   if (!dom.searchResults.hidden) {
     closeSearch();
     return;
@@ -2369,6 +3054,30 @@ async function init() {
     updateDockTrack(active);
   }
   renderQueueDrawer();
+
+  // Initialize Glass Connect LAN multi-device discovery & two-way command stream
+  const deviceType = platform.isTv
+    ? "tv"
+    : platform.isMobile
+      ? "mobile"
+      : platform.isWindowsDesktop
+        ? "windows"
+        : platform.isMacDesktop
+          ? "macos"
+          : "desktop";
+  const savedName = getSavedDeviceName();
+  const defaultFriendlyName =
+    savedName || (platform.isTv ? "Fire TV Stick" : platform.isMobile ? "Android Phone" : undefined);
+  updateDeviceIdentity({ name: defaultFriendlyName, deviceType }).then((info) => {
+    if (info) state.selfDevice = info;
+  });
+  subscribeConnectEvents({
+    onCommand: (cmd) => handleIncomingCommand(cmd),
+  });
+  publishLocalState(true);
+  refreshPeersList();
+  clearInterval(peerRefreshTimer);
+  peerRefreshTimer = setInterval(refreshPeersList, 6000);
 
   const cb = await handleSpotifyCallback();
   if (cb.ok) {

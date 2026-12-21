@@ -1,24 +1,31 @@
+use crate::connect::{ConnectEvent, ConnectService};
 use crate::lyrics::LyricsService;
 use crate::recommend::RecommendService;
 use crate::spotify::{extract_spotify_playlist_id, SpotifyService};
-use crate::types::{RecommendHomeRequest, SmartRadioRequest, TasteTrackSeed};
+use crate::types::{
+    DeviceIdentityUpdate, ManualPeerRequest, PlaybackSnapshot, RecommendHomeRequest, RemoteCommand,
+    SmartRadioRequest, TasteTrackSeed, TransferRequest,
+};
 use crate::youtube::{normalize_quality, validate_video_id, YouTubeService};
 use axum::body::Body;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, on, post, MethodFilter};
 use axum::{Json, Router};
 use bytes::Bytes;
-use futures_util::stream::{self, StreamExt};
+use futures_util::stream::{self, Stream, StreamExt};
 use reqwest::Client;
 use rust_embed::RustEmbed;
 use serde::Deserialize;
 use serde_json::json;
+use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
+use tokio::sync::broadcast::error::RecvError;
 
 #[derive(RustEmbed)]
 #[folder = "../../frontend/"]
@@ -30,6 +37,7 @@ pub struct AppState {
     pub lyrics: LyricsService,
     pub youtube: YouTubeService,
     pub recommend: RecommendService,
+    pub connect: Arc<ConnectService>,
 }
 
 impl AppState {
@@ -46,6 +54,7 @@ impl AppState {
             lyrics: LyricsService::new(),
             youtube: YouTubeService::new(),
             recommend: RecommendService::new(),
+            connect: Arc::new(ConnectService::new()),
         })
     }
 }
@@ -67,17 +76,41 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             on(MethodFilter::GET.or(MethodFilter::HEAD), api_stream),
         )
         .route("/api/lyrics", get(api_lyrics))
+        // Glass Connect (LAN multi-device discovery, remote control & handoff)
+        .route("/api/connect/info", get(api_connect_info))
+        .route("/api/connect/identity", post(api_connect_identity))
+        .route("/api/connect/peers", get(api_connect_peers))
+        .route("/api/connect/peers/manual", post(api_connect_manual_peer))
+        .route(
+            "/api/connect/state",
+            get(api_connect_get_state).post(api_connect_post_state),
+        )
+        .route("/api/connect/events", get(api_connect_events))
+        .route("/api/connect/command", post(api_connect_command))
+        .route(
+            "/api/connect/remote/{peer_id}/state",
+            get(api_connect_remote_state),
+        )
+        .route(
+            "/api/connect/remote/{peer_id}/command",
+            post(api_connect_remote_command),
+        )
+        .route("/api/connect/transfer", post(api_connect_transfer))
         .fallback(static_handler)
         .with_state(state)
 }
 
 pub async fn spawn_server(preferred_port: u16) -> Result<SocketAddr, std::io::Error> {
-    let listener = match TcpListener::bind(("127.0.0.1", preferred_port)).await {
+    let listener = match TcpListener::bind(("0.0.0.0", preferred_port)).await {
         Ok(l) => l,
-        Err(_) => TcpListener::bind(("127.0.0.1", 0)).await?,
+        Err(_) => TcpListener::bind(("0.0.0.0", 0)).await?,
     };
     let addr = listener.local_addr()?;
-    let router = build_router(AppState::new());
+    let state = AppState::new();
+    if std::env::var("GLASS_DISABLE_DISCOVERY").as_deref() != Ok("1") {
+        state.connect.clone().start_discovery(addr.port());
+    }
+    let router = build_router(state);
 
     tokio::spawn(async move {
         if let Err(err) = axum::serve(listener, router).await {
@@ -694,6 +727,122 @@ async fn api_lyrics(
         )
         .await;
     Json(res)
+}
+
+async fn api_connect_info(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    Json(state.connect.get_self_info().await)
+}
+
+async fn api_connect_identity(
+    State(state): State<Arc<AppState>>,
+    Json(update): Json<DeviceIdentityUpdate>,
+) -> impl IntoResponse {
+    Json(state.connect.update_identity(update).await)
+}
+
+async fn api_connect_peers(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let (self_info, peers) = state.connect.list_peers().await;
+    Json(json!({ "self": self_info, "peers": peers }))
+}
+
+async fn api_connect_manual_peer(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ManualPeerRequest>,
+) -> Response {
+    let port = req.port.unwrap_or(17420);
+    match state
+        .connect
+        .add_manual_peer(&state.http, &req.host, port)
+        .await
+    {
+        Ok(peer) => Json(peer).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+async fn api_connect_get_state(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    Json(state.connect.get_interpolated_state().await)
+}
+
+async fn api_connect_post_state(
+    State(state): State<Arc<AppState>>,
+    Json(snap): Json<PlaybackSnapshot>,
+) -> impl IntoResponse {
+    state.connect.update_local_state(snap).await;
+    Json(json!({ "ok": true }))
+}
+
+async fn api_connect_command(
+    State(state): State<Arc<AppState>>,
+    Json(cmd): Json<RemoteCommand>,
+) -> impl IntoResponse {
+    state.connect.emit_local_command(cmd);
+    Json(json!({ "ok": true }))
+}
+
+async fn api_connect_events(
+    State(state): State<Arc<AppState>>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let rx = state.connect.subscribe();
+    let ev_stream = stream::unfold(rx, |mut rx| async move {
+        loop {
+            match rx.recv().await {
+                Ok(ConnectEvent::Command(cmd)) => {
+                    if let Ok(data) = serde_json::to_string(&cmd) {
+                        return Some((Ok(Event::default().event("command").data(data)), rx));
+                    }
+                }
+                Ok(ConnectEvent::State(snap)) => {
+                    if let Ok(data) = serde_json::to_string(&snap) {
+                        return Some((Ok(Event::default().event("state").data(data)), rx));
+                    }
+                }
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    Sse::new(ev_stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+}
+
+async fn api_connect_remote_state(
+    State(state): State<Arc<AppState>>,
+    Path(peer_id): Path<String>,
+) -> Response {
+    match state.connect.fetch_remote_state(&state.http, &peer_id).await {
+        Ok(snap) => Json(snap).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+async fn api_connect_remote_command(
+    State(state): State<Arc<AppState>>,
+    Path(peer_id): Path<String>,
+    Json(cmd): Json<RemoteCommand>,
+) -> Response {
+    match state
+        .connect
+        .send_remote_command(&state.http, &peer_id, &cmd)
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+async fn api_connect_transfer(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<TransferRequest>,
+) -> Response {
+    match state
+        .connect
+        .transfer_to_peer(&state.http, &req.target_peer_id)
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
 }
 
 async fn static_handler(uri: Uri) -> Response {

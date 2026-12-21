@@ -340,6 +340,18 @@
     </div>
   </div>
 
+  <!-- Glass Connect Remote Control Banner (visible when controlling another device on Wi-Fi) -->
+  <div id="remote-banner" class="remote-banner liquid-glass" hidden role="status" aria-live="polite">
+    <div class="remote-banner-inner glass-content">
+      <span class="remote-banner-dot" aria-hidden="true"></span>
+      <span id="remote-banner-text" class="remote-banner-text">Controlling Device</span>
+      <div class="remote-banner-actions">
+        <button id="btn-remote-transfer-here" class="remote-banner-btn" type="button">Play Here</button>
+        <button id="btn-remote-disconnect" class="remote-banner-btn is-muted" type="button">Disconnect</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Bottom Floating Liquid Glass Player Dock -->
   <footer id="player-dock" class="player-dock liquid-glass" role="region" aria-label="Audio player controls">
     <div class="glass-sheen" aria-hidden="true"></div>
@@ -487,6 +499,57 @@
             <line x1="9" y1="17" x2="20" y2="17"/>
           </svg>
         </button>
+
+        <!-- Glass Connect Multi-Device Control Popover -->
+        <div class="devices-anchor" id="devices-anchor">
+          <button id="btn-devices" class="dock-btn dock-util-btn" type="button" aria-label="Connect to a device" aria-expanded="false" title="Connect to a device on Wi-Fi">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2.5" y="4.5" width="13" height="9.5" rx="2"/>
+              <line x1="6.5" y1="17.5" x2="11.5" y2="17.5"/>
+              <rect x="14.5" y="10.5" width="7" height="10" rx="1.6" fill="rgba(0,0,0,0.45)"/>
+              <circle cx="18" cy="17.5" r="0.8" fill="currentColor" stroke="none"/>
+            </svg>
+            <span id="devices-dot" class="devices-dot" aria-hidden="true"></span>
+          </button>
+
+          <div id="devices-popover" class="devices-popover liquid-glass" hidden role="dialog" aria-label="Connect to a device">
+            <div class="glass-sheen" aria-hidden="true"></div>
+            <div class="devices-popover-inner glass-content">
+              <div class="devices-header">
+                <div>
+                  <h3>Connect to a Device</h3>
+                  <span id="devices-self-ip" class="devices-self-ip">Same Wi-Fi · Auto-discovering</span>
+                </div>
+                <button id="btn-device-rename" class="devices-mini-btn" type="button" title="Rename this device">Rename</button>
+              </div>
+
+              <div id="devices-self-row" class="device-row is-self" tabindex="0">
+                <div class="device-row-meta">
+                  <div id="devices-self-name" class="device-row-name">This Device</div>
+                  <div id="devices-self-status" class="device-row-sub">Playing locally</div>
+                </div>
+                <span id="devices-self-pill" class="device-pill is-active">Active</span>
+              </div>
+
+              <div class="devices-section-label">On Your Wi-Fi</div>
+              <div id="devices-peer-list" class="devices-peer-list">
+                <div class="devices-empty">Looking for Glass Flow on your Wi-Fi...</div>
+              </div>
+
+              <form id="devices-manual-form" class="devices-manual-form">
+                <input
+                  id="devices-manual-ip"
+                  type="text"
+                  placeholder="Manual IP (e.g. 192.168.1.42)"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-label="Connect by local IP address"
+                />
+                <button type="submit" class="devices-mini-btn">Add</button>
+              </form>
+            </div>
+          </div>
+        </div>
 
         <!-- Single Volume Icon Button + Vertical Liquid Glass Slider Popover -->
         <div class="volume-anchor" id="volume-anchor">

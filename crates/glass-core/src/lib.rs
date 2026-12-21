@@ -1,3 +1,4 @@
+pub mod connect;
 pub mod lyrics;
 pub mod metadata;
 pub mod recommend;
