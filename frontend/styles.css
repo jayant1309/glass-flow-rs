@@ -2493,6 +2493,13 @@ body.view-player .stage {
   gap: 8px;
 }
 
+.devices-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .devices-header h3 {
   font-size: 15px;
   font-weight: 660;
@@ -2994,6 +3001,10 @@ body.is-mobile .playlist-detail-scroll {
 
   .volume-anchor {
     display: none;
+  }
+
+  .devices-popover {
+    right: -4px;
   }
 
   .queue-drawer {

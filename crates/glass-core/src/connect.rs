@@ -1,19 +1,22 @@
 use crate::types::{
     DeviceIdentityUpdate, DeviceInfo, PeerDevice, PlaybackSnapshot, RemoteCommand,
 };
+use futures_util::future::join_all;
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::net::UdpSocket;
-use tokio::sync::{broadcast, RwLock};
+use tokio::net::{TcpStream, UdpSocket};
+use tokio::sync::{broadcast, RwLock, Semaphore};
 
 pub const DISCOVERY_PORT: u16 = 17421;
+pub const PREFERRED_HTTP_PORT: u16 = 17420;
 pub const MULTICAST_ADDR: Ipv4Addr = Ipv4Addr::new(239, 255, 74, 20);
 pub const BEACON_MAGIC: &str = "glass-connect-v1";
-const PEER_TTL: Duration = Duration::from_secs(12);
+const PEER_TTL: Duration = Duration::from_secs(35);
 
 #[derive(Debug, Clone)]
 pub enum ConnectEvent {
@@ -47,17 +50,34 @@ fn generate_device_id() -> String {
 }
 
 pub fn detect_local_ipv4() -> String {
-    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("8.8.8.8:80").is_ok() {
-            if let Ok(local) = sock.local_addr() {
-                let ip = local.ip();
-                if !ip.is_unspecified() && !ip.is_loopback() {
-                    return ip.to_string();
+    for target in ["192.168.1.1:80", "10.0.0.1:80", "8.8.8.8:80"] {
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect(target).is_ok() {
+                if let Ok(local) = sock.local_addr() {
+                    if let IpAddr::V4(v4) = local.ip() {
+                        if v4.is_private() && !v4.is_loopback() && !v4.is_unspecified() {
+                            return v4.to_string();
+                        }
+                    }
                 }
             }
         }
     }
     "127.0.0.1".to_string()
+}
+
+pub fn subnet_scan_targets(local_ip: &str) -> Vec<Ipv4Addr> {
+    let Ok(v4) = local_ip.trim().parse::<Ipv4Addr>() else {
+        return Vec::new();
+    };
+    if !v4.is_private() || v4.is_loopback() || v4.is_unspecified() {
+        return Vec::new();
+    }
+    let [a, b, c, self_last] = v4.octets();
+    (1u8..=254u8)
+        .filter(|&host| host != self_last)
+        .map(|host| Ipv4Addr::new(a, b, c, host))
+        .collect()
 }
 
 pub fn is_private_lan_ip(ip: IpAddr) -> bool {
@@ -201,6 +221,7 @@ pub struct ConnectService {
     last_state_instant: RwLock<Option<Instant>>,
     peers: RwLock<HashMap<String, (Instant, PeerDevice)>>,
     event_tx: broadcast::Sender<ConnectEvent>,
+    scanning: AtomicBool,
 }
 
 impl Default for ConnectService {
@@ -217,7 +238,7 @@ impl ConnectService {
             name: default_device_name(),
             device_type: default_device_type(),
             ip: detect_local_ipv4(),
-            port: 17420,
+            port: PREFERRED_HTTP_PORT,
             is_playing: false,
             now_playing_title: String::new(),
             now_playing_artist: String::new(),
@@ -228,7 +249,191 @@ impl ConnectService {
             last_state_instant: RwLock::new(None),
             peers: RwLock::new(HashMap::new()),
             event_tx,
+            scanning: AtomicBool::new(false),
         }
+    }
+
+    pub async fn refresh_local_ip(&self, http: &Client) -> String {
+        #[cfg(target_os = "android")]
+        {
+            if let Ok(resp) = http
+                .get("http://127.0.0.1:17429/lan-ip")
+                .timeout(Duration::from_millis(1500))
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(val) = resp.json::<Value>().await {
+                        if let Some(ip_str) = val.get("ip").and_then(Value::as_str) {
+                            if let Ok(v4) = ip_str.trim().parse::<Ipv4Addr>() {
+                                if v4.is_private() && !v4.is_loopback() {
+                                    let s = v4.to_string();
+                                    self.self_info.write().await.ip = s.clone();
+                                    return s;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = http;
+
+        let detected = detect_local_ipv4();
+        if detected != "127.0.0.1" {
+            self.self_info.write().await.ip = detected.clone();
+            return detected;
+        }
+        self.self_info.read().await.ip.clone()
+    }
+
+    pub async fn register_announced_peer(
+        &self,
+        info: DeviceInfo,
+        observed_ip: Option<IpAddr>,
+    ) -> Result<PeerDevice, String> {
+        let self_id = self.self_info.read().await.device_id.clone();
+        if info.device_id.trim().is_empty() || info.device_id == self_id {
+            return Err("Ignoring self or empty device announcement".to_string());
+        }
+        if info.port == 0 {
+            return Err("Invalid peer port".to_string());
+        }
+
+        let effective_ip: IpAddr = match observed_ip {
+            Some(ip) if is_private_lan_ip(ip) && !ip.is_loopback() => ip,
+            _ => {
+                let parsed: IpAddr = info
+                    .ip
+                    .trim()
+                    .parse()
+                    .ok()
+                    .or(observed_ip)
+                    .ok_or_else(|| "Invalid peer IP address".to_string())?;
+                if !is_private_lan_ip(parsed) {
+                    return Err("Only private LAN peer announcements are accepted".to_string());
+                }
+                parsed
+            }
+        };
+
+        let mut guard = self.peers.write().await;
+        let is_manual = guard
+            .get(&info.device_id)
+            .is_some_and(|(_, p)| p.manual);
+
+        let peer = PeerDevice {
+            device_id: info.device_id.clone(),
+            name: info.name,
+            device_type: info.device_type,
+            ip: effective_ip.to_string(),
+            port: info.port,
+            is_playing: info.is_playing,
+            now_playing_title: info.now_playing_title,
+            now_playing_artist: info.now_playing_artist,
+            manual: is_manual,
+            last_seen_ms: now_unix_ms(),
+        };
+        guard.insert(peer.device_id.clone(), (Instant::now(), peer.clone()));
+        Ok(peer)
+    }
+
+    pub async fn scan_lan_subnet(self: Arc<Self>, http: Client) -> usize {
+        if self
+            .scanning
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return 0;
+        }
+
+        let result = self.clone().run_lan_scan_inner(http).await;
+        self.scanning.store(false, Ordering::SeqCst);
+        result
+    }
+
+    async fn run_lan_scan_inner(self: Arc<Self>, http: Client) -> usize {
+        let local_ip = self.refresh_local_ip(&http).await;
+        let self_info = self.get_self_info().await;
+        let targets = subnet_scan_targets(&local_ip);
+
+        // Also keepalive-refresh any already known peers (e.g. non-default ports or manual IPs)
+        let known_peers: Vec<PeerDevice> = {
+            let guard = self.peers.read().await;
+            guard.values().map(|(_, p)| p.clone()).collect()
+        };
+        for kp in known_peers {
+            let url = format!("http://{}:{}/api/connect/info", kp.ip, kp.port);
+            if let Ok(resp) = http.get(&url).timeout(Duration::from_secs(2)).send().await {
+                if resp.status().is_success() {
+                    if let Ok(info) = resp.json::<DeviceInfo>().await {
+                        let parsed = kp.ip.parse::<IpAddr>().ok();
+                        let _ = self.register_announced_peer(info, parsed).await;
+                        let ann_url = format!("http://{}:{}/api/connect/announce", kp.ip, kp.port);
+                        let _ = http
+                            .post(&ann_url)
+                            .json(&self_info)
+                            .timeout(Duration::from_secs(2))
+                            .send()
+                            .await;
+                    }
+                }
+            }
+        }
+
+        if targets.is_empty() {
+            return 0;
+        }
+
+        let sem = Arc::new(Semaphore::new(64));
+        let futs = targets.into_iter().map(|ip| {
+            let sem_cl = sem.clone();
+            let http_cl = http.clone();
+            let self_cl = self.clone();
+            let self_info_cl = self_info.clone();
+            async move {
+                let _permit = sem_cl.acquire().await.ok()?;
+                let addr = SocketAddr::V4(SocketAddrV4::new(ip, PREFERRED_HTTP_PORT));
+                let connected = tokio::time::timeout(
+                    Duration::from_millis(450),
+                    TcpStream::connect(addr),
+                )
+                .await;
+                if connected.is_err() || connected.unwrap().is_err() {
+                    return None;
+                }
+
+                let info_url = format!("http://{ip}:{PREFERRED_HTTP_PORT}/api/connect/info");
+                let resp = http_cl
+                    .get(&info_url)
+                    .timeout(Duration::from_secs(2))
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let info: DeviceInfo = resp.json().await.ok()?;
+                let peer = self_cl
+                    .register_announced_peer(info, Some(IpAddr::V4(ip)))
+                    .await
+                    .ok()?;
+
+                // Immediately introduce ourselves to the peer so laptops also see Android/Fire TV!
+                let ann_url = format!("http://{ip}:{PREFERRED_HTTP_PORT}/api/connect/announce");
+                let _ = http_cl
+                    .post(&ann_url)
+                    .json(&self_info_cl)
+                    .timeout(Duration::from_secs(2))
+                    .send()
+                    .await;
+
+                Some(peer.device_id)
+            }
+        });
+
+        join_all(futs).await.into_iter().flatten().count()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ConnectEvent> {
@@ -393,6 +598,17 @@ impl ConnectService {
             .write()
             .await
             .insert(peer.device_id.clone(), (Instant::now(), peer.clone()));
+
+        // Announce ourselves back so the manually added peer sees this device immediately too
+        let self_info = self.get_self_info().await;
+        let ann_url = format!("http://{resolved_ip}:{effective_port}/api/connect/announce");
+        let _ = http
+            .post(&ann_url)
+            .json(&self_info)
+            .timeout(Duration::from_secs(2))
+            .send()
+            .await;
+
         Ok(peer)
     }
 
@@ -482,13 +698,27 @@ impl ConnectService {
         Ok(())
     }
 
-    pub fn start_discovery(self: Arc<Self>, http_port: u16) {
+    pub fn start_discovery(self: Arc<Self>, http: Client, http_port: u16) {
         tokio::spawn(async move {
             {
                 let mut info = self.self_info.write().await;
                 info.port = http_port;
-                info.ip = detect_local_ipv4();
             }
+            let local_ip = self.refresh_local_ip(&http).await;
+
+            // Spawn unicast TCP /24 subnet scanner (guarantees discovery on Android/Fire TV even if UDP is dropped)
+            let self_scan = self.clone();
+            let http_scan = http.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let _ = self_scan.clone().scan_lan_subnet(http_scan.clone()).await;
+                let mut ticker = tokio::time::interval(Duration::from_secs(20));
+                ticker.tick().await;
+                loop {
+                    ticker.tick().await;
+                    let _ = self_scan.clone().scan_lan_subnet(http_scan.clone()).await;
+                }
+            });
 
             let socket = match UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)).await {
                 Ok(s) => s,
@@ -499,7 +729,11 @@ impl ConnectService {
             };
 
             let _ = socket.set_broadcast(true);
-            let _ = socket.join_multicast_v4(MULTICAST_ADDR, Ipv4Addr::UNSPECIFIED);
+            let _ = socket.set_multicast_ttl_v4(2);
+            let local_v4 = local_ip.parse::<Ipv4Addr>().unwrap_or(Ipv4Addr::UNSPECIFIED);
+            if socket.join_multicast_v4(MULTICAST_ADDR, local_v4).is_err() {
+                let _ = socket.join_multicast_v4(MULTICAST_ADDR, Ipv4Addr::UNSPECIFIED);
+            }
 
             let sock = Arc::new(socket);
 
@@ -509,16 +743,20 @@ impl ConnectService {
                 "kind": "discover",
             })
             .to_string();
-            send_lan_packet(&sock, ping.as_bytes(), &self.get_self_info().await.ip).await;
+            send_lan_packet(&sock, ping.as_bytes(), &local_ip).await;
 
             // Periodic beacon announcer task
             let self_ann = self.clone();
             let sock_ann = sock.clone();
+            let http_ann = http.clone();
             tokio::spawn(async move {
                 let mut ticker = tokio::time::interval(Duration::from_millis(2500));
                 loop {
                     ticker.tick().await;
-                    let info = self_ann.get_self_info().await;
+                    let mut info = self_ann.get_self_info().await;
+                    if info.ip == "127.0.0.1" {
+                        info.ip = self_ann.refresh_local_ip(&http_ann).await;
+                    }
                     let payload = build_beacon_json(&info);
                     send_lan_packet(&sock_ann, payload.as_bytes(), &info.ip).await;
                 }
@@ -647,5 +885,63 @@ mod tests {
         assert!(parse_beacon_packet(payload.as_bytes(), src_ip, "gf-peer-1").is_none());
         // Public IP must be rejected
         assert!(parse_beacon_packet(payload.as_bytes(), "8.8.8.8".parse().unwrap(), "gf-self").is_none());
+    }
+
+    #[test]
+    fn computes_subnet_targets_excluding_self() {
+        let targets = subnet_scan_targets("192.168.1.38");
+        assert_eq!(targets.len(), 253);
+        assert!(targets.contains(&Ipv4Addr::new(192, 168, 1, 1)));
+        assert!(targets.contains(&Ipv4Addr::new(192, 168, 1, 254)));
+        assert!(!targets.contains(&Ipv4Addr::new(192, 168, 1, 38)));
+        assert!(subnet_scan_targets("127.0.0.1").is_empty());
+        assert!(subnet_scan_targets("8.8.8.8").is_empty());
+    }
+
+    #[tokio::test]
+    async fn registers_announced_peer_and_rejects_public_or_self() {
+        let svc = ConnectService::new();
+        let self_id = svc.get_self_info().await.device_id;
+
+        let valid = DeviceInfo {
+            device_id: "gf-android-99".to_string(),
+            name: "Pixel Phone".to_string(),
+            device_type: "mobile".to_string(),
+            ip: "192.168.1.50".to_string(),
+            port: 17420,
+            is_playing: false,
+            now_playing_title: String::new(),
+            now_playing_artist: String::new(),
+        };
+        let peer = svc
+            .register_announced_peer(valid, Some("192.168.1.51".parse().unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(peer.ip, "192.168.1.51");
+        assert_eq!(svc.list_peers().await.1.len(), 1);
+
+        let self_ann = DeviceInfo {
+            device_id: self_id,
+            name: "Self".to_string(),
+            device_type: "macos".to_string(),
+            ip: "192.168.1.10".to_string(),
+            port: 17420,
+            is_playing: false,
+            now_playing_title: String::new(),
+            now_playing_artist: String::new(),
+        };
+        assert!(svc.register_announced_peer(self_ann, None).await.is_err());
+
+        let pub_ann = DeviceInfo {
+            device_id: "gf-evil".to_string(),
+            name: "Public".to_string(),
+            device_type: "desktop".to_string(),
+            ip: "8.8.8.8".to_string(),
+            port: 17420,
+            is_playing: false,
+            now_playing_title: String::new(),
+            now_playing_artist: String::new(),
+        };
+        assert!(svc.register_announced_peer(pub_ann, None).await.is_err());
     }
 }

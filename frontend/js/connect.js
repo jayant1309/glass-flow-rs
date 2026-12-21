@@ -46,6 +46,12 @@ export async function fetchPeers() {
   return res.json();
 }
 
+export async function scanLanDevices() {
+  const res = await fetch("/api/connect/scan", { method: "POST" });
+  if (!res.ok) throw new Error(`Wi-Fi scan failed (${res.status})`);
+  return res.json();
+}
+
 export async function addManualPeer(host, port = 17420) {
   const res = await fetch("/api/connect/peers/manual", {
     method: "POST",

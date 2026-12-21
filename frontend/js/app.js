@@ -43,6 +43,7 @@ import {
   getSavedDeviceName,
   pushLocalState,
   saveDeviceName,
+  scanLanDevices,
   sendRemoteCommand,
   subscribeConnectEvents,
   transferPlaybackTo,
@@ -226,6 +227,7 @@ const dom = {
   devicesSelfName: document.getElementById("devices-self-name"),
   devicesSelfStatus: document.getElementById("devices-self-status"),
   devicesSelfPill: document.getElementById("devices-self-pill"),
+  btnDeviceScan: document.getElementById("btn-device-scan"),
   btnDeviceRename: document.getElementById("btn-device-rename"),
   devicesPeerList: document.getElementById("devices-peer-list"),
   devicesManualForm: document.getElementById("devices-manual-form"),
@@ -262,6 +264,7 @@ let remotePollTimer = null;
 let remotePollFailures = 0;
 let peerRefreshTimer = null;
 let lastStatePushAt = 0;
+let lastLanScanAt = 0;
 let savedLocalQueueBeforeRemote = null;
 
 // Implicit listen telemetry (counts actual played seconds, never paused time)
@@ -1856,6 +1859,9 @@ function setDevicesOpen(open) {
     setMoreOpen(false);
     setVolumeOpen(false);
     refreshPeersList();
+    if (performance.now() - lastLanScanAt > 10000) {
+      triggerLanScan(false);
+    }
   }
 }
 
@@ -2486,6 +2492,31 @@ async function refreshPeersList() {
   }
 }
 
+async function triggerLanScan(showFeedback = false) {
+  lastLanScanAt = performance.now();
+  if (dom.btnDeviceScan) {
+    dom.btnDeviceScan.disabled = true;
+    dom.btnDeviceScan.textContent = "Scanning...";
+  }
+  try {
+    const data = await scanLanDevices();
+    state.selfDevice = data.self || state.selfDevice;
+    state.peers = Array.isArray(data.peers) ? data.peers : [];
+    renderDevicesList();
+    if (showFeedback) {
+      const n = state.peers.length;
+      showToast(n ? `Found ${n} device${n === 1 ? "" : "s"} on Wi-Fi` : "No other devices found on Wi-Fi");
+    }
+  } catch {
+    if (showFeedback) showToast("Wi-Fi scan failed");
+  } finally {
+    if (dom.btnDeviceScan) {
+      dom.btnDeviceScan.disabled = false;
+      dom.btnDeviceScan.textContent = "Scan";
+    }
+  }
+}
+
 function bindLiquidGlassSheen() {
   let pendingEvent = null;
   let sheenRaf = null;
@@ -2745,6 +2776,11 @@ function bindUIEvents() {
       transferPlaybackHere();
     }
     setDevicesOpen(false);
+  });
+
+  dom.btnDeviceScan.addEventListener("click", (e) => {
+    e.stopPropagation();
+    triggerLanScan(true);
   });
 
   dom.btnDeviceRename.addEventListener("click", async (e) => {

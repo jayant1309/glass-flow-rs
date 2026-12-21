@@ -3,12 +3,13 @@ use crate::lyrics::LyricsService;
 use crate::recommend::RecommendService;
 use crate::spotify::{extract_spotify_playlist_id, SpotifyService};
 use crate::types::{
-    DeviceIdentityUpdate, ManualPeerRequest, PlaybackSnapshot, RecommendHomeRequest, RemoteCommand,
-    SmartRadioRequest, TasteTrackSeed, TransferRequest,
+    DeviceIdentityUpdate, DeviceInfo, ManualPeerRequest, PlaybackSnapshot, RecommendHomeRequest,
+    RemoteCommand, SmartRadioRequest, TasteTrackSeed, TransferRequest,
 };
 use crate::youtube::{normalize_quality, validate_video_id, YouTubeService};
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -81,6 +82,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/connect/identity", post(api_connect_identity))
         .route("/api/connect/peers", get(api_connect_peers))
         .route("/api/connect/peers/manual", post(api_connect_manual_peer))
+        .route("/api/connect/announce", post(api_connect_announce))
+        .route("/api/connect/scan", post(api_connect_scan))
         .route(
             "/api/connect/state",
             get(api_connect_get_state).post(api_connect_post_state),
@@ -108,12 +111,20 @@ pub async fn spawn_server(preferred_port: u16) -> Result<SocketAddr, std::io::Er
     let addr = listener.local_addr()?;
     let state = AppState::new();
     if std::env::var("GLASS_DISABLE_DISCOVERY").as_deref() != Ok("1") {
-        state.connect.clone().start_discovery(addr.port());
+        state
+            .connect
+            .clone()
+            .start_discovery(state.http.clone(), addr.port());
     }
     let router = build_router(state);
 
     tokio::spawn(async move {
-        if let Err(err) = axum::serve(listener, router).await {
+        if let Err(err) = axum::serve(
+            listener,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        {
             eprintln!("glass-core server error: {err}");
         }
     });
@@ -758,6 +769,45 @@ async fn api_connect_manual_peer(
         Ok(peer) => Json(peer).into_response(),
         Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response(),
     }
+}
+
+struct OptionalConnectInfo(Option<SocketAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for OptionalConnectInfo {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let addr = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|c| c.0);
+        Ok(OptionalConnectInfo(addr))
+    }
+}
+
+async fn api_connect_announce(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    Json(info): Json<DeviceInfo>,
+) -> Response {
+    match state
+        .connect
+        .register_announced_peer(info, peer_addr.map(|a| a.ip()))
+        .await
+    {
+        Ok(peer) => Json(peer).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+async fn api_connect_scan(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let found = state
+        .connect
+        .clone()
+        .scan_lan_subnet(state.http.clone())
+        .await;
+    let (self_info, peers) = state.connect.list_peers().await;
+    Json(json!({ "self": self_info, "peers": peers, "found": found }))
 }
 
 async fn api_connect_get_state(State(state): State<Arc<AppState>>) -> impl IntoResponse {

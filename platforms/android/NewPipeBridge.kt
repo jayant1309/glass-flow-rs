@@ -12,7 +12,9 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.stream.AudioStream
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
@@ -112,6 +114,10 @@ object NewPipeBridge {
                 "/health" -> {
                     writeJson(sock, 200, """{"status":"ok","extractor":"newpipe"}""")
                 }
+                "/lan-ip" -> {
+                    val ip = detectWifiIpv4()
+                    writeJson(sock, 200, JSONObject().put("ip", ip).toString())
+                }
                 "/extract" -> {
                     val id = params["id"]?.trim().orEmpty()
                     val quality = params["quality"]?.trim()?.lowercase().orEmpty().ifEmpty { "high" }
@@ -187,6 +193,49 @@ object NewPipeBridge {
                 .sortedWith(compareByDescending<AudioStream> { it.averageBitrate }.thenByDescending { isM4a(it) })
                 .first()
         }
+    }
+
+    private fun detectWifiIpv4(): String {
+        var fallback = ""
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return ""
+            while (ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                val name = iface.name.lowercase()
+                if (
+                    name.startsWith("rmnet") ||
+                    name.startsWith("v4-rmnet") ||
+                    name.startsWith("ccmni") ||
+                    name.startsWith("tun") ||
+                    name.startsWith("tap") ||
+                    name.startsWith("ppp") ||
+                    name.startsWith("dummy") ||
+                    name == "lo"
+                ) {
+                    continue
+                }
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                        val host = addr.hostAddress ?: continue
+                        if (
+                            name.startsWith("wlan") ||
+                            name.startsWith("wifi") ||
+                            name.startsWith("eth") ||
+                            name.startsWith("ap")
+                        ) {
+                            return host
+                        }
+                        if (fallback.isEmpty()) fallback = host
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Fall through to fallback
+        }
+        return fallback
     }
 
     private fun parseQuery(query: String): Map<String, String> {
