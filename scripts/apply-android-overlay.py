@@ -134,13 +134,17 @@ def patch_app_build_gradle(gradle_path: Path) -> None:
 
 def patch_proguard_rules(proguard_path: Path) -> None:
     rules = (
-        "\n# Keep Mozilla Rhino classes used by NewPipeExtractor for YouTube signature decryption\n"
+        "\n# Keep Mozilla Rhino & NewPipeExtractor classes used for YouTube signature decryption\n"
         "-keep class org.mozilla.javascript.** { *; }\n"
         "-keep class org.mozilla.classfile.ClassFileWriter\n"
-        "-dontwarn org.mozilla.javascript.tools.**\n"
+        "-keep class org.schabi.newpipe.** { *; }\n"
+        "-dontwarn org.mozilla.javascript.**\n"
+        "-dontwarn java.beans.**\n"
+        "-dontwarn javax.script.**\n"
+        "-dontwarn jdk.dynalink.**\n"
     )
     existing = proguard_path.read_text(encoding="utf-8") if proguard_path.exists() else ""
-    if "org.mozilla.javascript" not in existing:
+    if "jdk.dynalink" not in existing:
         proguard_path.write_text(existing + rules, encoding="utf-8")
 
 
