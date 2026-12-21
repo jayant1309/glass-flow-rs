@@ -1,0 +1,733 @@
+use crate::lyrics::LyricsService;
+use crate::recommend::RecommendService;
+use crate::spotify::{extract_spotify_playlist_id, SpotifyService};
+use crate::types::{RecommendHomeRequest, SmartRadioRequest, TasteTrackSeed};
+use crate::youtube::{normalize_quality, validate_video_id, YouTubeService};
+use axum::body::Body;
+use axum::extract::{Query, State};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, on, post, MethodFilter};
+use axum::{Json, Router};
+use bytes::Bytes;
+use futures_util::stream::{self, StreamExt};
+use reqwest::Client;
+use rust_embed::RustEmbed;
+use serde::Deserialize;
+use serde_json::json;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::TcpListener;
+
+#[derive(RustEmbed)]
+#[folder = "../../frontend/"]
+pub struct FrontendAssets;
+
+pub struct AppState {
+    pub http: Client,
+    pub spotify: SpotifyService,
+    pub lyrics: LyricsService,
+    pub youtube: YouTubeService,
+    pub recommend: RecommendService,
+}
+
+impl AppState {
+    pub fn new() -> Arc<Self> {
+        let http = Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .pool_max_idle_per_host(24)
+            .build()
+            .expect("Failed to initialize reqwest HTTP client");
+
+        Arc::new(Self {
+            http,
+            spotify: SpotifyService::new(),
+            lyrics: LyricsService::new(),
+            youtube: YouTubeService::new(),
+            recommend: RecommendService::new(),
+        })
+    }
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/api/health", get(api_health))
+        .route("/api/home", get(api_home))
+        .route("/api/recommend/home", post(api_recommend_home))
+        .route("/api/recommend/radio", post(api_recommend_radio))
+        .route("/api/spotify/playlist", get(api_spotify_playlist))
+        .route("/api/spotify/track-art", get(api_spotify_track_art))
+        .route("/api/search", get(api_search))
+        .route("/api/resolve", get(api_resolve))
+        .route("/api/prepare", get(api_prepare))
+        .route("/api/radio", get(api_radio))
+        .route(
+            "/api/stream",
+            on(MethodFilter::GET.or(MethodFilter::HEAD), api_stream),
+        )
+        .route("/api/lyrics", get(api_lyrics))
+        .fallback(static_handler)
+        .with_state(state)
+}
+
+pub async fn spawn_server(preferred_port: u16) -> Result<SocketAddr, std::io::Error> {
+    let listener = match TcpListener::bind(("127.0.0.1", preferred_port)).await {
+        Ok(l) => l,
+        Err(_) => TcpListener::bind(("127.0.0.1", 0)).await?,
+    };
+    let addr = listener.local_addr()?;
+    let router = build_router(AppState::new());
+
+    tokio::spawn(async move {
+        if let Err(err) = axum::serve(listener, router).await {
+            eprintln!("glass-core server error: {err}");
+        }
+    });
+
+    Ok(addr)
+}
+
+async fn api_health() -> impl IntoResponse {
+    Json(json!({ "status": "ok", "engine": "rust" }))
+}
+
+#[derive(Deserialize)]
+struct HomeParams {
+    #[serde(default)]
+    saved_playlists: String,
+}
+
+async fn api_home(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(params): Query<HomeParams>,
+) -> impl IntoResponse {
+    let saved_ids: Vec<String> = params
+        .saved_playlists
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    let token = headers
+        .get("x-spotify-token")
+        .and_then(|v| v.to_str().ok());
+
+    let feed = state
+        .spotify
+        .fetch_home_feed(&state.http, &saved_ids, token)
+        .await;
+    Json(feed)
+}
+
+async fn api_recommend_home(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<RecommendHomeRequest>,
+) -> impl IntoResponse {
+    let token = headers
+        .get("x-spotify-token")
+        .and_then(|v| v.to_str().ok());
+
+    let res = state
+        .recommend
+        .generate_personalized_home(&state.http, &state.spotify, &state.youtube, &req, token)
+        .await;
+    Json(res)
+}
+
+async fn api_recommend_radio(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<SmartRadioRequest>,
+) -> Response {
+    if req.current_track.id.as_deref().unwrap_or("").trim().is_empty()
+        && req.current_track.title.trim().is_empty()
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "detail": "A current track id or title is required" })),
+        )
+            .into_response();
+    }
+
+    match state
+        .recommend
+        .generate_smart_radio(&state.http, &state.youtube, &req)
+        .await
+    {
+        Ok(tracks) => Json(json!({ "tracks": tracks })).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PlaylistParams {
+    url_or_id: String,
+}
+
+async fn api_spotify_playlist(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(params): Query<PlaylistParams>,
+) -> Response {
+    let Some(pid) = extract_spotify_playlist_id(&params.url_or_id) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "detail": "Invalid Spotify playlist URL or ID" })),
+        )
+            .into_response();
+    };
+    let token = headers
+        .get("x-spotify-token")
+        .and_then(|v| v.to_str().ok());
+
+    match state
+        .spotify
+        .fetch_spotify_playlist(&state.http, &pid, token, 25)
+        .await
+    {
+        Ok(pl) => Json(pl).into_response(),
+        Err(msg) => (StatusCode::NOT_FOUND, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct TrackArtParams {
+    ids: String,
+}
+
+async fn api_spotify_track_art(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<TrackArtParams>,
+) -> impl IntoResponse {
+    let ids: Vec<String> = params
+        .ids
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    let art = state.spotify.fetch_track_art_batch(&state.http, &ids).await;
+    Json(json!({ "art": art }))
+}
+
+#[derive(Deserialize)]
+struct SearchParams {
+    #[serde(default)]
+    q: String,
+    limit: Option<usize>,
+}
+
+async fn api_search(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<SearchParams>,
+) -> Response {
+    let q = params.q.trim();
+    if q.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "detail": "Search query cannot be empty" })),
+        )
+            .into_response();
+    }
+    let limit = params.limit.unwrap_or(20).clamp(1, 30);
+    match state.youtube.search_tracks(&state.http, q, limit).await {
+        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ResolveParams {
+    title: String,
+    #[serde(default)]
+    artist: String,
+    duration: Option<u64>,
+}
+
+async fn api_resolve(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ResolveParams>,
+) -> Response {
+    if params.title.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "detail": "Title is required" })),
+        )
+            .into_response();
+    }
+    match state
+        .youtube
+        .resolve_youtube_match(&state.http, &params.title, &params.artist, params.duration)
+        .await
+    {
+        Ok(res) => Json(res).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PrepareParams {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    duration: Option<u64>,
+    quality: Option<String>,
+}
+
+async fn api_prepare(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<PrepareParams>,
+) -> Response {
+    let quality = normalize_quality(params.quality.as_deref());
+    match state
+        .youtube
+        .prepare_track(
+            &state.http,
+            if params.id.trim().is_empty() {
+                None
+            } else {
+                Some(params.id.as_str())
+            },
+            &params.title,
+            &params.artist,
+            params.duration,
+            quality,
+        )
+        .await
+    {
+        Ok(res) => Json(res).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RadioParams {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    exclude: String,
+    limit: Option<usize>,
+}
+
+async fn api_radio(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<RadioParams>,
+) -> Response {
+    if params.id.trim().is_empty() && params.title.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "detail": "A video id or title is required" })),
+        )
+            .into_response();
+    }
+    let exclude_ids: Vec<String> = params
+        .exclude
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    let limit = params.limit.unwrap_or(25).clamp(5, 40);
+
+    let req = SmartRadioRequest {
+        current_track: TasteTrackSeed {
+            id: if params.id.trim().is_empty() {
+                None
+            } else {
+                Some(params.id.trim().to_string())
+            },
+            title: params.title,
+            artist: params.artist,
+            duration: 0,
+            weight: 1.0,
+        },
+        recent_tracks: Vec::new(),
+        liked_artists: Vec::new(),
+        disliked_keys: Vec::new(),
+        disliked_artists: Vec::new(),
+        exclude_ids,
+        exclude_keys: Vec::new(),
+        limit: Some(limit),
+    };
+
+    match state
+        .recommend
+        .generate_smart_radio(&state.http, &state.youtube, &req)
+        .await
+    {
+        Ok(tracks) => Json(json!({ "tracks": tracks })).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+fn parse_byte_range(range_header: &str) -> Option<(u64, Option<u64>)> {
+    let rest = range_header.trim().strip_prefix("bytes=")?;
+    let first_spec = rest.split(',').next()?.trim();
+    let (start_s, end_s) = first_spec.split_once('-')?;
+    if start_s.is_empty() {
+        return None;
+    }
+    let start: u64 = start_s.trim().parse().ok()?;
+    let end = if end_s.trim().is_empty() {
+        None
+    } else {
+        Some(end_s.trim().parse().ok()?)
+    };
+    if let Some(e) = end {
+        if e < start {
+            return None;
+        }
+    }
+    Some((start, end))
+}
+
+#[derive(Deserialize)]
+struct StreamParams {
+    id: String,
+    quality: Option<String>,
+}
+
+async fn api_stream(
+    State(state): State<Arc<AppState>>,
+    method: Method,
+    req_headers: HeaderMap,
+    Query(params): Query<StreamParams>,
+) -> Response {
+    let video_id = match validate_video_id(&params.id) {
+        Ok(id) => id.to_string(),
+        Err(msg) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response()
+        }
+    };
+    let quality = normalize_quality(params.quality.as_deref());
+    let range_header = req_headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(ToString::to_string);
+    let parsed_range = range_header.as_deref().and_then(parse_byte_range);
+    let is_head = method == Method::HEAD;
+
+    // Fast path: Instant serving from In-RAM AudioHeadCache (<5ms skips!)
+    if let Some(head) = state.youtube.get_cached_head(&video_id, quality).await {
+        let head_len = head.bytes.len() as u64;
+        if let Some(total) = head.total_length {
+            let (start, req_end_opt) = parsed_range.unwrap_or((0, None));
+            let is_ranged = range_header.is_some();
+
+            if start < head_len && start < total {
+                let effective_end = req_end_opt
+                    .map(|e| e.min(total - 1))
+                    .unwrap_or(total - 1);
+                let out_len = effective_end - start + 1;
+
+                let mut out_headers = HeaderMap::new();
+                out_headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                out_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                if let Ok(v) = HeaderValue::from_str(&head.mime_type) {
+                    out_headers.insert(header::CONTENT_TYPE, v);
+                }
+                if let Ok(v) = HeaderValue::from_str(&out_len.to_string()) {
+                    out_headers.insert(header::CONTENT_LENGTH, v);
+                }
+                if is_ranged {
+                    if let Ok(v) =
+                        HeaderValue::from_str(&format!("bytes {start}-{effective_end}/{total}"))
+                    {
+                        out_headers.insert(header::CONTENT_RANGE, v);
+                    }
+                }
+                if let Ok(v) = HeaderValue::from_str(&head.codec) {
+                    out_headers.insert(HeaderName::from_static("x-audio-codec"), v);
+                }
+                if let Ok(v) = HeaderValue::from_str(&head.bitrate_kbps.to_string()) {
+                    out_headers.insert(HeaderName::from_static("x-audio-bitrate"), v);
+                }
+
+                let status = if is_ranged {
+                    StatusCode::PARTIAL_CONTENT
+                } else {
+                    StatusCode::OK
+                };
+
+                if is_head {
+                    out_headers.insert(
+                        HeaderName::from_static("x-cache"),
+                        HeaderValue::from_static("HIT-RAM"),
+                    );
+                    return (status, out_headers, Body::empty()).into_response();
+                }
+
+                // Case A: Entire requested range fits inside cached RAM head (e.g. bytes=0-1, 0-1023, small track)
+                if effective_end < head_len {
+                    out_headers.insert(
+                        HeaderName::from_static("x-cache"),
+                        HeaderValue::from_static("HIT-RAM"),
+                    );
+                    let slice = head
+                        .bytes
+                        .slice((start as usize)..=((effective_end) as usize));
+                    return (status, out_headers, Body::from(slice)).into_response();
+                }
+
+                // Case B: Starts inside RAM head and continues beyond head_len —
+                // emit RAM bytes immediately (<2ms) and seamlessly chain upstream bytes!
+                out_headers.insert(
+                    HeaderName::from_static("x-cache"),
+                    HeaderValue::from_static("HIT-HEAD-CHAINED"),
+                );
+                let head_slice: Bytes = head.bytes.slice((start as usize)..);
+                let state_cl = state.clone();
+                let vid_cl = video_id.clone();
+                let q_str = quality.to_string();
+                let cont_range = format!("bytes={head_len}-{effective_end}");
+
+                let head_stream =
+                    stream::once(std::future::ready(Ok::<Bytes, std::io::Error>(head_slice)));
+
+                let tail_stream = stream::once(async move {
+                    let info = match state_cl
+                        .youtube
+                        .resolve_audio_stream(&state_cl.http, &vid_cl, &q_str, false)
+                        .await
+                    {
+                        Ok(i) => i,
+                        Err(e) => {
+                            return stream::once(std::future::ready(Err(std::io::Error::other(e))))
+                                .boxed();
+                        }
+                    };
+                    let mut req = state_cl.http.get(&info.url);
+                    for (k, v) in &info.http_headers {
+                        let kl = k.to_lowercase();
+                        if kl == "host" || kl == "range" || kl == "accept-encoding" {
+                            continue;
+                        }
+                        if let (Ok(name), Ok(val)) = (
+                            HeaderName::from_bytes(k.as_bytes()),
+                            HeaderValue::from_str(v),
+                        ) {
+                            req = req.header(name, val);
+                        }
+                    }
+                    req = req
+                        .header(header::ACCEPT_ENCODING, "identity")
+                        .header(header::RANGE, cont_range);
+
+                    match req.send().await {
+                        Ok(resp) if resp.status().is_success() => resp
+                            .bytes_stream()
+                            .map(|res| res.map_err(std::io::Error::other))
+                            .boxed(),
+                        Ok(resp) => stream::once(std::future::ready(Err(std::io::Error::other(
+                            format!("Upstream continuation HTTP {}", resp.status().as_u16()),
+                        ))))
+                        .boxed(),
+                        Err(e) => stream::once(std::future::ready(Err(std::io::Error::other(e))))
+                            .boxed(),
+                    }
+                })
+                .flatten();
+
+                let combined = head_stream.chain(tail_stream);
+                return (status, out_headers, Body::from_stream(combined)).into_response();
+            }
+        }
+    }
+
+    // Standard upstream proxy path (seek beyond 512 KB or cold cache miss)
+    let mut chosen_info = None;
+    let mut chosen_resp = None;
+
+    for attempt in 0..2 {
+        let force_refresh = attempt > 0;
+        let stream_info = match state
+            .youtube
+            .resolve_audio_stream(&state.http, &video_id, quality, force_refresh)
+            .await
+        {
+            Ok(info) => info,
+            Err(msg) => {
+                return (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response();
+            }
+        };
+
+        let mut req_builder = state.http.get(&stream_info.url);
+        for (k, v) in &stream_info.http_headers {
+            let kl = k.to_lowercase();
+            if kl == "host" || kl == "range" || kl == "accept-encoding" {
+                continue;
+            }
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(v),
+            ) {
+                req_builder = req_builder.header(name, val);
+            }
+        }
+        req_builder = req_builder.header(header::ACCEPT_ENCODING, "identity");
+        if let Some(ref rng) = range_header {
+            req_builder = req_builder.header(header::RANGE, rng);
+        }
+
+        let upstream = match req_builder.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({ "detail": format!("Upstream stream error: {e}") })),
+                )
+                    .into_response();
+            }
+        };
+
+        let status_u16 = upstream.status().as_u16();
+        if (status_u16 == 403 || status_u16 == 410) && attempt == 0 {
+            state
+                .youtube
+                .invalidate_stream_cache(&video_id, quality)
+                .await;
+            continue;
+        }
+
+        chosen_info = Some(stream_info);
+        chosen_resp = Some(upstream);
+        break;
+    }
+
+    let (Some(stream_info), Some(upstream)) = (chosen_info, chosen_resp) else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "detail": "Unable to open upstream audio stream" })),
+        )
+            .into_response();
+    };
+
+    let status =
+        StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    if status.is_client_error() || status.is_server_error() {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "detail": format!("Upstream audio returned HTTP {}", status.as_u16()) })),
+        )
+            .into_response();
+    }
+
+    let mut out_headers = HeaderMap::new();
+    out_headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    out_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    out_headers.insert(
+        HeaderName::from_static("x-cache"),
+        HeaderValue::from_static("MISS"),
+    );
+    if let Ok(v) = HeaderValue::from_str(&stream_info.codec) {
+        out_headers.insert(HeaderName::from_static("x-audio-codec"), v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&stream_info.bitrate_kbps.to_string()) {
+        out_headers.insert(HeaderName::from_static("x-audio-bitrate"), v);
+    }
+
+    let content_type = upstream
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or(&stream_info.mime_type);
+    if let Ok(val) = HeaderValue::from_str(content_type) {
+        out_headers.insert(header::CONTENT_TYPE, val);
+    }
+
+    if let Some(cl) = upstream.headers().get(header::CONTENT_LENGTH) {
+        out_headers.insert(header::CONTENT_LENGTH, cl.clone());
+    } else if status == StatusCode::OK {
+        if let Some(len) = stream_info.content_length {
+            if let Ok(val) = HeaderValue::from_str(&len.to_string()) {
+                out_headers.insert(header::CONTENT_LENGTH, val);
+            }
+        }
+    }
+
+    if let Some(cr) = upstream.headers().get(header::CONTENT_RANGE) {
+        out_headers.insert(header::CONTENT_RANGE, cr.clone());
+    }
+
+    if is_head {
+        return (status, out_headers, Body::empty()).into_response();
+    }
+
+    let body = Body::from_stream(upstream.bytes_stream());
+    (status, out_headers, body).into_response()
+}
+
+#[derive(Deserialize)]
+struct LyricsParams {
+    title: String,
+    #[serde(default)]
+    artist: String,
+    duration: Option<u64>,
+    mode: Option<String>,
+}
+
+async fn api_lyrics(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<LyricsParams>,
+) -> impl IntoResponse {
+    let prefer_karaoke = !matches!(
+        params.mode.as_deref().map(str::to_lowercase).as_deref(),
+        Some("synced") | Some("line") | Some("lrclib")
+    );
+    let res = state
+        .lyrics
+        .fetch_lyrics(
+            &state.http,
+            &params.title,
+            &params.artist,
+            params.duration,
+            prefer_karaoke,
+        )
+        .await;
+    Json(res)
+}
+
+async fn static_handler(uri: Uri) -> Response {
+    let raw_path = uri.path().trim_start_matches('/');
+    let path = if raw_path.is_empty() {
+        "index.html"
+    } else {
+        raw_path
+    };
+
+    if let Some(file) = FrontendAssets::get(path) {
+        let mime = mime_guess::from_path(path).first_or_octet_stream();
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, mime.as_ref())],
+            file.data,
+        )
+            .into_response();
+    }
+
+    (StatusCode::NOT_FOUND, "Not Found").into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embeds_frontend_assets_and_parses_ranges() {
+        assert!(FrontendAssets::get("index.html").is_some());
+        assert!(FrontendAssets::get("styles.css").is_some());
+        assert!(FrontendAssets::get("js/app.js").is_some());
+        assert_eq!(parse_byte_range("bytes=0-1"), Some((0, Some(1))));
+        assert_eq!(parse_byte_range("bytes=524288-"), Some((524288, None)));
+        assert_eq!(parse_byte_range("bytes=100-50"), None);
+    }
+}

@@ -1,0 +1,222 @@
+package com.jayant.glassflow
+
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.downloader.Request
+import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.stream.AudioStream
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+object NewPipeBridge {
+    private const val PORT = 17429
+    private val started = AtomicBoolean(false)
+    private val executor = Executors.newCachedThreadPool()
+
+    private val okHttp: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private class OkHttpNewPipeDownloader(private val client: OkHttpClient) : Downloader() {
+        override fun execute(request: Request): Response {
+            val reqBuilder = okhttp3.Request.Builder().url(request.url())
+            val method = request.httpMethod()
+            val bodyBytes = request.dataToSend()
+            when (method) {
+                "POST" -> reqBuilder.post((bodyBytes ?: ByteArray(0)).toRequestBody(null))
+                "HEAD" -> reqBuilder.head()
+                else -> reqBuilder.get()
+            }
+
+            reqBuilder.header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            )
+            for ((k, vals) in request.headers()) {
+                for (v in vals) {
+                    reqBuilder.addHeader(k, v)
+                }
+            }
+
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.code == 429) {
+                    throw ReCaptchaException("reCaptcha Challenge requested", request.url())
+                }
+                val bodyStr = resp.body?.string() ?: ""
+                val latestUrl = resp.request.url.toString()
+                return Response(
+                    resp.code,
+                    resp.message,
+                    resp.headers.toMultimap(),
+                    bodyStr,
+                    latestUrl
+                )
+            }
+        }
+    }
+
+    fun startOnce() {
+        if (!started.compareAndSet(false, true)) return
+        try {
+            NewPipe.init(OkHttpNewPipeDownloader(okHttp))
+        } catch (_: Throwable) {
+            // Already initialized
+        }
+
+        executor.execute {
+            try {
+                val server = ServerSocket(PORT, 32, InetAddress.getByName("127.0.0.1"))
+                while (true) {
+                    val socket = server.accept()
+                    executor.execute { handleClient(socket) }
+                }
+            } catch (_: Throwable) {
+                started.set(false)
+            }
+        }
+    }
+
+    private fun handleClient(socket: Socket) {
+        socket.use { sock ->
+            sock.soTimeout = 15000
+            val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
+            val requestLine = reader.readLine() ?: return
+            // Drain remaining request headers
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+            }
+
+            val parts = requestLine.split(" ")
+            val pathAndQuery = if (parts.size >= 2) parts[1] else "/"
+            val qIdx = pathAndQuery.indexOf('?')
+            val path = if (qIdx >= 0) pathAndQuery.substring(0, qIdx) else pathAndQuery
+            val queryStr = if (qIdx >= 0) pathAndQuery.substring(qIdx + 1) else ""
+            val params = parseQuery(queryStr)
+
+            when (path) {
+                "/health" -> {
+                    writeJson(sock, 200, """{"status":"ok","extractor":"newpipe"}""")
+                }
+                "/extract" -> {
+                    val id = params["id"]?.trim().orEmpty()
+                    val quality = params["quality"]?.trim()?.lowercase().orEmpty().ifEmpty { "high" }
+                    if (!Regex("^[A-Za-z0-9_-]{11}$").matches(id)) {
+                        writeJson(sock, 400, """{"ok":false,"error":"Invalid video id"}""")
+                        return
+                    }
+                    try {
+                        val payload = extractAudioJson(id, quality)
+                        writeJson(sock, 200, payload.toString())
+                    } catch (t: Throwable) {
+                        val err = JSONObject()
+                            .put("ok", false)
+                            .put("error", t.message ?: t.javaClass.simpleName)
+                        writeJson(sock, 502, err.toString())
+                    }
+                }
+                else -> {
+                    writeJson(sock, 404, """{"ok":false,"error":"Not found"}""")
+                }
+            }
+        }
+    }
+
+    private fun extractAudioJson(videoId: String, quality: String): JSONObject {
+        val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
+        extractor.fetchPage()
+
+        val streams: List<AudioStream> = extractor.audioStreams
+            .filter { !it.content.isNullOrBlank() }
+
+        if (streams.isEmpty()) {
+            throw IllegalStateException("No audio streams returned by NewPipeExtractor")
+        }
+
+        val chosen = pickStream(streams, quality)
+        val mime = chosen.format?.mimeType ?: "audio/mp4"
+        val codec = when {
+            mime.contains("webm", ignoreCase = true) || chosen.codec?.contains("opus", ignoreCase = true) == true -> "Opus"
+            mime.contains("mp4", ignoreCase = true) || chosen.codec?.contains("mp4a", ignoreCase = true) == true -> "AAC"
+            else -> chosen.format?.suffix?.uppercase() ?: "AAC"
+        }
+        val bitrate = chosen.averageBitrate.takeIf { it > 0 } ?: 128
+
+        return JSONObject()
+            .put("ok", true)
+            .put("url", chosen.content)
+            .put("mimeType", mime)
+            .put("codec", codec)
+            .put("bitrateKbps", bitrate)
+            .put("duration", extractor.length.coerceAtLeast(0))
+            .put("title", extractor.name ?: "")
+    }
+
+    private fun pickStream(streams: List<AudioStream>, quality: String): AudioStream {
+        fun isM4a(s: AudioStream): Boolean =
+            (s.format?.mimeType ?: "").contains("mp4", ignoreCase = true)
+
+        return when (quality) {
+            "low" -> streams
+                .filter { it.averageBitrate in 1..72 }
+                .sortedWith(compareByDescending<AudioStream> { isM4a(it) }.thenByDescending { it.averageBitrate })
+                .firstOrNull()
+                ?: streams.minBy { if (it.averageBitrate > 0) it.averageBitrate else Int.MAX_VALUE }
+
+            "medium" -> streams
+                .filter { it.averageBitrate in 1..140 }
+                .sortedWith(compareByDescending<AudioStream> { isM4a(it) }.thenByDescending { it.averageBitrate })
+                .firstOrNull()
+                ?: streams.maxBy { it.averageBitrate }
+
+            else -> streams
+                .sortedWith(compareByDescending<AudioStream> { it.averageBitrate }.thenByDescending { isM4a(it) })
+                .first()
+        }
+    }
+
+    private fun parseQuery(query: String): Map<String, String> {
+        if (query.isEmpty()) return emptyMap()
+        val map = HashMap<String, String>()
+        for (pair in query.split('&')) {
+            val idx = pair.indexOf('=')
+            if (idx <= 0) continue
+            val k = URLDecoder.decode(pair.substring(0, idx), "UTF-8")
+            val v = URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+            map[k] = v
+        }
+        return map
+    }
+
+    private fun writeJson(socket: Socket, status: Int, body: String) {
+        val reason = when (status) {
+            200 -> "OK"
+            400 -> "Bad Request"
+            404 -> "Not Found"
+            else -> "Bad Gateway"
+        }
+        val bodyBytes = body.toByteArray(Charsets.UTF_8)
+        val headers = "HTTP/1.1 $status $reason\r\n" +
+            "Content-Type: application/json; charset=utf-8\r\n" +
+            "Content-Length: ${bodyBytes.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        val out = socket.getOutputStream()
+        out.write(headers.toByteArray(Charsets.UTF_8))
+        out.write(bodyBytes)
+        out.flush()
+    }
+}

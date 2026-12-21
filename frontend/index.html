@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Glass Flow — Music Player</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="view-home">
+  <!-- GPU-Light Dynamic Ambient Backdrop (Pure black until a song plays) -->
+  <div class="ambient-canvas" aria-hidden="true">
+    <div id="ambient-a" class="ambient-layer"></div>
+    <div id="ambient-b" class="ambient-layer"></div>
+    <div class="ambient-vignette"></div>
+  </div>
+
+  <!-- macOS Native Overlay Titlebar Drag Strip -->
+  <div class="macos-drag-region" aria-hidden="true"></div>
+
+  <!-- Top Floating Navigation & Search Bar -->
+  <header class="top-bar">
+    <!-- Home / Now Playing Segmented Liquid Glass Switcher -->
+    <nav id="nav-switcher" class="nav-switcher liquid-glass" aria-label="Primary view">
+      <div class="glass-sheen" aria-hidden="true"></div>
+      <div class="nav-switcher-inner glass-content">
+        <span id="nav-indicator" class="nav-indicator" aria-hidden="true"></span>
+        <button id="tab-home" class="nav-tab is-active" type="button" aria-pressed="true">Home</button>
+        <button id="tab-player" class="nav-tab" type="button" aria-pressed="false">Now Playing</button>
+      </div>
+    </nav>
+
+    <!-- Floating Liquid Glass Search Pill -->
+    <div id="search-wrapper" class="search-wrapper">
+      <div id="search-pill" class="search-pill liquid-glass" role="search" tabindex="0">
+        <div class="glass-sheen" aria-hidden="true"></div>
+        <div class="search-pill-inner glass-content">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7.2"></circle>
+            <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+          </svg>
+          <input
+            id="search-input"
+            type="text"
+            placeholder="Search songs, artists..."
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Search songs or artists"
+          />
+          <button id="search-clear" class="icon-mini-btn" type="button" aria-label="Clear search" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="17" y1="7" x2="7" y2="17"></line>
+              <line x1="7" y1="7" x2="17" y2="17"></line>
+            </svg>
+          </button>
+          <kbd id="search-kbd" class="search-kbd" aria-hidden="true">/</kbd>
+        </div>
+      </div>
+
+      <!-- Scrollable 20+ Search Results Sheet -->
+      <div id="search-results" class="search-results liquid-glass" hidden role="listbox" aria-label="Search results">
+        <div class="glass-sheen" aria-hidden="true"></div>
+        <div id="search-results-inner" class="search-results-inner glass-content"></div>
+      </div>
+    </div>
+
+    <!-- Optional Spotify Connect / Profile Pill -->
+    <button id="btn-spotify-connect" class="spotify-pill liquid-glass" type="button" title="Connect Spotify for personal playlists & recommendations">
+      <div class="glass-sheen" aria-hidden="true"></div>
+      <span class="spotify-pill-inner glass-content">
+        <svg class="spotify-dot-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.15a.75.75 0 0 1-.33-1.46c4.58-1.05 8.5-.6 11.66 1.33a.75.75 0 0 1 .25 1.03Zm1.22-2.72a.94.94 0 0 1-1.29.31c-3.23-1.99-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.37-1.33 9.79-.68 13.5 1.6a.94.94 0 0 1 .31 1.29Zm.11-2.84C14.04 8.56 7.66 8.35 3.96 9.47a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.3-1.04 15.77 1.61a1.12 1.12 0 0 1-1.17 1.93Z"/>
+        </svg>
+        <span id="spotify-pill-label">Connect Spotify</span>
+      </span>
+    </button>
+  </header>
+
+  <!-- HOME VIEW: Spotify Playlists & 20+ Scrollable Recommendations -->
+  <section id="home-view" class="home-view" aria-label="Home">
+    <div id="home-scroll" class="home-scroll">
+      <div class="home-container">
+        <!-- Hero Greeting & Paste Spotify Playlist URL -->
+        <div class="home-hero">
+          <div>
+            <h1 id="home-greeting" class="home-greeting">Good evening</h1>
+            <p class="home-subtitle">Spotify playlists &amp; infinite mixes — pure black until you press play.</p>
+          </div>
+          <form id="spotify-import-form" class="spotify-import-form liquid-glass">
+            <div class="glass-sheen" aria-hidden="true"></div>
+            <div class="spotify-import-inner glass-content">
+              <input
+                id="spotify-import-input"
+                type="text"
+                placeholder="Paste any Spotify playlist URL..."
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Paste Spotify playlist URL"
+              />
+              <button type="submit" class="spotify-import-btn">Import</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Cold-Start / Anytime Taste Tuner -->
+        <section id="taste-tuner" class="taste-tuner liquid-glass" hidden aria-label="Tune your recommendations">
+          <div class="glass-sheen" aria-hidden="true"></div>
+          <div class="taste-tuner-inner glass-content">
+            <div class="taste-tuner-head">
+              <div>
+                <h2 class="taste-tuner-title">Tune Your Recommendations</h2>
+                <p class="taste-tuner-sub">Pick a few artists you love to generate Daily Mixes &amp; Discover Weekly right away.</p>
+              </div>
+              <button id="btn-taste-done" class="mini-glass-pill" type="button">Done</button>
+            </div>
+            <div id="taste-chips" class="taste-chips"></div>
+          </div>
+        </section>
+
+        <!-- Made For You: Taste-Clustered Daily Mixes & Discover Weekly -->
+        <section id="home-mixes-section" class="home-section" hidden>
+          <div class="section-header">
+            <h2>Made For You</h2>
+            <span id="home-mixes-meta" class="section-meta">Daily Mixes &amp; Discover Weekly</span>
+          </div>
+          <div id="home-mixes-shelf" class="playlist-shelf"></div>
+        </section>
+
+        <!-- Because You Listened To [Artist] -->
+        <section id="home-because-section" class="home-section" hidden>
+          <div class="section-header">
+            <h2 id="home-because-title">Because You Listened</h2>
+            <span id="home-because-sub" class="section-meta"></span>
+          </div>
+          <div id="home-because-grid" class="track-grid"></div>
+        </section>
+
+        <!-- Personal Spotify Section (Visible when OAuth connected) -->
+        <div id="home-personal-section" class="home-personal-section" hidden>
+          <section class="home-section">
+            <div class="section-header">
+              <h2>Your Spotify Playlists</h2>
+              <span id="personal-playlists-count" class="section-meta"></span>
+            </div>
+            <div id="home-personal-playlists" class="playlist-shelf"></div>
+          </section>
+
+          <section class="home-section">
+            <div class="section-header">
+              <h2>Made From Your Listening</h2>
+              <span class="section-meta">From your Spotify Top Tracks &amp; Liked Songs</span>
+            </div>
+            <div id="home-personal-tracks" class="track-grid"></div>
+          </section>
+        </div>
+
+        <!-- Curated & Imported Spotify Playlists -->
+        <section class="home-section">
+          <div class="section-header">
+            <h2>Spotify Playlists</h2>
+            <span class="section-meta">Scroll horizontally or paste any playlist link</span>
+          </div>
+          <div id="home-playlists-shelf" class="playlist-shelf"></div>
+        </section>
+
+        <!-- 28+ Scrollable Recommended Tracks -->
+        <section class="home-section">
+          <div class="section-header">
+            <div>
+              <h2>Recommended For You</h2>
+              <span id="home-rec-count" class="section-meta">Loading personalized picks...</span>
+            </div>
+            <div class="section-actions">
+              <button id="btn-taste-toggle" class="mini-glass-pill" type="button">Tune Taste</button>
+              <button id="btn-refresh-recs" class="mini-glass-pill" type="button">Refresh Mix</button>
+            </div>
+          </div>
+          <div id="home-recommended-grid" class="track-grid"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Playlist Detail Sheet (slides smoothly over Home content) -->
+    <div id="playlist-detail" class="playlist-detail" hidden aria-label="Playlist details">
+      <div class="playlist-detail-scroll" id="playlist-detail-scroll">
+        <div class="home-container">
+          <button id="btn-playlist-back" class="back-pill liquid-glass" type="button">
+            <span class="back-pill-inner glass-content">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+              Back to Home
+            </span>
+          </button>
+
+          <div class="playlist-detail-hero">
+            <img id="pd-cover" class="pd-cover" alt="" referrerpolicy="no-referrer" />
+            <div class="pd-meta">
+              <span class="pd-kicker">Spotify Playlist</span>
+              <h2 id="pd-title" class="pd-title"></h2>
+              <p id="pd-subtitle" class="pd-subtitle"></p>
+              <div class="pd-actions">
+                <button id="btn-pd-play" class="pd-btn-primary" type="button">Play All</button>
+                <button id="btn-pd-shuffle" class="pd-btn-secondary liquid-glass" type="button">
+                  <span class="glass-content">Shuffle</span>
+                </button>
+                <button id="btn-pd-save" class="pd-btn-secondary liquid-glass" type="button" hidden>
+                  <span class="glass-content">Remove Saved</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="pd-tracks" class="pd-tracks"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- NOW PLAYING STAGE: Pure Square 3D Cover-Flow + Split Time-Synced Lyrics -->
+  <main id="stage" class="stage" aria-label="Now Playing">
+    <div id="player-empty-hint" class="player-empty-hint" hidden>
+      <p>Nothing in your queue yet.</p>
+      <button id="btn-empty-go-home" class="pd-btn-secondary liquid-glass" type="button">
+        <span class="glass-content">Browse Spotify Home</span>
+      </button>
+    </div>
+
+    <!-- Virtualized 3D Cover-Flow Carousel -->
+    <section id="carousel-viewport" class="carousel-viewport" aria-label="Cover flow carousel" tabindex="0">
+      <div id="carousel-stage" class="carousel-stage"></div>
+    </section>
+
+    <!-- Split Time-Synced Lyrics Column -->
+    <section id="lyrics-panel" class="lyrics-panel" aria-label="Time-synced lyrics" aria-hidden="true">
+      <div class="lyrics-toolbar">
+        <span id="lyrics-badge" class="lyrics-badge">Synced Lyrics</span>
+        <button id="btn-lyrics-edit" class="lyrics-edit-btn" type="button" title="Fix lyrics match">
+          Edit match
+        </button>
+      </div>
+
+      <form id="lyrics-manual-form" class="lyrics-manual-form liquid-glass" hidden>
+        <div class="glass-content lyrics-manual-fields">
+          <input id="lyrics-manual-title" type="text" placeholder="Song title" aria-label="Song title" />
+          <input id="lyrics-manual-artist" type="text" placeholder="Artist" aria-label="Artist" />
+          <button type="submit" class="lyrics-manual-submit">Search</button>
+        </div>
+      </form>
+
+      <div id="lyrics-scroll" class="lyrics-scroll" tabindex="0"></div>
+
+      <button id="lyrics-resync" class="lyrics-resync liquid-glass" type="button" hidden>
+        <span class="glass-content">Re-sync</span>
+      </button>
+    </section>
+  </main>
+
+  <!-- Floating Queue / Up Next Drawer -->
+  <aside id="queue-drawer" class="queue-drawer liquid-glass" aria-label="Up Next queue" aria-hidden="true">
+    <div class="glass-sheen" aria-hidden="true"></div>
+    <div class="queue-drawer-inner glass-content">
+      <div class="queue-header">
+        <div>
+          <h2>Up Next</h2>
+          <span id="queue-count" class="queue-count">0 tracks · Infinite</span>
+        </div>
+        <div class="queue-actions">
+          <button id="btn-queue-refresh" class="queue-action-btn" type="button" title="Rebuild Up Next from current song" aria-label="Refresh smart queue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+          </button>
+          <button id="btn-queue-shuffle" class="queue-action-btn" type="button" title="Shuffle queue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="16 3 21 3 21 8"></polyline>
+              <line x1="4" y1="20" x2="21" y2="3"></line>
+              <polyline points="21 16 21 21 16 21"></polyline>
+              <line x1="15" y1="15" x2="21" y2="21"></line>
+              <line x1="4" y1="4" x2="9" y2="9"></line>
+            </svg>
+          </button>
+          <button id="btn-queue-clear" class="queue-action-btn" type="button" title="Clear queue">Clear</button>
+          <button id="btn-queue-close" class="queue-action-btn" type="button" aria-label="Close queue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div id="queue-now-playing" class="queue-now-playing"></div>
+      <div id="queue-list" class="queue-list" role="list"></div>
+    </div>
+  </aside>
+
+  <!-- Spotify OAuth PKCE Connect Modal -->
+  <div id="spotify-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="spotify-modal-title">
+    <div class="modal-card liquid-glass">
+      <div class="glass-sheen" aria-hidden="true"></div>
+      <div class="modal-inner glass-content">
+        <div class="modal-header">
+          <h2 id="spotify-modal-title">Connect Spotify</h2>
+          <button id="btn-spotify-modal-close" class="icon-mini-btn" type="button" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="17" y1="7" x2="7" y2="17"></line>
+              <line x1="7" y1="7" x2="17" y2="17"></line>
+            </svg>
+          </button>
+        </div>
+
+        <div id="spotify-connected-box" class="spotify-connected-box" hidden>
+          <p class="modal-desc">Connected as <strong id="spotify-connected-name"></strong>. Your personal playlists, Top Tracks, and Liked Songs are synced on Home.</p>
+          <button id="btn-spotify-disconnect" class="pd-btn-secondary liquid-glass" type="button">
+            <span class="glass-content">Disconnect Spotify</span>
+          </button>
+        </div>
+
+        <form id="spotify-oauth-form" class="spotify-oauth-form">
+          <p class="modal-desc">
+            Pull your personal Spotify playlists, Top Tracks, and Liked Songs using PKCE OAuth (no client secret needed).
+          </p>
+          <ol class="modal-steps">
+            <li>Open <strong>developer.spotify.com/dashboard</strong> and create a free app.</li>
+            <li>Add Redirect URI: <code id="spotify-redirect-uri">http://127.0.0.1:8000/</code></li>
+            <li>Paste your <strong>Client ID</strong> below and click Authorize.</li>
+          </ol>
+          <input
+            id="spotify-client-id-input"
+            class="modal-input"
+            type="text"
+            placeholder="Spotify Client ID (32 characters)"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button type="submit" class="pd-btn-primary modal-submit-btn">Authorize with Spotify</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Floating Liquid Glass Player Dock -->
+  <footer id="player-dock" class="player-dock liquid-glass" role="region" aria-label="Audio player controls">
+    <div class="glass-sheen" aria-hidden="true"></div>
+
+    <div class="dock-inner glass-content">
+      <!-- Left Transport Cluster -->
+      <div class="dock-transport">
+        <button id="btn-prev" class="dock-btn" type="button" aria-label="Previous track" title="Previous (←)">
+          <svg viewBox="0 0 28 24" fill="currentColor" aria-hidden="true">
+            <path d="M13.3 12.9a1.1 1.1 0 0 1 0-1.8l8.6-6.2c.8-.58 1.9-.01 1.9.95v12.3c0 .96-1.1 1.53-1.9.95l-8.6-6.2ZM2.8 12.9a1.1 1.1 0 0 1 0-1.8l8.6-6.2c.8-.58 1.9-.01 1.9.95v12.3c0 .96-1.1 1.53-1.9.95l-8.6-6.2Z"/>
+          </svg>
+        </button>
+
+        <button id="btn-play" class="dock-btn dock-btn-play" type="button" aria-label="Play or pause" title="Play / Pause (Space)">
+          <span class="play-spinner" aria-hidden="true"></span>
+          <svg class="icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M7.5 4.85c0-1.18 1.28-1.91 2.3-1.31l10.6 6.15c1.01.59 1.01 2.03 0 2.62L9.8 18.46c-1.02.6-2.3-.13-2.3-1.31V4.85Z"/>
+          </svg>
+          <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="4.2" width="4.4" height="15.6" rx="1.6"/>
+            <rect x="13.6" y="4.2" width="4.4" height="15.6" rx="1.6"/>
+          </svg>
+        </button>
+
+        <button id="btn-next" class="dock-btn" type="button" aria-label="Next track" title="Next (→)">
+          <svg viewBox="0 0 28 24" fill="currentColor" aria-hidden="true">
+            <path d="M14.7 11.1a1.1 1.1 0 0 1 0 1.8l-8.6 6.2c-.8.58-1.9.01-1.9-.95V5.85c0-.96 1.1-1.53 1.9-.95l8.6 6.2Zm10.5 0a1.1 1.1 0 0 1 0 1.8l-8.6 6.2c-.8.58-1.9.01-1.9-.95V5.85c0-.96 1.1-1.53 1.9-.95l8.6 6.2Z"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Center Recessed Dark-Glass Now Playing Island -->
+      <div id="now-playing-island" class="now-playing-island">
+        <div class="island-top" id="island-open-player">
+          <div class="dock-art-wrap">
+            <img id="dock-art" class="dock-art" alt="" referrerpolicy="no-referrer" hidden />
+            <div id="dock-art-placeholder" class="dock-art-placeholder" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6Z"/>
+              </svg>
+            </div>
+          </div>
+
+          <div class="dock-meta">
+            <div id="dock-title" class="dock-title">Nothing Playing</div>
+            <div class="dock-subline">
+              <div id="dock-artist" class="dock-artist">Pick a track from Home</div>
+              <span id="dock-quality-badge" class="dock-quality-badge" hidden></span>
+            </div>
+          </div>
+
+          <!-- Symmetric 6-bar Live Audio Equalizer -->
+          <div id="dock-eq" class="dock-eq" aria-hidden="true">
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+            <span class="eq-bar"></span>
+          </div>
+
+          <!-- Like / Heart Button -->
+          <button id="btn-like" class="island-like-btn" type="button" aria-label="Like track" aria-pressed="false" title="Like song (H)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20.4s-7.2-4.6-9.4-8.8C1.1 8.7 2.8 5 6.3 4.6c2-.2 3.7.8 4.7 2.2 1-1.4 2.7-2.4 4.7-2.2 3.5.4 5.2 4.1 3.7 7-2.2 4.2-9.4 8.8-9.4 8.8Z"/>
+            </svg>
+          </button>
+
+          <!-- More Options Button & Popover -->
+          <div class="more-anchor">
+            <button id="btn-more" class="island-more-btn" type="button" aria-label="More options" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="5.5" cy="12" r="1.8"/>
+                <circle cx="12" cy="12" r="1.8"/>
+                <circle cx="18.5" cy="12" r="1.8"/>
+              </svg>
+            </button>
+
+            <div id="more-popover" class="popover-menu liquid-glass" hidden role="menu">
+              <div class="glass-sheen" aria-hidden="true"></div>
+              <div class="popover-inner glass-content">
+                <button id="menu-shuffle" class="popover-item" type="button" role="menuitem">
+                  <span>Shuffle</span>
+                  <span id="menu-shuffle-state" class="popover-pill">Off</span>
+                </button>
+                <button id="menu-repeat" class="popover-item" type="button" role="menuitem">
+                  <span>Repeat</span>
+                  <span id="menu-repeat-state" class="popover-pill">Off</span>
+                </button>
+                <button id="menu-dislike" class="popover-item" type="button" role="menuitem">
+                  <span>Less like this</span>
+                </button>
+                <div class="popover-divider"></div>
+                <div class="popover-quality-group">
+                  <div class="popover-quality-header">
+                    <span>Audio Quality</span>
+                    <span id="menu-quality-hint" class="popover-quality-hint">Best Available</span>
+                  </div>
+                  <div id="quality-segmented" class="quality-segmented" role="radiogroup" aria-label="Audio quality">
+                    <button type="button" class="quality-seg" data-quality="low" role="radio" aria-checked="false">Low</button>
+                    <button type="button" class="quality-seg" data-quality="medium" role="radio" aria-checked="false">Std</button>
+                    <button type="button" class="quality-seg is-active" data-quality="high" role="radio" aria-checked="true">High</button>
+                  </div>
+                </div>
+                <div class="popover-divider"></div>
+                <button id="menu-refetch-lyrics" class="popover-item" type="button" role="menuitem">
+                  <span>Edit Lyrics Match</span>
+                </button>
+                <button id="menu-open-yt" class="popover-item" type="button" role="menuitem">
+                  <span>Open on YouTube</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Integrated Bottom Edge Scrubber -->
+        <div id="scrubber" class="scrubber" role="slider" aria-label="Seek audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+          <div id="scrubber-tooltip" class="scrubber-tooltip" aria-hidden="true">0:00 / 0:00</div>
+          <div class="scrubber-track">
+            <div id="scrubber-buffered" class="scrubber-buffered"></div>
+            <div id="scrubber-fill" class="scrubber-fill"></div>
+            <div id="scrubber-thumb" class="scrubber-thumb"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Utility Cluster -->
+      <div class="dock-utilities">
+        <button id="btn-lyrics" class="dock-btn dock-util-btn" type="button" aria-label="Toggle lyrics" aria-pressed="false" title="Lyrics (L)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 4.8h14a2.2 2.2 0 0 1 2.2 2.2v9a2.2 2.2 0 0 1-2.2 2.2h-6.6l-4.2 3.1v-3.1H5a2.2 2.2 0 0 1-2.2-2.2V7A2.2 2.2 0 0 1 5 4.8Z"/>
+            <path d="M9.6 10.6c0-.9.6-1.5 1.4-1.5v1.6c0 .8-.4 1.4-1.2 1.8" stroke-width="1.75"/>
+            <path d="M13.8 10.6c0-.9.6-1.5 1.4-1.5v1.6c0 .8-.4 1.4-1.2 1.8" stroke-width="1.75"/>
+          </svg>
+        </button>
+
+        <button id="btn-queue" class="dock-btn dock-util-btn" type="button" aria-label="Toggle queue" aria-pressed="false" title="Up Next (Q)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="4.5" cy="7" r="1.15" fill="currentColor" stroke="none"/>
+            <line x1="9" y1="7" x2="20" y2="7"/>
+            <circle cx="4.5" cy="12" r="1.15" fill="currentColor" stroke="none"/>
+            <line x1="9" y1="12" x2="20" y2="12"/>
+            <circle cx="4.5" cy="17" r="1.15" fill="currentColor" stroke="none"/>
+            <line x1="9" y1="17" x2="20" y2="17"/>
+          </svg>
+        </button>
+
+        <!-- Single Volume Icon Button + Vertical Liquid Glass Slider Popover -->
+        <div class="volume-anchor" id="volume-anchor">
+          <button id="btn-volume" class="dock-btn dock-util-btn vol-high" type="button" aria-label="Volume" title="Volume (M to mute)">
+            <svg id="icon-volume" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M3.5 9.2h3.4l4.7-4.1c.68-.6 1.75-.11 1.75.8v12.2c0 .91-1.07 1.4-1.75.8l-4.7-4.1H3.5A1.5 1.5 0 0 1 2 13.3v-2.6a1.5 1.5 0 0 1 1.5-1.5Z"/>
+              <path class="vol-wave-1" d="M16.1 8.8a4.6 4.6 0 0 1 0 6.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+              <path class="vol-wave-2" d="M18.9 6.2a8.2 8.2 0 0 1 0 11.6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+              <g class="vol-mute-x" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <line x1="16.5" y1="9" x2="21.5" y2="15"/>
+                <line x1="21.5" y1="9" x2="16.5" y2="15"/>
+              </g>
+            </svg>
+          </button>
+
+          <div id="volume-popover" class="volume-popover liquid-glass" hidden>
+            <div class="glass-sheen" aria-hidden="true"></div>
+            <div class="volume-popover-inner glass-content">
+              <span id="volume-percent" class="volume-percent">85%</span>
+              <div id="volume-slider" class="volume-slider" role="slider" aria-label="Volume level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="85" tabindex="0">
+                <div class="volume-track">
+                  <div id="volume-fill" class="volume-fill"></div>
+                  <div id="volume-thumb" class="volume-thumb"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Toast Pill -->
+  <div id="toast" class="toast liquid-glass" role="status" aria-live="polite" hidden>
+    <span id="toast-text" class="glass-content"></span>
+  </div>
+
+  <!-- Same-Origin Audio Element -->
+  <audio id="audio-el" preload="metadata"></audio>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

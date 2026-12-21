@@ -1,0 +1,17 @@
+[package]
+name = "glass-desktop"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "glass_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+glass-core = { path = "../crates/glass-core" }
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+url = "2"

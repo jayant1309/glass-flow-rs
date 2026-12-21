@@ -1,0 +1,8 @@
+[package]
+name = "glass-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glass-core = { path = "../glass-core" }
+tokio = { version = "1", features = ["full"] }

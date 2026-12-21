@@ -1,0 +1,232 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Track {
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spotify_id: Option<String>,
+    pub title: String,
+    pub artist: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_title: Option<String>,
+    pub duration: u64,
+    pub thumbnail: String,
+    pub thumbnail_fallback: String,
+    #[serde(default)]
+    pub art_hydrated: bool,
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistSummary {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub cover: String,
+    pub track_count: usize,
+    pub url: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistDetail {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub cover: String,
+    pub track_count: usize,
+    pub url: String,
+    pub source: String,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyProfile {
+    pub name: String,
+    pub avatar: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonalSpotify {
+    pub profile: SpotifyProfile,
+    pub playlists: Vec<PlaylistSummary>,
+    pub top_tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeFeedResponse {
+    pub playlists: Vec<PlaylistSummary>,
+    pub saved_playlists: Vec<PlaylistSummary>,
+    pub recommended_tracks: Vec<Track>,
+    pub personal: Option<PersonalSpotify>,
+    pub auth_error: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackArtPair {
+    pub thumbnail: String,
+    pub thumbnail_fallback: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KaraokeWord {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    pub space_after: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsLine {
+    pub time: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+    pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub words: Vec<KaraokeWord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricsResponse {
+    pub found: bool,
+    pub synced: bool,
+    pub karaoke: bool,
+    pub instrumental: bool,
+    pub source: String,
+    pub track_name: String,
+    pub artist_name: String,
+    pub lines: Vec<LyricsLine>,
+    pub plain_lyrics: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveResponse {
+    pub video_id: String,
+    pub duration: u64,
+    pub thumbnail: String,
+    pub thumbnail_fallback: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrepareResponse {
+    pub video_id: String,
+    pub quality: String,
+    pub codec: String,
+    pub bitrate_kbps: u32,
+    pub cached_head_bytes: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct StreamInfo {
+    pub video_id: String,
+    pub quality: String,
+    pub url: String,
+    pub mime_type: String,
+    pub codec: String,
+    pub bitrate_kbps: u32,
+    pub content_length: Option<u64>,
+    pub http_headers: HashMap<String, String>,
+    pub title: String,
+    pub duration: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasteArtistSeed {
+    pub name: String,
+    #[serde(default = "default_seed_weight")]
+    pub weight: f64,
+}
+
+fn default_seed_weight() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TasteTrackSeed {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub duration: u64,
+    #[serde(default = "default_seed_weight")]
+    pub weight: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendHomeRequest {
+    #[serde(default)]
+    pub artist_seeds: Vec<TasteArtistSeed>,
+    #[serde(default)]
+    pub track_seeds: Vec<TasteTrackSeed>,
+    #[serde(default)]
+    pub recent_keys: Vec<String>,
+    #[serde(default)]
+    pub disliked_keys: Vec<String>,
+    #[serde(default)]
+    pub disliked_artists: Vec<String>,
+    #[serde(default)]
+    pub saved_playlists: Vec<String>,
+    #[serde(default)]
+    pub refresh_seed: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BecauseYouListenedShelf {
+    pub seed_artist: String,
+    pub subtitle: String,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonalizedHomeResponse {
+    pub mode: String,
+    pub daily_mixes: Vec<PlaylistDetail>,
+    pub because_you_listened: Option<BecauseYouListenedShelf>,
+    pub recommended_tracks: Vec<Track>,
+    pub playlists: Vec<PlaylistSummary>,
+    pub saved_playlists: Vec<PlaylistSummary>,
+    pub personal: Option<PersonalSpotify>,
+    pub auth_error: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SmartRadioRequest {
+    pub current_track: TasteTrackSeed,
+    #[serde(default)]
+    pub recent_tracks: Vec<TasteTrackSeed>,
+    #[serde(default)]
+    pub liked_artists: Vec<TasteArtistSeed>,
+    #[serde(default)]
+    pub disliked_keys: Vec<String>,
+    #[serde(default)]
+    pub disliked_artists: Vec<String>,
+    #[serde(default)]
+    pub exclude_ids: Vec<String>,
+    #[serde(default)]
+    pub exclude_keys: Vec<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
