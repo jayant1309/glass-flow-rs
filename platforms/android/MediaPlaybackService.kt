@@ -11,7 +11,9 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -77,7 +79,7 @@ class MediaPlaybackService : Service() {
 
             val running = activeInstance
             if (running != null) {
-                running.applyState(data)
+                running.mainHandler.post { running.applyState(data, forceForegroundStart = false) }
                 return
             }
 
@@ -98,6 +100,7 @@ class MediaPlaybackService : Service() {
         }
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var mediaSession: MediaSessionCompat
     private var wakeLock: PowerManager.WakeLock? = null
     private var currentData: PlaybackData? = null
@@ -150,7 +153,16 @@ class MediaPlaybackService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                pendingState?.let { applyState(it) }
+                val data = pendingState ?: PlaybackData(
+                    title = "Glass Flow",
+                    artist = "Ready",
+                    artworkUrl = "",
+                    isPlaying = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    httpPort = 17420,
+                )
+                applyState(data, forceForegroundStart = !isInForeground)
             }
         }
         return START_NOT_STICKY
@@ -202,7 +214,7 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun applyState(data: PlaybackData) {
+    private fun applyState(data: PlaybackData, forceForegroundStart: Boolean = false) {
         currentData = data
 
         if (data.isPlaying) acquireWakeLock() else releaseWakeLock()
@@ -228,7 +240,7 @@ class MediaPlaybackService : Service() {
         )
 
         val art = if (data.artworkUrl == cachedArtUrl) cachedArtBitmap else null
-        updateMetadataAndNotification(data, art)
+        updateMetadataAndNotification(data, art, forceForegroundStart)
 
         if (data.artworkUrl.isNotEmpty() && data.artworkUrl != cachedArtUrl) {
             val targetUrl = data.artworkUrl
@@ -236,11 +248,15 @@ class MediaPlaybackService : Service() {
             cachedArtBitmap = null
             bgExec.execute {
                 val bmp = fetchBitmap(targetUrl)
-                if (bmp != null && cachedArtUrl == targetUrl) {
-                    cachedArtBitmap = bmp
-                    currentData?.let { latest ->
-                        if (latest.artworkUrl == targetUrl) {
-                            updateMetadataAndNotification(latest, bmp)
+                if (bmp != null) {
+                    mainHandler.post {
+                        if (cachedArtUrl == targetUrl && activeInstance === this) {
+                            cachedArtBitmap = bmp
+                            currentData?.let { latest ->
+                                if (latest.artworkUrl == targetUrl) {
+                                    updateMetadataAndNotification(latest, bmp, forceForegroundStart = false)
+                                }
+                            }
                         }
                     }
                 }
@@ -248,10 +264,16 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun updateMetadataAndNotification(data: PlaybackData, art: Bitmap?) {
+    private fun updateMetadataAndNotification(
+        data: PlaybackData,
+        art: Bitmap?,
+        forceForegroundStart: Boolean,
+    ) {
         val metaBuilder = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, data.title)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, data.artist)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, data.title)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, data.artist)
         if (data.durationMs > 0) {
             metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, data.durationMs)
         }
@@ -263,7 +285,7 @@ class MediaPlaybackService : Service() {
         val notif = buildNotification(data, art)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
 
-        if (data.isPlaying) {
+        if (data.isPlaying || forceForegroundStart) {
             try {
                 val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -275,7 +297,9 @@ class MediaPlaybackService : Service() {
             } catch (_: Throwable) {
                 nm?.notify(NOTIF_ID, notif)
             }
-        } else {
+        }
+
+        if (!data.isPlaying) {
             if (isInForeground) {
                 try {
                     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
@@ -305,7 +329,7 @@ class MediaPlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val smallIcon = applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_media_play
+        val smallIcon = android.R.drawable.ic_media_play
         val playPauseIcon = if (data.isPlaying) {
             android.R.drawable.ic_media_pause
         } else {

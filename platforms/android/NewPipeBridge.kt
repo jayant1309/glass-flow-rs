@@ -11,8 +11,8 @@ import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.stream.AudioStream
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -103,11 +103,30 @@ object NewPipeBridge {
     private fun handleClient(socket: Socket) {
         socket.use { sock ->
             sock.soTimeout = 15000
-            val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
-            val requestLine = reader.readLine() ?: return
+            val input = BufferedInputStream(sock.getInputStream())
+            val headerOut = ByteArrayOutputStream()
+            var matchState = 0
+            while (headerOut.size() < 16384) {
+                val b = input.read()
+                if (b == -1) break
+                headerOut.write(b)
+                matchState = when {
+                    matchState == 0 && b == '\r'.code -> 1
+                    matchState == 1 && b == '\n'.code -> 2
+                    matchState == 2 && b == '\r'.code -> 3
+                    matchState == 3 && b == '\n'.code -> 4
+                    b == '\r'.code -> 1
+                    else -> 0
+                }
+                if (matchState == 4) break
+            }
+            if (headerOut.size() == 0) return
+
+            val headerLines = headerOut.toString(Charsets.UTF_8.name()).split("\r\n")
+            val requestLine = headerLines.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return
             var contentLength = 0
-            while (true) {
-                val line = reader.readLine() ?: break
+            for (i in 1 until headerLines.size) {
+                val line = headerLines[i]
                 if (line.isEmpty()) break
                 if (line.startsWith("Content-Length:", ignoreCase = true)) {
                     contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
@@ -116,14 +135,14 @@ object NewPipeBridge {
 
             var bodyStr = ""
             if (contentLength > 0 && contentLength <= 65536) {
-                val chars = CharArray(contentLength)
+                val bodyBytes = ByteArray(contentLength)
                 var readTotal = 0
                 while (readTotal < contentLength) {
-                    val n = reader.read(chars, readTotal, contentLength - readTotal)
+                    val n = input.read(bodyBytes, readTotal, contentLength - readTotal)
                     if (n <= 0) break
                     readTotal += n
                 }
-                bodyStr = String(chars, 0, readTotal)
+                bodyStr = String(bodyBytes, 0, readTotal, Charsets.UTF_8)
             }
 
             val parts = requestLine.split(" ")
