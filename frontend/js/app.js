@@ -448,6 +448,7 @@ function loadState() {
 }
 
 function setView(view) {
+  closeSearch();
   state.view = view === "player" ? "player" : "home";
   document.body.classList.toggle("view-home", state.view === "home");
   document.body.classList.toggle("view-player", state.view === "player");
@@ -1476,6 +1477,10 @@ function updateSpotifyConnectUI(profile) {
 
 function openSearch() {
   dom.searchWrapper.classList.add("is-expanded");
+  document.body.classList.add("is-search-open");
+  if (window.innerWidth <= 680) {
+    dom.searchInput.placeholder = "Search songs, artists...";
+  }
   dom.searchInput.focus();
   if (dom.searchInput.value.trim() && state.lastSearchResults.length) {
     dom.searchResults.hidden = false;
@@ -1483,9 +1488,18 @@ function openSearch() {
 }
 
 function closeSearch() {
+  clearTimeout(searchTimer);
+  if (searchAbort) {
+    searchAbort.abort();
+    searchAbort = null;
+  }
   dom.searchResults.hidden = true;
+  document.body.classList.remove("is-search-open");
   if (!dom.searchInput.value.trim()) {
     dom.searchWrapper.classList.remove("is-expanded");
+    if (window.innerWidth <= 680) {
+      dom.searchInput.placeholder = "Search";
+    }
   }
   dom.searchInput.blur();
 }
@@ -1592,10 +1606,17 @@ async function performSearch(query) {
 
   try {
     const results = await searchTracks(trimmed, 20, searchAbort.signal);
+    if (
+      dom.searchInput.value.trim() !== trimmed ||
+      !document.body.classList.contains("is-search-open")
+    ) {
+      return;
+    }
     state.lastSearchResults = results;
     renderSearchResults(results);
   } catch (err) {
     if (err.name === "AbortError") return;
+    if (!document.body.classList.contains("is-search-open")) return;
     dom.searchResults.hidden = false;
     dom.searchResultsInner.innerHTML = `<div class="search-status">Search failed. Check your connection and try again.</div>`;
   }
@@ -1799,6 +1820,7 @@ function clearAllQueue() {
    ========================================================================== */
 
 function setLyricsOpen(open) {
+  if (open) closeSearch();
   if (open && !getActiveTrack()) {
     showToast("Play a song to view lyrics");
     return;
@@ -1821,6 +1843,7 @@ function setLyricsOpen(open) {
 }
 
 function setQueueOpen(open) {
+  if (open) closeSearch();
   state.queueOpen = open;
   dom.queueDrawer.classList.toggle("is-open", open);
   dom.queueDrawer.setAttribute("aria-hidden", String(!open));
@@ -1833,6 +1856,7 @@ function setQueueOpen(open) {
 }
 
 function setMoreOpen(open) {
+  if (open) closeSearch();
   state.moreOpen = open;
   dom.morePopover.hidden = !open;
   dom.btnMore.setAttribute("aria-expanded", String(open));
@@ -1852,6 +1876,7 @@ function setVolumeOpen(open) {
 }
 
 function setDevicesOpen(open) {
+  if (open) closeSearch();
   state.devicesOpen = open;
   dom.devicesPopover.hidden = !open;
   dom.btnDevices.setAttribute("aria-expanded", String(open));
@@ -2205,6 +2230,7 @@ function connectToPeer(peer) {
   dom.remoteBanner.hidden = false;
   dom.remoteBannerText.textContent = `Controlling ${peer.name}`;
   dom.btnDevices.classList.add("is-remote-active");
+  document.body.classList.add("is-remote-active");
   setDevicesOpen(false);
   renderDevicesList();
 
@@ -2225,6 +2251,7 @@ function disconnectRemote(restoreLocal = true) {
 
   dom.remoteBanner.hidden = true;
   dom.btnDevices.classList.remove("is-remote-active");
+  document.body.classList.remove("is-remote-active");
 
   if (restoreLocal && savedLocalQueueBeforeRemote) {
     state.queue = savedLocalQueueBeforeRemote.queue;
@@ -2632,9 +2659,16 @@ function bindUIEvents() {
   });
 
   // Fast Search pill (220ms debounce)
+  if (window.innerWidth <= 680) {
+    dom.searchInput.placeholder = "Search";
+  }
   dom.searchPill.addEventListener("click", () => openSearch());
   dom.searchInput.addEventListener("focus", () => {
     dom.searchWrapper.classList.add("is-expanded");
+    document.body.classList.add("is-search-open");
+    if (window.innerWidth <= 680) {
+      dom.searchInput.placeholder = "Search songs, artists...";
+    }
   });
 
   dom.searchInput.addEventListener("input", () => {
@@ -2660,6 +2694,11 @@ function bindUIEvents() {
 
   dom.searchClear.addEventListener("click", (e) => {
     e.stopPropagation();
+    clearTimeout(searchTimer);
+    if (searchAbort) {
+      searchAbort.abort();
+      searchAbort = null;
+    }
     dom.searchInput.value = "";
     dom.searchClear.hidden = true;
     dom.searchResults.hidden = true;

@@ -464,29 +464,55 @@ impl ConnectService {
         info.clone()
     }
 
-    pub async fn update_local_state(&self, mut snap: PlaybackSnapshot) {
+    pub async fn update_local_state(&self, http: &Client, mut snap: PlaybackSnapshot) {
         snap.updated_at_ms = now_unix_ms();
 
-        let (title, artist) = if snap.active_index >= 0
+        let (title, artist, artwork) = if snap.active_index >= 0
             && (snap.active_index as usize) < snap.queue.len()
         {
             let tr = &snap.queue[snap.active_index as usize];
-            (tr.title.clone(), tr.artist.clone())
+            (tr.title.clone(), tr.artist.clone(), tr.thumbnail.clone())
         } else {
-            (String::new(), String::new())
+            (String::new(), String::new(), String::new())
         };
 
-        {
+        let http_port = {
             let mut info = self.self_info.write().await;
             info.is_playing = snap.is_playing;
-            info.now_playing_title = title;
-            info.now_playing_artist = artist;
-        }
+            info.now_playing_title = title.clone();
+            info.now_playing_artist = artist.clone();
+            info.port
+        };
         {
             *self.local_state.write().await = snap.clone();
             *self.last_state_instant.write().await = Some(Instant::now());
         }
-        let _ = self.event_tx.send(ConnectEvent::State(snap));
+        let _ = self.event_tx.send(ConnectEvent::State(snap.clone()));
+
+        // Mirror live playback state to Android's native MediaSessionCompat / Now Playing notification
+        #[cfg(target_os = "android")]
+        if !title.is_empty() {
+            let http_cl = http.clone();
+            let payload = json!({
+                "title": title,
+                "artist": artist,
+                "artwork": artwork,
+                "isPlaying": snap.is_playing,
+                "positionMs": (snap.current_time.max(0.0) * 1000.0).round() as u64,
+                "durationMs": (snap.duration.max(0.0) * 1000.0).round() as u64,
+                "httpPort": http_port,
+            });
+            tokio::spawn(async move {
+                let _ = http_cl
+                    .post("http://127.0.0.1:17429/media-state")
+                    .json(&payload)
+                    .timeout(Duration::from_secs(2))
+                    .send()
+                    .await;
+            });
+        }
+        #[cfg(not(target_os = "android"))]
+        let _ = (http, artwork, http_port);
     }
 
     pub async fn get_interpolated_state(&self) -> PlaybackSnapshot {

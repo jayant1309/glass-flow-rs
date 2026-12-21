@@ -33,6 +33,9 @@ def patch_manifest(manifest_path: Path) -> None:
         "android.permission.ACCESS_WIFI_STATE",
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.POST_NOTIFICATIONS",
     ):
         if perm not in existing_perms:
             el = ET.Element("uses-permission")
@@ -70,6 +73,16 @@ def patch_manifest(manifest_path: Path) -> None:
                 if "android.intent.category.LEANBACK_LAUNCHER" not in cats:
                     cat = ET.SubElement(intent, "category")
                     cat.set(a("name"), "android.intent.category.LEANBACK_LAUNCHER")
+
+    # Register MediaPlaybackService for native Android Lock Screen & Quick Settings Now Playing
+    existing_services = {
+        el.get(a("name")) for el in app_el.findall("service")
+    }
+    if ".MediaPlaybackService" not in existing_services:
+        svc = ET.SubElement(app_el, "service")
+        svc.set(a("name"), ".MediaPlaybackService")
+        svc.set(a("exported"), "false")
+        svc.set(a("foregroundServiceType"), "mediaPlayback")
 
     tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
 
@@ -114,13 +127,18 @@ def patch_app_build_gradle(gradle_path: Path) -> None:
             1,
         )
 
-    # Add NewPipeExtractor, OkHttp, and desugar_jdk_libs_nio dependencies
+    # Add NewPipeExtractor, OkHttp, AndroidX MediaSession, and desugar_jdk_libs_nio dependencies
     deps_to_add = [
         '    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")',
         '    implementation("com.squareup.okhttp3:okhttp:4.12.0")',
+        '    implementation("androidx.media:media:1.7.0")',
+        '    implementation("androidx.core:core-ktx:1.13.1")',
         '    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.4")',
     ]
-    missing = [d for d in deps_to_add if d.strip() not in text]
+    missing = [
+        d for d in deps_to_add
+        if d.strip() not in text and not ("androidx.core:core-ktx" in d and "androidx.core:core-ktx" in text)
+    ]
     if missing:
         m = re.search(r"dependencies\s*\{", text)
         if m:
@@ -134,7 +152,8 @@ def patch_app_build_gradle(gradle_path: Path) -> None:
 
 def patch_proguard_rules(proguard_path: Path) -> None:
     rules = (
-        "\n# Keep Mozilla Rhino & NewPipeExtractor classes used for YouTube signature decryption\n"
+        "\n# Keep Glass Flow Android classes & Mozilla Rhino / NewPipeExtractor for YouTube decryption\n"
+        "-keep class com.jayant.glassflow.** { *; }\n"
         "-keep class org.mozilla.javascript.** { *; }\n"
         "-keep class org.mozilla.classfile.ClassFileWriter\n"
         "-keep class org.schabi.newpipe.** { *; }\n"
@@ -144,7 +163,7 @@ def patch_proguard_rules(proguard_path: Path) -> None:
         "-dontwarn jdk.dynalink.**\n"
     )
     existing = proguard_path.read_text(encoding="utf-8") if proguard_path.exists() else ""
-    if "jdk.dynalink" not in existing:
+    if "com.jayant.glassflow" not in existing:
         proguard_path.write_text(existing + rules, encoding="utf-8")
 
 
@@ -174,10 +193,10 @@ def main() -> None:
     patch_app_build_gradle(app_gradle)
     patch_proguard_rules(android_dir / "app/proguard-rules.pro")
 
-    # Copy Kotlin NewPipeBridge & MainActivity into package com.jayant.glassflow
+    # Copy Kotlin NewPipeBridge, MediaPlaybackService & MainActivity into package com.jayant.glassflow
     pkg_dir = android_dir / "app/src/main/java/com/jayant/glassflow"
     pkg_dir.mkdir(parents=True, exist_ok=True)
-    for fname in ("NewPipeBridge.kt", "MainActivity.kt"):
+    for fname in ("NewPipeBridge.kt", "MediaPlaybackService.kt", "MainActivity.kt"):
         shutil.copy2(repo_root / "platforms/android" / fname, pkg_dir / fname)
 
     # Copy Fire TV / Android TV 320x180 banner

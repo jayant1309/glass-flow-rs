@@ -1,0 +1,377 @@
+package com.jayant.glassflow
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaSessionCompat
+import android.support.v4.media.session.PlaybackStateCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.media.app.NotificationCompat.MediaStyle
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class MediaPlaybackService : Service() {
+    companion object {
+        private const val CHANNEL_ID = "glassflow_playback"
+        private const val NOTIF_ID = 17420
+
+        private const val ACTION_UPDATE = "com.jayant.glassflow.action.UPDATE"
+        private const val ACTION_PREV = "com.jayant.glassflow.action.PREV"
+        private const val ACTION_TOGGLE = "com.jayant.glassflow.action.TOGGLE"
+        private const val ACTION_NEXT = "com.jayant.glassflow.action.NEXT"
+        private const val ACTION_STOP = "com.jayant.glassflow.action.STOP"
+
+        @Volatile
+        private var activeInstance: MediaPlaybackService? = null
+
+        @Volatile
+        private var pendingState: PlaybackData? = null
+
+        private val bgExec = Executors.newCachedThreadPool()
+        private val httpClient = OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .build()
+
+        data class PlaybackData(
+            val title: String,
+            val artist: String,
+            val artworkUrl: String,
+            val isPlaying: Boolean,
+            val positionMs: Long,
+            val durationMs: Long,
+            val httpPort: Int,
+        )
+
+        fun updatePlayback(context: Context, json: JSONObject) {
+            val title = json.optString("title", "").trim()
+            if (title.isEmpty()) return
+            val data = PlaybackData(
+                title = title,
+                artist = json.optString("artist", "Glass Flow").trim().ifEmpty { "Glass Flow" },
+                artworkUrl = json.optString("artwork", "").trim(),
+                isPlaying = json.optBoolean("isPlaying", false),
+                positionMs = json.optLong("positionMs", 0L).coerceAtLeast(0L),
+                durationMs = json.optLong("durationMs", 0L).coerceAtLeast(0L),
+                httpPort = json.optInt("httpPort", 17420).takeIf { it > 0 } ?: 17420,
+            )
+            pendingState = data
+
+            val running = activeInstance
+            if (running != null) {
+                running.applyState(data)
+                return
+            }
+
+            if (!data.isPlaying) return
+
+            val intent = Intent(context, MediaPlaybackService::class.java).apply {
+                action = ACTION_UPDATE
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    ContextCompat.startForegroundService(context, intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Throwable) {
+                // Ignore if Android 12+ blocks starting foreground service while backgrounded
+            }
+        }
+    }
+
+    private lateinit var mediaSession: MediaSessionCompat
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var currentData: PlaybackData? = null
+    private var cachedArtUrl: String = ""
+    @Volatile
+    private var cachedArtBitmap: Bitmap? = null
+    private var isInForeground: Boolean = false
+
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
+        ensureNotificationChannel()
+
+        mediaSession = MediaSessionCompat(this, "GlassFlowMedia").apply {
+            setCallback(object : MediaSessionCompat.Callback() {
+                override fun onPlay() = sendLocalCommand("""{"action":"play"}""")
+                override fun onPause() = sendLocalCommand("""{"action":"pause"}""")
+                override fun onSkipToNext() = sendLocalCommand("""{"action":"next"}""")
+                override fun onSkipToPrevious() = sendLocalCommand("""{"action":"prev"}""")
+                override fun onSeekTo(pos: Long) {
+                    val sec = (pos.coerceAtLeast(0L) / 1000.0)
+                    sendLocalCommand("""{"action":"seek","position":$sec}""")
+                }
+                override fun onStop() {
+                    sendLocalCommand("""{"action":"pause"}""")
+                    stopSelf()
+                }
+            })
+            isActive = true
+        }
+
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "glassflow:audio")
+            wakeLock?.setReferenceCounted(false)
+        } catch (_: Throwable) {
+            // Non-fatal
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_PREV -> sendLocalCommand("""{"action":"prev"}""")
+            ACTION_TOGGLE -> sendLocalCommand("""{"action":"toggle"}""")
+            ACTION_NEXT -> sendLocalCommand("""{"action":"next"}""")
+            ACTION_STOP -> {
+                sendLocalCommand("""{"action":"pause"}""")
+                releaseWakeLock()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            else -> {
+                pendingState?.let { applyState(it) }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        activeInstance = null
+        releaseWakeLock()
+        try {
+            mediaSession.isActive = false
+            mediaSession.release()
+        } catch (_: Throwable) {
+            // Ignore cleanup errors
+        }
+        super.onDestroy()
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Playback Controls",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Now Playing controls and lock screen playback"
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun acquireWakeLock() {
+        try {
+            wakeLock?.let { if (!it.isHeld) it.acquire(4 * 60 * 60 * 1000L) }
+        } catch (_: Throwable) {
+            // Ignore
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {
+            // Ignore
+        }
+    }
+
+    private fun applyState(data: PlaybackData) {
+        currentData = data
+
+        if (data.isPlaying) acquireWakeLock() else releaseWakeLock()
+
+        val stateCode = if (data.isPlaying) {
+            PlaybackStateCompat.STATE_PLAYING
+        } else {
+            PlaybackStateCompat.STATE_PAUSED
+        }
+        val actions = PlaybackStateCompat.ACTION_PLAY or
+            PlaybackStateCompat.ACTION_PAUSE or
+            PlaybackStateCompat.ACTION_PLAY_PAUSE or
+            PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+            PlaybackStateCompat.ACTION_SEEK_TO or
+            PlaybackStateCompat.ACTION_STOP
+
+        mediaSession.setPlaybackState(
+            PlaybackStateCompat.Builder()
+                .setActions(actions)
+                .setState(stateCode, data.positionMs, if (data.isPlaying) 1.0f else 0.0f)
+                .build()
+        )
+
+        val art = if (data.artworkUrl == cachedArtUrl) cachedArtBitmap else null
+        updateMetadataAndNotification(data, art)
+
+        if (data.artworkUrl.isNotEmpty() && data.artworkUrl != cachedArtUrl) {
+            val targetUrl = data.artworkUrl
+            cachedArtUrl = targetUrl
+            cachedArtBitmap = null
+            bgExec.execute {
+                val bmp = fetchBitmap(targetUrl)
+                if (bmp != null && cachedArtUrl == targetUrl) {
+                    cachedArtBitmap = bmp
+                    currentData?.let { latest ->
+                        if (latest.artworkUrl == targetUrl) {
+                            updateMetadataAndNotification(latest, bmp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateMetadataAndNotification(data: PlaybackData, art: Bitmap?) {
+        val metaBuilder = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, data.title)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, data.artist)
+        if (data.durationMs > 0) {
+            metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, data.durationMs)
+        }
+        if (art != null) {
+            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+        }
+        mediaSession.setMetadata(metaBuilder.build())
+
+        val notif = buildNotification(data, art)
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+
+        if (data.isPlaying) {
+            try {
+                val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                } else {
+                    0
+                }
+                ServiceCompat.startForeground(this, NOTIF_ID, notif, fgType)
+                isInForeground = true
+            } catch (_: Throwable) {
+                nm?.notify(NOTIF_ID, notif)
+            }
+        } else {
+            if (isInForeground) {
+                try {
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+                } catch (_: Throwable) {
+                    // Ignore
+                }
+                isInForeground = false
+            }
+            nm?.notify(NOTIF_ID, notif)
+        }
+    }
+
+    private fun serviceActionIntent(action: String, reqCode: Int): PendingIntent {
+        val intent = Intent(this, MediaPlaybackService::class.java).setAction(action)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getService(this, reqCode, intent, flags)
+    }
+
+    private fun buildNotification(data: PlaybackData, art: Bitmap?): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPi = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val smallIcon = applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.ic_media_play
+        val playPauseIcon = if (data.isPlaying) {
+            android.R.drawable.ic_media_pause
+        } else {
+            android.R.drawable.ic_media_play
+        }
+        val playPauseLabel = if (data.isPlaying) "Pause" else "Play"
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(smallIcon)
+            .setLargeIcon(art)
+            .setContentTitle(data.title)
+            .setContentText(data.artist)
+            .setContentIntent(contentPi)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOnlyAlertOnce(true)
+            .setOngoing(data.isPlaying)
+            .addAction(
+                android.R.drawable.ic_media_previous,
+                "Previous",
+                serviceActionIntent(ACTION_PREV, 1)
+            )
+            .addAction(
+                playPauseIcon,
+                playPauseLabel,
+                serviceActionIntent(ACTION_TOGGLE, 2)
+            )
+            .addAction(
+                android.R.drawable.ic_media_next,
+                "Next",
+                serviceActionIntent(ACTION_NEXT, 3)
+            )
+            .setStyle(
+                MediaStyle()
+                    .setMediaSession(mediaSession.sessionToken)
+                    .setShowActionsInCompactView(0, 1, 2)
+            )
+            .build()
+    }
+
+    private fun fetchBitmap(url: String): Bitmap? {
+        return try {
+            val req = Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val bytes = resp.body?.bytes() ?: return null
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun sendLocalCommand(jsonBody: String) {
+        val port = currentData?.httpPort ?: pendingState?.httpPort ?: 17420
+        bgExec.execute {
+            try {
+                val mediaType = "application/json; charset=utf-8".toMediaType()
+                val req = Request.Builder()
+                    .url("http://127.0.0.1:$port/api/connect/command")
+                    .post(jsonBody.toRequestBody(mediaType))
+                    .build()
+                httpClient.newCall(req).execute().close()
+            } catch (_: Throwable) {
+                // Ignore if server is shutting down
+            }
+        }
+    }
+}

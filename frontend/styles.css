@@ -24,6 +24,8 @@
   --card-size: clamp(235px, 26vw, 325px);
   --card-radius: 26px;
   --dock-height: 76px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 *,
@@ -2889,128 +2891,579 @@ body.is-tv #carousel-viewport.tv-focused .cf-card.is-active {
 }
 
 /* ==========================================================================
-   Android Mobile Touch Layout & Safe-Area Insets (body.is-mobile / <= 640px)
+   Native-Feeling Android Mobile Touch Layout & Safe-Area Insets
    ========================================================================== */
 
+body.is-mobile:not(.is-tv) {
+  --safe-top: max(env(safe-area-inset-top, 0px), 24px);
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), 14px);
+  --glass-blur: 20px;
+}
+
 body.is-mobile .glass-sheen {
-  display: none;
+  display: none !important;
 }
 
-body.is-mobile .top-bar {
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
+body.is-mobile .remote-banner {
+  bottom: calc(var(--safe-bottom) + 80px);
 }
 
-body.is-mobile .player-dock {
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
-}
-
-body.is-mobile .home-scroll,
-body.is-mobile .playlist-detail-scroll {
-  padding-top: calc(env(safe-area-inset-top, 0px) + 84px);
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 124px);
-}
-
-@media (max-width: 640px) {
-  :root {
-    --card-size: min(240px, 68vw);
-    --dock-height: 68px;
+@media (max-width: 680px) {
+  body:not(.is-tv) {
+    --card-size: min(264px, 70vw, 34dvh);
+    --card-radius: 24px;
+    --dock-height: 64px;
   }
 
-  .top-bar {
-    top: calc(env(safe-area-inset-top, 0px) + 10px);
+  /* ---- Mobile Top Bar ---- */
+  body:not(.is-tv) .top-bar {
+    top: calc(var(--safe-top) + 8px);
     left: 12px;
     right: 12px;
+    display: flex;
+    align-items: center;
     gap: 8px;
-    grid-template-columns: auto 1fr;
   }
 
-  .nav-switcher {
-    height: 40px;
+  body:not(.is-tv) .nav-switcher {
+    height: 38px;
+    flex-shrink: 0;
+    padding: 3px;
   }
 
-  .nav-switcher-inner {
-    min-width: 158px;
+  body:not(.is-tv) .nav-switcher-inner {
+    min-width: 126px;
   }
 
-  .nav-tab {
-    padding: 0 11px;
-    font-size: 12.5px;
+  body:not(.is-tv) .nav-tab {
+    padding: 0 9px;
+    font-size: 12px;
   }
 
-  .search-wrapper {
-    justify-self: end;
+  body:not(.is-tv) .search-wrapper {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    align-items: stretch;
+  }
+
+  body:not(.is-tv) .search-pill {
     width: 100%;
-    max-width: 100%;
+    height: 38px;
   }
 
-  .search-pill {
-    width: 100%;
-    height: 40px;
-  }
-
-  .search-kbd {
-    display: none;
-  }
-
-  .home-scroll,
-  .playlist-detail-scroll {
-    padding: calc(env(safe-area-inset-top, 0px) + 74px) 14px calc(env(safe-area-inset-bottom, 0px) + 116px);
-  }
-
-  .home-hero {
-    margin-bottom: 22px;
-  }
-
-  .playlist-card {
-    width: 148px;
-    padding: 10px;
-  }
-
-  .track-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .player-dock {
-    width: calc(100vw - 20px);
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
-    border-radius: 32px;
-  }
-
-  .dock-inner {
+  body:not(.is-tv) .search-pill-inner {
     padding: 0 10px;
     gap: 6px;
   }
 
-  .now-playing-island {
-    min-width: 0;
-    padding: 6px 8px 4px;
+  body:not(.is-tv) #search-input {
+    font-size: 13px;
   }
 
-  .dock-art-wrap {
+  body:not(.is-tv) .search-kbd {
+    display: none;
+  }
+
+  body:not(.is-tv) .spotify-pill {
+    display: inline-flex;
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  body:not(.is-tv) #spotify-pill-label {
+    display: none;
+  }
+
+  /* When typing in Search on phone, give Search 100% width and full-width results sheet */
+  body:not(.is-tv).is-search-open .nav-switcher,
+  body:not(.is-tv).is-search-open .spotify-pill {
+    display: none;
+  }
+
+  body:not(.is-tv) .search-results {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: calc(var(--safe-top) + 54px);
+    width: auto;
+    margin-top: 0;
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 138px);
+    border-radius: 22px;
+    background: rgba(18, 18, 22, 0.92);
+    z-index: 95;
+  }
+
+  body:not(.is-tv) .search-results-inner {
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 140px);
+  }
+
+  /* ---- Mobile Home View ---- */
+  body:not(.is-tv) .home-scroll,
+  body:not(.is-tv) .playlist-detail-scroll {
+    padding: calc(var(--safe-top) + 60px) 14px calc(var(--safe-bottom) + 96px);
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body:not(.is-tv) .home-hero {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    margin-bottom: 22px;
+  }
+
+  body:not(.is-tv) .home-greeting {
+    font-size: 26px;
+  }
+
+  body:not(.is-tv) .home-subtitle {
+    font-size: 13px;
+    margin-top: 4px;
+  }
+
+  body:not(.is-tv) .spotify-import-form {
+    width: 100%;
+    height: 40px;
+  }
+
+  body:not(.is-tv) .home-section {
+    margin-bottom: 28px;
+  }
+
+  body:not(.is-tv) .section-header h2 {
+    font-size: 18px;
+  }
+
+  body:not(.is-tv) .section-actions {
+    gap: 6px;
+  }
+
+  body:not(.is-tv) .mini-glass-pill {
+    height: 30px;
+    padding: 0 11px;
+    font-size: 12px;
+  }
+
+  body:not(.is-tv) .taste-tuner {
+    padding: 14px;
+    border-radius: 20px;
+    margin-bottom: 22px;
+  }
+
+  body:not(.is-tv) .taste-chip {
+    height: 32px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+
+  body:not(.is-tv) .playlist-shelf {
+    margin: 0 -14px;
+    padding: 4px 14px 12px;
+    gap: 12px;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body:not(.is-tv) .playlist-card {
+    width: 146px;
+    padding: 9px;
+    border-radius: 18px;
+    scroll-snap-align: start;
+  }
+
+  body:not(.is-tv) .playlist-card-play {
+    opacity: 0.92;
+    transform: none;
+    width: 32px;
+    height: 32px;
+    right: 6px;
+    bottom: 6px;
+  }
+
+  body:not(.is-tv) .playlist-card-play svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  body:not(.is-tv) .track-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  body:not(.is-tv) .home-track-row {
+    min-height: 58px;
+    padding: 8px 10px;
+    gap: 10px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  body:not(.is-tv) .home-track-art {
+    width: 44px;
+    height: 44px;
+  }
+
+  body:not(.is-tv) .playlist-detail-hero {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 14px;
+    margin-bottom: 20px;
+  }
+
+  body:not(.is-tv) .pd-cover {
+    width: 174px;
+    height: 174px;
+    border-radius: 18px;
+  }
+
+  body:not(.is-tv) .pd-title {
+    font-size: 24px;
+  }
+
+  body:not(.is-tv) .pd-actions {
+    justify-content: center;
+  }
+
+  /* ---- Mode A: Home Floating Apple-Music Mini-Player ---- */
+  body.view-home:not(.is-tv) .player-dock {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    transform: none;
+    height: 62px;
+    bottom: calc(var(--safe-bottom) + 10px);
+    border-radius: 22px;
+  }
+
+  body.view-home:not(.is-tv) .dock-inner {
+    padding: 0 8px 0 8px;
+    gap: 6px;
+  }
+
+  body.view-home:not(.is-tv) .now-playing-island {
+    order: 1;
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+    height: 50px;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 4px 2px 0 2px;
+  }
+
+  body.view-home:not(.is-tv) .dock-art-wrap {
+    width: 40px;
+    height: 40px;
+    border-radius: 9px;
+  }
+
+  body.view-home:not(.is-tv) .dock-title {
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+
+  body.view-home:not(.is-tv) .dock-artist {
+    font-size: 11.5px;
+  }
+
+  body.view-home:not(.is-tv) #btn-like,
+  body.view-home:not(.is-tv) .more-anchor,
+  body.view-home:not(.is-tv) .dock-eq {
+    display: none;
+  }
+
+  body.view-home:not(.is-tv) .dock-transport {
+    order: 2;
+    gap: 2px;
+  }
+
+  body.view-home:not(.is-tv) #btn-prev {
+    display: none;
+  }
+
+  body.view-home:not(.is-tv) #btn-play {
+    width: 38px;
+    height: 38px;
+  }
+
+  body.view-home:not(.is-tv) #btn-next {
     width: 36px;
     height: 36px;
   }
 
-  .dock-title {
-    font-size: 13px;
+  body.view-home:not(.is-tv) .dock-utilities {
+    order: 3;
+    gap: 0;
   }
 
-  .dock-artist {
-    font-size: 11px;
-  }
-
-  .volume-anchor {
+  body.view-home:not(.is-tv) #btn-lyrics,
+  body.view-home:not(.is-tv) #btn-queue,
+  body.view-home:not(.is-tv) .volume-anchor {
     display: none;
   }
 
-  .devices-popover {
-    right: -4px;
+  body.view-home:not(.is-tv) #btn-devices {
+    width: 34px;
+    height: 34px;
   }
 
-  .queue-drawer {
-    left: 10px;
-    right: 10px;
+  /* ---- Mode B: Full Native Mobile Now Playing ---- */
+  body.view-player:not(.is-tv) .stage {
+    display: block;
+    padding: 0;
+  }
+
+  body.view-player:not(.is-tv) .carousel-viewport {
+    position: absolute;
+    top: calc(var(--safe-top) + 56px);
+    bottom: calc(var(--safe-bottom) + 232px);
+    left: 0;
+    right: 0;
+    height: auto;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  body.view-player:not(.is-tv) .player-dock {
+    left: 12px;
+    right: 12px;
     width: auto;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + var(--dock-height) + 20px);
+    transform: none;
+    height: auto;
+    bottom: calc(var(--safe-bottom) + 10px);
+    border-radius: 28px;
+    padding: 14px 16px 10px;
+  }
+
+  body.view-player:not(.is-tv) .dock-inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 0;
+    height: auto;
+  }
+
+  body.view-player:not(.is-tv) .now-playing-island {
+    order: 1;
+    flex: none;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    gap: 10px;
+  }
+
+  body.view-player:not(.is-tv) .dock-art-wrap,
+  body.view-player:not(.is-tv) .dock-eq {
+    display: none;
+  }
+
+  body.view-player:not(.is-tv) .dock-title {
+    font-size: 17.5px;
+    font-weight: 680;
+    letter-spacing: -0.02em;
+  }
+
+  body.view-player:not(.is-tv) .dock-artist {
+    font-size: 13.5px;
+  }
+
+  body.view-player:not(.is-tv) #btn-like,
+  body.view-player:not(.is-tv) .island-more-btn {
+    width: 34px;
+    height: 34px;
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  body.view-player:not(.is-tv) #btn-like svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  body.view-player:not(.is-tv) .scrubber {
+    height: 24px;
+    margin: 2px 0 0;
+    padding: 0;
+    align-items: center;
+  }
+
+  body.view-player:not(.is-tv) .scrubber-track {
+    height: 4px;
+  }
+
+  body.view-player:not(.is-tv) .scrubber-thumb {
+    width: 12px;
+    height: 12px;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+
+  body.view-player:not(.is-tv) .dock-transport {
+    order: 2;
+    justify-content: center;
+    gap: 28px;
+  }
+
+  body.view-player:not(.is-tv) #btn-prev,
+  body.view-player:not(.is-tv) #btn-next {
+    width: 46px;
+    height: 46px;
+  }
+
+  body.view-player:not(.is-tv) #btn-prev svg,
+  body.view-player:not(.is-tv) #btn-next svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  body.view-player:not(.is-tv) #btn-play {
+    width: 58px;
+    height: 58px;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+  }
+
+  body.view-player:not(.is-tv) #btn-play svg {
+    width: 27px;
+    height: 27px;
+  }
+
+  body.view-player:not(.is-tv) .dock-utilities {
+    order: 3;
+    justify-content: space-around;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.09);
+  }
+
+  body.view-player:not(.is-tv) .dock-util-btn {
+    width: 44px;
+    height: 36px;
+  }
+
+  body.view-player:not(.is-tv) .volume-anchor {
+    display: none;
+  }
+
+  /* Show Volume control automatically on mobile when remotely controlling a Mac/PC/Fire TV */
+  body.view-player.is-remote-active:not(.is-tv) .volume-anchor {
+    display: block;
+  }
+
+  /* ---- Mobile Split Lyrics (Full Clean Canvas Above Player Deck) ---- */
+  body.view-player:not(.is-tv) .stage.split-lyrics .carousel-viewport {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 280ms ease;
+  }
+
+  body.view-player:not(.is-tv) .stage.split-lyrics .carousel-stage {
+    transform: none;
+  }
+
+  body.view-player:not(.is-tv) .lyrics-panel {
+    left: 14px;
+    right: 14px;
+    width: auto;
+    top: calc(var(--safe-top) + 56px);
+    bottom: calc(var(--safe-bottom) + 236px);
+    height: auto;
+  }
+
+  body.view-player:not(.is-tv) .lyric-line {
+    font-size: 22px;
+    line-height: 1.35;
+    padding: 8px 4px;
+  }
+
+  /* ---- Mobile Floating Bottom Sheets (Never Clip Off-Screen) ---- */
+  body:not(.is-tv) .dock-inner,
+  body:not(.is-tv) .now-playing-island,
+  body:not(.is-tv) .more-anchor,
+  body:not(.is-tv) .devices-anchor {
+    position: static;
+    z-index: auto;
+  }
+
+  body:not(.is-tv) .popover-menu,
+  body:not(.is-tv) .devices-popover {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    max-height: 70dvh;
+    border-radius: 28px;
+    transform-origin: bottom center;
+    background: rgba(16, 16, 20, 0.98);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow:
+      0 -12px 44px rgba(0, 0, 0, 0.72),
+      0 20px 56px rgba(0, 0, 0, 0.65);
+    z-index: 98;
+  }
+
+  body:not(.is-tv) .queue-drawer {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    top: auto;
+    bottom: calc(var(--safe-bottom) + 12px);
+    width: auto;
+    max-height: 70dvh;
+    border-radius: 26px;
+    transform-origin: bottom center;
+    background: rgba(18, 18, 22, 0.94);
+    z-index: 94;
+  }
+
+  body:not(.is-tv) .popover-menu {
+    padding: 10px;
+  }
+
+  body:not(.is-tv) .popover-item {
+    min-height: 44px;
+    font-size: 14.5px;
+  }
+
+  body:not(.is-tv) .quality-seg {
+    height: 36px;
+    font-size: 13px;
+  }
+
+  body:not(.is-tv) .queue-drawer {
+    transform: translate3d(0, 120%, 0);
+  }
+
+  body:not(.is-tv) .queue-drawer.is-open {
+    transform: translate3d(0, 0, 0);
+  }
+
+  /* ---- Mobile Remote Banner & Toasts ---- */
+  body.view-home:not(.is-tv) .remote-banner {
+    bottom: calc(var(--safe-bottom) + 80px);
+    top: auto;
+  }
+
+  body.view-player:not(.is-tv) .remote-banner {
+    top: calc(var(--safe-top) + 52px);
+    bottom: auto;
+  }
+
+  body:not(.is-tv) .toast {
+    top: calc(var(--safe-top) + 54px);
+    bottom: auto;
+    max-width: calc(100vw - 32px);
+    text-align: center;
   }
 }

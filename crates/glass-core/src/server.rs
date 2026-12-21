@@ -818,7 +818,7 @@ async fn api_connect_post_state(
     State(state): State<Arc<AppState>>,
     Json(snap): Json<PlaybackSnapshot>,
 ) -> impl IntoResponse {
-    state.connect.update_local_state(snap).await;
+    state.connect.update_local_state(&state.http, snap).await;
     Json(json!({ "ok": true }))
 }
 

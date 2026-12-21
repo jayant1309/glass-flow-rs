@@ -1,5 +1,6 @@
 package com.jayant.glassflow
 
+import android.content.Context
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -26,6 +27,13 @@ object NewPipeBridge {
     private const val PORT = 17429
     private val started = AtomicBoolean(false)
     private val executor = Executors.newCachedThreadPool()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    fun initContext(ctx: Context) {
+        appContext = ctx.applicationContext
+    }
 
     private val okHttp: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -97,10 +105,25 @@ object NewPipeBridge {
             sock.soTimeout = 15000
             val reader = BufferedReader(InputStreamReader(sock.getInputStream()))
             val requestLine = reader.readLine() ?: return
-            // Drain remaining request headers
+            var contentLength = 0
             while (true) {
                 val line = reader.readLine() ?: break
                 if (line.isEmpty()) break
+                if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                    contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                }
+            }
+
+            var bodyStr = ""
+            if (contentLength > 0 && contentLength <= 65536) {
+                val chars = CharArray(contentLength)
+                var readTotal = 0
+                while (readTotal < contentLength) {
+                    val n = reader.read(chars, readTotal, contentLength - readTotal)
+                    if (n <= 0) break
+                    readTotal += n
+                }
+                bodyStr = String(chars, 0, readTotal)
             }
 
             val parts = requestLine.split(" ")
@@ -117,6 +140,17 @@ object NewPipeBridge {
                 "/lan-ip" -> {
                     val ip = detectWifiIpv4()
                     writeJson(sock, 200, JSONObject().put("ip", ip).toString())
+                }
+                "/media-state" -> {
+                    try {
+                        if (bodyStr.isNotBlank()) {
+                            val payload = JSONObject(bodyStr)
+                            appContext?.let { MediaPlaybackService.updatePlayback(it, payload) }
+                        }
+                        writeJson(sock, 200, """{"ok":true}""")
+                    } catch (_: Throwable) {
+                        writeJson(sock, 400, """{"ok":false}""")
+                    }
                 }
                 "/extract" -> {
                     val id = params["id"]?.trim().orEmpty()
