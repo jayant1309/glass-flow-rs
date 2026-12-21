@@ -1,21 +1,51 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
+
+fn deserialize_u64_lenient<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let v = Option::<Value>::deserialize(deserializer)?;
+    Ok(match v {
+        Some(Value::Number(n)) => {
+            if let Some(u) = n.as_u64() {
+                u
+            } else if let Some(i) = n.as_i64() {
+                i.max(0) as u64
+            } else if let Some(f) = n.as_f64() {
+                f.max(0.0).round() as u64
+            } else {
+                0
+            }
+        }
+        Some(Value::String(s)) => s.trim().parse::<f64>().map(|f| f.max(0.0).round() as u64).unwrap_or(0),
+        _ => 0,
+    })
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
+    #[serde(default)]
     pub id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub spotify_id: Option<String>,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub artist: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub raw_title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_u64_lenient")]
     pub duration: u64,
+    #[serde(default)]
     pub thumbnail: String,
+    #[serde(default)]
     pub thumbnail_fallback: String,
     #[serde(default)]
     pub art_hydrated: bool,
+    #[serde(default)]
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub reason: Option<String>,
@@ -369,6 +399,13 @@ pub struct RemoteCommand {
     pub quality: Option<String>,
     #[serde(default)]
     pub snapshot: Option<PlaybackSnapshot>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SequencedCommand {
+    pub seq: u64,
+    pub command: RemoteCommand,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

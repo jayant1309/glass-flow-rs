@@ -95,7 +95,16 @@ export async function sendRemoteCommand(peerId, command) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(command),
   });
-  if (!res.ok) throw new Error(`Remote command failed (${res.status})`);
+  if (!res.ok) {
+    let msg = `Remote command failed (${res.status})`;
+    try {
+      const err = await res.json();
+      if (err.detail) msg = err.detail;
+    } catch {
+      // Ignore
+    }
+    throw new Error(msg);
+  }
   return res.json();
 }
 
@@ -119,19 +128,80 @@ export async function transferPlaybackTo(targetPeerId) {
 }
 
 export function subscribeConnectEvents({ onCommand } = {}) {
-  if (typeof EventSource === "undefined") return () => {};
   let es = null;
   let closed = false;
   let retryTimer = null;
+  let pollTimer = null;
+  let pollInFlight = false;
+  let initialized = false;
+  let lastProcessedSeq = 0;
 
-  const open = () => {
-    if (closed) return;
+  const dispatchSequenced = (seq, cmd) => {
+    if (!cmd || !cmd.action) return;
+    if (typeof seq === "number" && seq > 0) {
+      if (seq <= lastProcessedSeq) return;
+      lastProcessedSeq = seq;
+    }
+    onCommand?.(cmd);
+  };
+
+  const pollCommands = async (initOnly = false) => {
+    if (closed || pollInFlight) return;
+    pollInFlight = true;
+    try {
+      const since = initOnly ? 0 : lastProcessedSeq;
+      const res = await fetch(`/api/connect/commands?since=${since}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const latest = Number(data?.latestSeq) || 0;
+      if (initOnly && !initialized) {
+        lastProcessedSeq = Math.max(lastProcessedSeq, latest);
+        initialized = true;
+        return;
+      }
+      initialized = true;
+      const list = Array.isArray(data?.commands) ? data.commands : [];
+      for (const item of list) {
+        if (item && typeof item.seq === "number" && item.command) {
+          dispatchSequenced(item.seq, item.command);
+        }
+      }
+      if (latest > lastProcessedSeq && !list.length) {
+        lastProcessedSeq = latest;
+      }
+    } catch {
+      // Transient local fetch error; next tick retries
+    } finally {
+      pollInFlight = false;
+    }
+  };
+
+  const openSse = () => {
+    if (closed || typeof EventSource === "undefined") return;
     try {
       es = new EventSource("/api/connect/events");
+      es.addEventListener("ready", (ev) => {
+        try {
+          const payload = JSON.parse(ev.data);
+          if (!initialized && typeof payload?.latestSeq === "number") {
+            lastProcessedSeq = Math.max(lastProcessedSeq, payload.latestSeq);
+            initialized = true;
+          }
+        } catch {
+          // Ignore
+        }
+      });
       es.addEventListener("command", (ev) => {
         try {
-          const cmd = JSON.parse(ev.data);
-          onCommand?.(cmd);
+          const payload = JSON.parse(ev.data);
+          if (payload && typeof payload.seq === "number" && payload.command) {
+            initialized = true;
+            dispatchSequenced(payload.seq, payload.command);
+          } else if (payload && payload.action) {
+            onCommand?.(payload);
+          }
         } catch {
           // Ignore malformed event
         }
@@ -143,21 +213,40 @@ export function subscribeConnectEvents({ onCommand } = {}) {
         }
         if (!closed) {
           clearTimeout(retryTimer);
-          retryTimer = setTimeout(open, 2500);
+          retryTimer = setTimeout(openSse, 2500);
         }
       };
     } catch {
       if (!closed) {
         clearTimeout(retryTimer);
-        retryTimer = setTimeout(open, 3000);
+        retryTimer = setTimeout(openSse, 3000);
       }
     }
   };
 
-  open();
+  const onWake = () => {
+    if (!closed && document.visibilityState !== "hidden") {
+      pollCommands(false);
+      if (!es) openSse();
+    }
+  };
+
+  document.addEventListener("visibilitychange", onWake);
+  window.addEventListener("focus", onWake);
+
+  pollCommands(true).finally(() => {
+    if (!closed) {
+      openSse();
+      pollTimer = setInterval(() => pollCommands(false), 450);
+    }
+  });
+
   return () => {
     closed = true;
     clearTimeout(retryTimer);
+    clearInterval(pollTimer);
+    document.removeEventListener("visibilitychange", onWake);
+    window.removeEventListener("focus", onWake);
     if (es) es.close();
   };
 }

@@ -5,6 +5,8 @@ const STIFFNESS = 92;
 const DAMPING = 19;
 const SPLIT_STIFFNESS = 95;
 const SPLIT_DAMPING = 20;
+const PAUSE_STIFFNESS = 105;
+const PAUSE_DAMPING = 20;
 const VISIBLE_RADIUS = 4;
 
 function trackIdentity(track) {
@@ -29,6 +31,10 @@ export class CoverFlowCarousel {
     this.splitTarget = 0;
     this.splitProgress = 0;
     this.splitVelocity = 0;
+
+    this.pauseTarget = 1;
+    this.pauseProgress = 1;
+    this.pauseVelocity = 0;
 
     this.isDragging = false;
     this.dragStartX = 0;
@@ -136,6 +142,17 @@ export class CoverFlowCarousel {
 
   setSplitLyrics(enabled) {
     this.splitTarget = enabled ? 1 : 0;
+    this._ensureAnimating();
+  }
+
+  setPaused(paused, immediate = false) {
+    this.pauseTarget = paused ? 1 : 0;
+    if (immediate) {
+      this.pauseProgress = this.pauseTarget;
+      this.pauseVelocity = 0;
+      this.renderFrame();
+      return;
+    }
     this._ensureAnimating();
   }
 
@@ -306,6 +323,17 @@ export class CoverFlowCarousel {
         this.splitVelocity = 0;
       }
 
+      const pDisp = this.pauseProgress - this.pauseTarget;
+      const pForce = -PAUSE_STIFFNESS * pDisp - PAUSE_DAMPING * this.pauseVelocity;
+      this.pauseVelocity += pForce * dt;
+      this.pauseProgress += this.pauseVelocity * dt;
+      if (Math.abs(pDisp) > 0.0006 || Math.abs(this.pauseVelocity) > 0.0006) {
+        keepRunning = true;
+      } else {
+        this.pauseProgress = this.pauseTarget;
+        this.pauseVelocity = 0;
+      }
+
       this.renderFrame();
 
       if (keepRunning) {
@@ -339,6 +367,7 @@ export class CoverFlowCarousel {
 
     const cardWidth = this.cachedCardWidth;
     const sp = Math.max(0, Math.min(1, this.splitProgress));
+    const pp = Math.max(0, Math.min(1, this.pauseProgress));
 
     for (let idx = minIdx; idx <= maxIdx; idx++) {
       let cardObj = this.mounted.get(idx);
@@ -371,7 +400,14 @@ export class CoverFlowCarousel {
         sign * (20 * Math.min(abs, 1) + 14 * Math.max(0, Math.min(abs - 1, 1.5)));
       let scale = Math.max(0.54, 1 - 0.145 * abs);
       let opacity = abs <= 2.15 ? 1 : Math.max(0, 1 - (abs - 2.15) / 0.85);
-      const dimOpacity = Math.min(abs * 0.13, 0.34);
+      const dimOpacity = Math.min(abs * 0.13 + pp * 0.12 * Math.min(abs, 1), 0.46);
+
+      // Apple Music-style pause zoom-out & gentle depth recession on active album cover
+      if (pp > 0.001) {
+        const centerWeight = Math.max(0, 1 - abs);
+        scale *= 1 - 0.135 * pp * centerWeight;
+        tz -= 42 * pp * centerWeight;
+      }
 
       if (sp > 0.001) {
         const isCenter = abs < 0.35;

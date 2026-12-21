@@ -314,6 +314,7 @@ const audio = new AudioEngine(dom.audioEl, {
   onPlayState: (playing) => {
     if (!state.remotePeer) {
       dom.btnPlay.classList.toggle("is-playing", playing);
+      syncPlaybackVisualState(playing);
       publishLocalState(true);
     }
   },
@@ -471,6 +472,27 @@ function updatePlayerEmptyHint() {
   dom.playerEmptyHint.hidden = state.queue.length > 0;
 }
 
+function syncPlaybackVisualState(isPlaying, immediate = false) {
+  const playing = Boolean(isPlaying);
+  document.body.classList.toggle("is-playing", playing);
+  document.body.classList.toggle("is-paused", !playing);
+  carousel.setPaused(!playing, immediate);
+}
+
+function sanitizeTrackForRemote(t) {
+  return {
+    id: t?.id || null,
+    spotifyId: t?.spotifyId || null,
+    title: String(t?.title || ""),
+    artist: String(t?.artist || ""),
+    duration: Math.max(0, Math.round(Number(t?.duration) || 0)),
+    thumbnail: String(t?.thumbnail || ""),
+    thumbnailFallback: String(t?.thumbnailFallback || t?.thumbnail || ""),
+    artHydrated: Boolean(t?.artHydrated),
+    source: String(t?.source || "youtube"),
+  };
+}
+
 function resetAmbientToBlack() {
   dom.ambientA.classList.remove("is-visible");
   dom.ambientB.classList.remove("is-visible");
@@ -567,7 +589,10 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0) {
   }
 
   state.activeIndex = index;
-  if (autoplay) state.hasPlayedSession = true;
+  if (autoplay) {
+    state.hasPlayedSession = true;
+    syncPlaybackVisualState(true);
+  }
   if (resumeTime <= 0) {
     resetListenTelemetry(track);
   }
@@ -937,7 +962,7 @@ function playPrev() {
 function startSmartQueueForTrack(clickedTrack, switchToPlayer = true) {
   if (!clickedTrack || !clickedTrack.title) return;
   if (state.remotePeer) {
-    dispatchRemoteCommand({ action: "playTrack", track: { ...clickedTrack } });
+    dispatchRemoteCommand({ action: "playTrack", track: sanitizeTrackForRemote(clickedTrack) });
     if (switchToPlayer) setView("player");
     closeSearch();
     return;
@@ -976,7 +1001,7 @@ function startPlaylistPlayback(tracks, startIndex = 0, shuffleStart = false) {
   if (state.remotePeer) {
     dispatchRemoteCommand({
       action: "playPlaylist",
-      tracks: tracks.slice(0, 60).map((t) => ({ ...t })),
+      tracks: tracks.slice(0, 60).map(sanitizeTrackForRemote),
       startIndex,
       shuffleStart,
     });
@@ -1006,7 +1031,7 @@ function startPlaylistPlayback(tracks, startIndex = 0, shuffleStart = false) {
 function addTrackToQueue(track) {
   if (!track || !track.title) return false;
   if (state.remotePeer) {
-    dispatchRemoteCommand({ action: "addToQueue", track: { ...track } });
+    dispatchRemoteCommand({ action: "addToQueue", track: sanitizeTrackForRemote(track) });
     showToast(`Added "${track.title}" to ${state.remotePeer.name}`);
     return true;
   }
@@ -1807,6 +1832,7 @@ function clearAllQueue() {
   audio.el.removeAttribute("src");
   audio.el.load();
   updateDockTrack(null);
+  syncPlaybackVisualState(false);
   resetAmbientToBlack();
   carousel.setTracks([], 0, true);
   updatePlayerEmptyHint();
@@ -1843,7 +1869,12 @@ function setLyricsOpen(open) {
 }
 
 function setQueueOpen(open) {
-  if (open) closeSearch();
+  if (open) {
+    closeSearch();
+    setMoreOpen(false);
+    setDevicesOpen(false);
+    setVolumeOpen(false);
+  }
   state.queueOpen = open;
   dom.queueDrawer.classList.toggle("is-open", open);
   dom.queueDrawer.setAttribute("aria-hidden", String(!open));
@@ -1863,6 +1894,7 @@ function setMoreOpen(open) {
   if (open) {
     setVolumeOpen(false);
     setDevicesOpen(false);
+    if (state.queueOpen) setQueueOpen(false);
   }
 }
 
@@ -1872,6 +1904,7 @@ function setVolumeOpen(open) {
   if (open) {
     setMoreOpen(false);
     setDevicesOpen(false);
+    if (state.queueOpen) setQueueOpen(false);
   }
 }
 
@@ -1883,6 +1916,7 @@ function setDevicesOpen(open) {
   if (open) {
     setMoreOpen(false);
     setVolumeOpen(false);
+    if (state.queueOpen) setQueueOpen(false);
     refreshPeersList();
     if (performance.now() - lastLanScanAt > 10000) {
       triggerLanScan(false);
@@ -2130,8 +2164,9 @@ async function dispatchRemoteCommand(cmd) {
   try {
     await sendRemoteCommand(state.remotePeer.deviceId, cmd);
     setTimeout(() => pollRemoteStateOnce(), 140);
-  } catch {
-    showToast(`Could not reach ${state.remotePeer.name}`);
+    setTimeout(() => pollRemoteStateOnce(), 550);
+  } catch (err) {
+    showToast(err?.message || `Could not reach ${state.remotePeer.name}`);
   }
 }
 
@@ -2170,6 +2205,7 @@ function applyRemoteSnapshot(snap) {
 
   dom.btnPlay.classList.toggle("is-playing", Boolean(snap.isPlaying));
   dom.btnPlay.classList.remove("is-loading");
+  syncPlaybackVisualState(Boolean(snap.isPlaying));
 
   if (typeof snap.volume === "number" && Math.abs(snap.volume - state.volume) > 0.01) {
     state.volume = snap.volume;
@@ -2262,6 +2298,7 @@ function disconnectRemote(restoreLocal = true) {
     updateDockTrack(getActiveTrack());
     renderQueueDrawer();
     dom.btnPlay.classList.toggle("is-playing", !audio.el.paused && Boolean(audio.el.src));
+    syncPlaybackVisualState(!audio.el.paused && Boolean(audio.el.src));
   }
   renderDevicesList();
   publishLocalState(true);
@@ -2966,6 +3003,10 @@ function bindUIEvents() {
   });
   dom.btnVolume.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (document.body.classList.contains("is-mobile")) {
+      setVolumeOpen(!state.volumeOpen);
+      return;
+    }
     if (state.volume > 0) setVolume(0);
     else setVolume(state.lastNonZeroVolume || 0.8);
   });
@@ -3060,43 +3101,90 @@ function bindUIEvents() {
 function handleBackAction() {
   if (!dom.spotifyModal.hidden) {
     dom.spotifyModal.hidden = true;
-    return;
+    return true;
   }
-  if (state.moreOpen) {
-    setMoreOpen(false);
-    return;
-  }
-  if (state.volumeOpen) {
-    setVolumeOpen(false);
-    return;
+  if (document.body.classList.contains("is-search-open") || !dom.searchResults.hidden) {
+    dom.searchInput.value = "";
+    dom.searchClear.hidden = true;
+    closeSearch();
+    return true;
   }
   if (state.devicesOpen) {
     setDevicesOpen(false);
-    return;
+    return true;
   }
-  if (!dom.searchResults.hidden) {
-    closeSearch();
-    return;
+  if (state.moreOpen) {
+    setMoreOpen(false);
+    return true;
   }
-  if (!dom.playlistDetail.hidden) {
-    dom.playlistDetail.hidden = true;
-    return;
+  if (state.volumeOpen) {
+    setVolumeOpen(false);
+    return true;
   }
   if (state.queueOpen) {
     setQueueOpen(false);
-    return;
+    return true;
+  }
+  if (!dom.lyricsManualForm.hidden) {
+    dom.lyricsManualForm.hidden = true;
+    return true;
   }
   if (state.lyricsOpen) {
     setLyricsOpen(false);
-    return;
+    return true;
+  }
+  if (!dom.playlistDetail.hidden) {
+    dom.playlistDetail.hidden = true;
+    return true;
+  }
+  if (!dom.tasteTuner.hidden) {
+    dom.tasteTuner.hidden = true;
+    state.tasteTunerDismissed = true;
+    return true;
   }
   if (state.view === "player") {
     setView("home");
+    return true;
+  }
+  return false;
+}
+
+window.__glassHandleBack = () => handleBackAction();
+
+async function syncAndroidSafeInsets() {
+  try {
+    const res = await fetch("/api/platform/insets", { cache: "no-store" });
+    if (!res.ok) return false;
+    const data = await res.json();
+    const top = Number(data?.top) || 0;
+    const bottom = Number(data?.bottom) || 0;
+    if (top > 0) {
+      document.documentElement.style.setProperty("--safe-top", `${top}px`);
+    }
+    if (bottom >= 0 && (top > 0 || bottom > 0)) {
+      document.documentElement.style.setProperty("--safe-bottom", `${bottom}px`);
+    }
+    return top > 0;
+  } catch {
+    return false;
   }
 }
 
 async function init() {
   const platform = detectPlatform();
+  if (platform.isMobile && !platform.isTv) {
+    if (!document.documentElement.style.getPropertyValue("--safe-top")) {
+      document.documentElement.style.setProperty("--safe-top", "36px");
+    }
+    if (!document.documentElement.style.getPropertyValue("--safe-bottom")) {
+      document.documentElement.style.setProperty("--safe-bottom", "20px");
+    }
+    if (platform.isAndroid) {
+      syncAndroidSafeInsets().then((ok) => {
+        if (!ok) setTimeout(() => syncAndroidSafeInsets(), 600);
+      });
+    }
+  }
   updateGreeting();
   loadState();
   audio.setVolume(state.volume);
@@ -3120,6 +3208,7 @@ async function init() {
 
   // Start on Home with pure obsidian black backdrop until user plays a song
   setView("home");
+  syncPlaybackVisualState(false, true);
   resetAmbientToBlack();
 
   if (state.queue.length > 0) {

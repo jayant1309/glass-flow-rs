@@ -8,6 +8,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -49,6 +50,42 @@ class MainActivity : TauriActivity() {
 
         super.onCreate(savedInstanceState)
 
+        // Read system bar & display cutout insets directly from decorView so Tauri parent views cannot swallow them
+        try {
+            ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, windowInsets ->
+                captureInsetsFrom(windowInsets, view.resources.displayMetrics.density)
+                injectSafeInsets()
+                ViewCompat.onApplyWindowInsets(view, windowInsets)
+            }
+            ViewCompat.requestApplyInsets(window.decorView)
+        } catch (_: Throwable) {
+            // Fallback to resource dimen below
+        }
+
+        // Intercept Android swipe-back gesture & Fire TV Back button so overlays/menus/Now Playing close cleanly
+        // instead of quitting the entire app; when already at Home root, minimize to background so audio keeps playing.
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val wv = activeWebView
+                if (wv == null) {
+                    moveTaskToBack(true)
+                    return
+                }
+                try {
+                    wv.evaluateJavascript(
+                        "(function(){try{return window.__glassHandleBack?String(window.__glassHandleBack()):'false';}catch(e){return 'false';}})()"
+                    ) { result ->
+                        val handled = result != null && result.contains("true", ignoreCase = true)
+                        if (!handled) {
+                            moveTaskToBack(true)
+                        }
+                    }
+                } catch (_: Throwable) {
+                    moveTaskToBack(true)
+                }
+            }
+        })
+
         // Request POST_NOTIFICATIONS on Android 13+ so MediaStyle Now Playing notification shows cleanly
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -63,6 +100,7 @@ class MainActivity : TauriActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshRootInsets()
         injectSafeInsets()
     }
 
@@ -77,8 +115,56 @@ class MainActivity : TauriActivity() {
         super.onDestroy()
     }
 
+    private fun statusBarFallbackDp(density: Float): Int {
+        return try {
+            val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) {
+                ceil(resources.getDimensionPixelSize(resId) / density).toInt()
+            } else {
+                0
+            }
+        } catch (_: Throwable) {
+            0
+        }
+    }
+
+    private fun captureInsetsFrom(windowInsets: WindowInsetsCompat, rawDensity: Float) {
+        val density = rawDensity.coerceAtLeast(1f)
+        val bars = windowInsets.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        )
+        var topDp = ceil(bars.top / density).toInt()
+        val bottomDp = ceil(bars.bottom / density).toInt()
+        if (topDp == 0) {
+            topDp = statusBarFallbackDp(density)
+        }
+        if (topDp > 0) {
+            lastSafeTopDp = topDp
+        }
+        lastSafeBottomDp = bottomDp
+        NewPipeBridge.updateInsets(lastSafeTopDp, lastSafeBottomDp)
+    }
+
+    private fun refreshRootInsets() {
+        try {
+            val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            if (rootInsets != null) {
+                captureInsetsFrom(rootInsets, density)
+            } else if (lastSafeTopDp == 0) {
+                lastSafeTopDp = statusBarFallbackDp(density)
+                NewPipeBridge.updateInsets(lastSafeTopDp, lastSafeBottomDp)
+            }
+        } catch (_: Throwable) {
+            // Ignore
+        }
+    }
+
     private fun injectSafeInsets() {
         val wv = activeWebView ?: return
+        if (lastSafeTopDp == 0) {
+            refreshRootInsets()
+        }
         val top = lastSafeTopDp
         val bottom = lastSafeBottomDp
         val js =
@@ -101,21 +187,12 @@ class MainActivity : TauriActivity() {
         webView.settings.mediaPlaybackRequiresUserGesture = false
         webView.settings.domStorageEnabled = true
 
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, windowInsets ->
-            val bars = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
-            lastSafeTopDp = ceil(bars.top / density).toInt()
-            lastSafeBottomDp = ceil(bars.bottom / density).toInt()
-            injectSafeInsets()
-            windowInsets
-        }
-        ViewCompat.requestApplyInsets(webView)
+        refreshRootInsets()
+        injectSafeInsets()
 
         // Re-apply after initial localhost navigation completes so CSS vars stick on the live DOM
-        webView.postDelayed({ injectSafeInsets() }, 450)
-        webView.postDelayed({ injectSafeInsets() }, 1500)
-        webView.postDelayed({ injectSafeInsets() }, 3200)
+        webView.postDelayed({ refreshRootInsets(); injectSafeInsets() }, 250)
+        webView.postDelayed({ refreshRootInsets(); injectSafeInsets() }, 900)
+        webView.postDelayed({ refreshRootInsets(); injectSafeInsets() }, 2200)
     }
 }

@@ -90,6 +90,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/connect/events", get(api_connect_events))
         .route("/api/connect/command", post(api_connect_command))
+        .route("/api/connect/commands", get(api_connect_commands))
+        .route("/api/platform/insets", get(api_platform_insets))
         .route(
             "/api/connect/remote/{peer_id}/state",
             get(api_connect_remote_state),
@@ -826,19 +828,66 @@ async fn api_connect_command(
     State(state): State<Arc<AppState>>,
     Json(cmd): Json<RemoteCommand>,
 ) -> impl IntoResponse {
-    state.connect.emit_local_command(cmd);
-    Json(json!({ "ok": true }))
+    let seq = state.connect.emit_local_command(cmd).await;
+    Json(json!({ "ok": true, "seq": seq }))
+}
+
+#[derive(Deserialize)]
+struct CommandsSinceParams {
+    #[serde(default)]
+    since: u64,
+}
+
+async fn api_connect_commands(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<CommandsSinceParams>,
+) -> impl IntoResponse {
+    let (latest_seq, commands) = state.connect.commands_since(params.since).await;
+    Json(json!({ "latestSeq": latest_seq, "commands": commands }))
+}
+
+async fn api_platform_insets(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(resp) = state
+            .connect
+            .lan_client()
+            .get("http://127.0.0.1:17429/insets")
+            .timeout(Duration::from_secs(1))
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(val) = resp.json::<serde_json::Value>().await {
+                    let top = val.get("top").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let bottom = val.get("bottom").and_then(|v| v.as_u64()).unwrap_or(0);
+                    return Json(json!({ "top": top, "bottom": bottom }));
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = state;
+    Json(json!({ "top": 0, "bottom": 0 }))
 }
 
 async fn api_connect_events(
     State(state): State<Arc<AppState>>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = state.connect.subscribe();
+    let initial_seq = state.connect.latest_command_seq();
+    let ready_event = stream::once(async move {
+        Ok::<Event, Infallible>(
+            Event::default()
+                .event("ready")
+                .data(json!({ "latestSeq": initial_seq }).to_string()),
+        )
+    });
     let ev_stream = stream::unfold(rx, |mut rx| async move {
         loop {
             match rx.recv().await {
-                Ok(ConnectEvent::Command(cmd)) => {
-                    if let Ok(data) = serde_json::to_string(&cmd) {
+                Ok(ConnectEvent::Command(seq_cmd)) => {
+                    if let Ok(data) = serde_json::to_string(&seq_cmd) {
                         return Some((Ok(Event::default().event("command").data(data)), rx));
                     }
                 }
@@ -853,7 +902,8 @@ async fn api_connect_events(
         }
     });
 
-    Sse::new(ev_stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+    Sse::new(ready_event.chain(ev_stream))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
 async fn api_connect_remote_state(
@@ -928,5 +978,60 @@ mod tests {
         assert_eq!(parse_byte_range("bytes=0-1"), Some((0, Some(1))));
         assert_eq!(parse_byte_range("bytes=524288-"), Some((524288, None)));
         assert_eq!(parse_byte_range("bytes=100-50"), None);
+    }
+
+    #[tokio::test]
+    async fn connect_command_handler_buffers_and_returns_sequenced_commands() {
+        let state = AppState::new();
+        let cmd: RemoteCommand = serde_json::from_value(json!({
+            "action": "playTrack",
+            "track": {
+                "id": "4NRXx6U8ABQ",
+                "title": "Blinding Lights",
+                "artist": "The Weeknd",
+                "duration": 200.4
+            }
+        }))
+        .unwrap();
+
+        let post_resp = api_connect_command(State(state.clone()), Json(cmd))
+            .await
+            .into_response();
+        assert_eq!(post_resp.status(), StatusCode::OK);
+
+        let poll_resp = api_connect_commands(
+            State(state.clone()),
+            Query(CommandsSinceParams { since: 0 }),
+        )
+        .await
+        .into_response();
+        assert_eq!(poll_resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(poll_resp.into_body(), 65536)
+            .await
+            .unwrap();
+        let polled: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(polled["latestSeq"].as_u64(), Some(1));
+        assert_eq!(
+            polled["commands"][0]["command"]["action"].as_str(),
+            Some("playTrack")
+        );
+        assert_eq!(
+            polled["commands"][0]["command"]["track"]["duration"].as_u64(),
+            Some(200)
+        );
+
+        // Subsequent poll since=1 returns empty delta
+        let delta_resp = api_connect_commands(
+            State(state),
+            Query(CommandsSinceParams { since: 1 }),
+        )
+        .await
+        .into_response();
+        let delta_body = axum::body::to_bytes(delta_resp.into_body(), 65536)
+            .await
+            .unwrap();
+        let delta: serde_json::Value = serde_json::from_slice(&delta_body).unwrap();
+        assert_eq!(delta["latestSeq"].as_u64(), Some(1));
+        assert_eq!(delta["commands"].as_array().unwrap().len(), 0);
     }
 }

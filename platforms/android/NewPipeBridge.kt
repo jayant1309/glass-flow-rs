@@ -31,8 +31,19 @@ object NewPipeBridge {
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    private var safeTopDp: Int = 0
+
+    @Volatile
+    private var safeBottomDp: Int = 0
+
     fun initContext(ctx: Context) {
         appContext = ctx.applicationContext
+    }
+
+    fun updateInsets(topDp: Int, bottomDp: Int) {
+        if (topDp > 0) safeTopDp = topDp
+        if (bottomDp >= 0) safeBottomDp = bottomDp
     }
 
     private val okHttp: OkHttpClient = OkHttpClient.Builder()
@@ -159,6 +170,13 @@ object NewPipeBridge {
                 "/lan-ip" -> {
                     val ip = detectWifiIpv4()
                     writeJson(sock, 200, JSONObject().put("ip", ip).toString())
+                }
+                "/insets" -> {
+                    val json = JSONObject()
+                        .put("top", safeTopDp)
+                        .put("bottom", safeBottomDp)
+                        .toString()
+                    writeJson(sock, 200, json)
                 }
                 "/media-state" -> {
                     try {

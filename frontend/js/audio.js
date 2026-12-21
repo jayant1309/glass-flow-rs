@@ -69,10 +69,20 @@ export class AudioEngine {
   }
 
   ensureAnalyser() {
+    // Skip WebAudio routing on mobile: Android doesn't render the equalizer and direct <audio>
+    // playback avoids suspended AudioContext silencing during background or remote control.
+    if (document.body.classList.contains("is-mobile")) return;
+
     if (this.sourceConnected) {
       if (this.audioCtx && this.audioCtx.state === "suspended") {
         this.audioCtx.resume().catch(() => {});
       }
+      return;
+    }
+
+    // Never attach createMediaElementSource outside an active user gesture: a suspended
+    // AudioContext silences remote-triggered <audio> playback on macOS/Windows WebViews.
+    if (navigator.userActivation && !navigator.userActivation.isActive) {
       return;
     }
 
@@ -81,6 +91,9 @@ export class AudioEngine {
 
     try {
       this.audioCtx = new AudioCtx();
+      if (this.audioCtx.state === "suspended") {
+        this.audioCtx.resume().catch(() => {});
+      }
       const source = this.audioCtx.createMediaElementSource(this.el);
       this.analyser = this.audioCtx.createAnalyser();
       this.analyser.fftSize = 64;

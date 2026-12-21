@@ -90,13 +90,18 @@ button {
   filter: blur(22px) saturate(1.85) brightness(0.72);
   transform: translate3d(-50%, -50%, 0) scale(4.6);
   opacity: 0;
-  transition: opacity 1300ms var(--ease-fluid);
+  transition: opacity 950ms var(--ease-fluid);
   will-change: opacity;
   contain: strict;
 }
 
 .ambient-layer.is-visible {
   opacity: 1;
+}
+
+/* Smoothly melt ambient album-art gradient back into pure OLED black when paused */
+body.is-paused .ambient-layer.is-visible {
+  opacity: 0;
 }
 
 .ambient-vignette {
@@ -1281,10 +1286,17 @@ body.view-player .stage {
   box-shadow:
     0 30px 70px rgba(0, 0, 0, 0.56),
     0 8px 24px rgba(0, 0, 0, 0.36);
+  transition: box-shadow 700ms var(--ease-fluid);
   background: #121214;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   contain: layout paint;
+}
+
+body.is-paused .cf-card.is-active {
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.42),
+    0 4px 14px rgba(0, 0, 0, 0.28);
 }
 
 /* Crisp Liquid Glass specular rim around every square cover */
@@ -2895,9 +2907,25 @@ body.is-tv #carousel-viewport.tv-focused .cf-card.is-active {
    ========================================================================== */
 
 body.is-mobile:not(.is-tv) {
-  --safe-top: max(env(safe-area-inset-top, 0px), 24px);
-  --safe-bottom: max(env(safe-area-inset-bottom, 0px), 14px);
   --glass-blur: 20px;
+}
+
+/* Subtle top status-bar gradient scrim so scrolled content fades softly below clock/cutout */
+body.is-mobile:not(.is-tv)::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc(var(--safe-top) + 60px);
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.9) 0%,
+    rgba(0, 0, 0, 0.48) 66%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 62;
 }
 
 body.is-mobile .glass-sheen {
@@ -2917,7 +2945,7 @@ body.is-mobile .remote-banner {
 
   /* ---- Mobile Top Bar ---- */
   body:not(.is-tv) .top-bar {
-    top: calc(var(--safe-top) + 8px);
+    top: calc(var(--safe-top) + 10px);
     left: 12px;
     right: 12px;
     display: flex;
@@ -2987,23 +3015,23 @@ body.is-mobile .remote-banner {
     position: fixed;
     left: 12px;
     right: 12px;
-    top: calc(var(--safe-top) + 54px);
+    top: calc(var(--safe-top) + 58px);
     width: auto;
     margin-top: 0;
-    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 138px);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 142px);
     border-radius: 22px;
     background: rgba(18, 18, 22, 0.92);
     z-index: 95;
   }
 
   body:not(.is-tv) .search-results-inner {
-    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 140px);
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 144px);
   }
 
   /* ---- Mobile Home View ---- */
   body:not(.is-tv) .home-scroll,
   body:not(.is-tv) .playlist-detail-scroll {
-    padding: calc(var(--safe-top) + 60px) 14px calc(var(--safe-bottom) + 96px);
+    padding: calc(var(--safe-top) + 66px) 14px calc(var(--safe-bottom) + 96px);
     -webkit-overflow-scrolling: touch;
   }
 
@@ -3220,8 +3248,8 @@ body.is-mobile .remote-banner {
 
   body.view-player:not(.is-tv) .carousel-viewport {
     position: absolute;
-    top: calc(var(--safe-top) + 56px);
-    bottom: calc(var(--safe-bottom) + 232px);
+    top: calc(var(--safe-top) + 60px);
+    bottom: calc(var(--safe-bottom) + 234px);
     left: 0;
     right: 0;
     height: auto;
@@ -3356,6 +3384,16 @@ body.is-mobile .remote-banner {
   /* Show Volume control automatically on mobile when remotely controlling a Mac/PC/Fire TV */
   body.view-player.is-remote-active:not(.is-tv) .volume-anchor {
     display: block;
+    position: relative;
+  }
+
+  body.view-player.is-remote-active:not(.is-tv) .volume-popover {
+    right: 0;
+    left: auto;
+    transform: none;
+    bottom: calc(100% + 14px);
+    background: rgba(16, 16, 20, 0.96);
+    z-index: 98;
   }
 
   /* ---- Mobile Split Lyrics (Full Clean Canvas Above Player Deck) ---- */
@@ -3373,7 +3411,7 @@ body.is-mobile .remote-banner {
     left: 14px;
     right: 14px;
     width: auto;
-    top: calc(var(--safe-top) + 56px);
+    top: calc(var(--safe-top) + 62px);
     bottom: calc(var(--safe-bottom) + 236px);
     height: auto;
   }
@@ -3456,12 +3494,12 @@ body.is-mobile .remote-banner {
   }
 
   body.view-player:not(.is-tv) .remote-banner {
-    top: calc(var(--safe-top) + 52px);
+    top: calc(var(--safe-top) + 56px);
     bottom: auto;
   }
 
   body:not(.is-tv) .toast {
-    top: calc(var(--safe-top) + 54px);
+    top: calc(var(--safe-top) + 58px);
     bottom: auto;
     max-width: calc(100vw - 32px);
     text-align: center;

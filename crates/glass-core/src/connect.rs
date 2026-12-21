@@ -1,12 +1,12 @@
 use crate::types::{
-    DeviceIdentityUpdate, DeviceInfo, PeerDevice, PlaybackSnapshot, RemoteCommand,
+    DeviceIdentityUpdate, DeviceInfo, PeerDevice, PlaybackSnapshot, RemoteCommand, SequencedCommand,
 };
 use futures_util::future::join_all;
 use reqwest::Client;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpStream, UdpSocket};
@@ -16,11 +16,12 @@ pub const DISCOVERY_PORT: u16 = 17421;
 pub const PREFERRED_HTTP_PORT: u16 = 17420;
 pub const MULTICAST_ADDR: Ipv4Addr = Ipv4Addr::new(239, 255, 74, 20);
 pub const BEACON_MAGIC: &str = "glass-connect-v1";
-const PEER_TTL: Duration = Duration::from_secs(35);
+const PEER_TTL: Duration = Duration::from_secs(90);
+const MAX_COMMAND_LOG: usize = 64;
 
 #[derive(Debug, Clone)]
 pub enum ConnectEvent {
-    Command(RemoteCommand),
+    Command(SequencedCommand),
     State(PlaybackSnapshot),
 }
 
@@ -221,6 +222,9 @@ pub struct ConnectService {
     last_state_instant: RwLock<Option<Instant>>,
     peers: RwLock<HashMap<String, (Instant, PeerDevice)>>,
     event_tx: broadcast::Sender<ConnectEvent>,
+    next_cmd_seq: AtomicU64,
+    command_log: RwLock<VecDeque<SequencedCommand>>,
+    lan_http: Client,
     scanning: AtomicBool,
 }
 
@@ -233,6 +237,12 @@ impl Default for ConnectService {
 impl ConnectService {
     pub fn new() -> Self {
         let (event_tx, _) = broadcast::channel(64);
+        let lan_http = Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(3))
+            .pool_max_idle_per_host(8)
+            .build()
+            .unwrap_or_else(|_| Client::new());
         let info = DeviceInfo {
             device_id: generate_device_id(),
             name: default_device_name(),
@@ -249,14 +259,22 @@ impl ConnectService {
             last_state_instant: RwLock::new(None),
             peers: RwLock::new(HashMap::new()),
             event_tx,
+            next_cmd_seq: AtomicU64::new(1),
+            command_log: RwLock::new(VecDeque::with_capacity(MAX_COMMAND_LOG)),
+            lan_http,
             scanning: AtomicBool::new(false),
         }
     }
 
-    pub async fn refresh_local_ip(&self, http: &Client) -> String {
+    pub fn lan_client(&self) -> &Client {
+        &self.lan_http
+    }
+
+    pub async fn refresh_local_ip(&self, _http: &Client) -> String {
         #[cfg(target_os = "android")]
         {
-            if let Ok(resp) = http
+            if let Ok(resp) = self
+                .lan_http
                 .get("http://127.0.0.1:17429/lan-ip")
                 .timeout(Duration::from_millis(1500))
                 .send()
@@ -277,8 +295,6 @@ impl ConnectService {
                 }
             }
         }
-        #[cfg(not(target_os = "android"))]
-        let _ = http;
 
         let detected = detect_local_ipv4();
         if detected != "127.0.0.1" {
@@ -353,7 +369,8 @@ impl ConnectService {
         result
     }
 
-    async fn run_lan_scan_inner(self: Arc<Self>, http: Client) -> usize {
+    async fn run_lan_scan_inner(self: Arc<Self>, _http: Client) -> usize {
+        let http = self.lan_http.clone();
         let local_ip = self.refresh_local_ip(&http).await;
         let self_info = self.get_self_info().await;
         let targets = subnet_scan_targets(&local_ip);
@@ -492,7 +509,7 @@ impl ConnectService {
         // Mirror live playback state to Android's native MediaSessionCompat / Now Playing notification
         #[cfg(target_os = "android")]
         if !title.is_empty() {
-            let http_cl = http.clone();
+            let http_cl = self.lan_http.clone();
             let payload = json!({
                 "title": title,
                 "artist": artist,
@@ -511,8 +528,9 @@ impl ConnectService {
                     .await;
             });
         }
+        let _ = http;
         #[cfg(not(target_os = "android"))]
-        let _ = (http, artwork, http_port);
+        let _ = (artwork, http_port);
     }
 
     pub async fn get_interpolated_state(&self) -> PlaybackSnapshot {
@@ -526,8 +544,33 @@ impl ConnectService {
         interpolate_snapshot(snap, elapsed)
     }
 
-    pub fn emit_local_command(&self, cmd: RemoteCommand) {
-        let _ = self.event_tx.send(ConnectEvent::Command(cmd));
+    pub async fn emit_local_command(&self, cmd: RemoteCommand) -> u64 {
+        let seq = self.next_cmd_seq.fetch_add(1, Ordering::SeqCst);
+        let item = SequencedCommand { seq, command: cmd };
+        {
+            let mut log = self.command_log.write().await;
+            if log.len() >= MAX_COMMAND_LOG {
+                log.pop_front();
+            }
+            log.push_back(item.clone());
+        }
+        let _ = self.event_tx.send(ConnectEvent::Command(item));
+        seq
+    }
+
+    pub fn latest_command_seq(&self) -> u64 {
+        self.next_cmd_seq.load(Ordering::SeqCst).saturating_sub(1)
+    }
+
+    pub async fn commands_since(&self, since_seq: u64) -> (u64, Vec<SequencedCommand>) {
+        let latest = self.latest_command_seq();
+        let log = self.command_log.read().await;
+        let items = log
+            .iter()
+            .filter(|c| c.seq > since_seq)
+            .cloned()
+            .collect();
+        (latest, items)
     }
 
     pub async fn list_peers(&self) -> (DeviceInfo, Vec<PeerDevice>) {
@@ -545,10 +588,11 @@ impl ConnectService {
 
     pub async fn add_manual_peer(
         &self,
-        http: &Client,
+        _http: &Client,
         host: &str,
         port: u16,
     ) -> Result<PeerDevice, String> {
+        let http = &self.lan_http;
         let raw = host.trim();
         if raw.is_empty() {
             return Err("Host or IP address is required".to_string());
@@ -648,9 +692,10 @@ impl ConnectService {
 
     pub async fn fetch_remote_state(
         &self,
-        http: &Client,
+        _http: &Client,
         peer_id: &str,
     ) -> Result<PlaybackSnapshot, String> {
+        let http = &self.lan_http;
         let peer = self.get_peer(peer_id).await?;
         let url = format!("http://{}:{}/api/connect/state", peer.ip, peer.port);
         let resp = http
@@ -685,10 +730,11 @@ impl ConnectService {
 
     pub async fn send_remote_command(
         &self,
-        http: &Client,
+        _http: &Client,
         peer_id: &str,
         cmd: &RemoteCommand,
     ) -> Result<(), String> {
+        let http = &self.lan_http;
         let peer = self.get_peer(peer_id).await?;
         let url = format!("http://{}:{}/api/connect/command", peer.ip, peer.port);
         let resp = http
@@ -701,6 +747,11 @@ impl ConnectService {
 
         if !resp.status().is_success() {
             return Err(format!("{} rejected command (HTTP {})", peer.name, resp.status().as_u16()));
+        }
+        let mut guard = self.peers.write().await;
+        if let Some((ts, stored)) = guard.get_mut(peer_id) {
+            *ts = Instant::now();
+            stored.last_seen_ms = now_unix_ms();
         }
         Ok(())
     }
@@ -720,7 +771,8 @@ impl ConnectService {
         self.emit_local_command(RemoteCommand {
             action: "pause".to_string(),
             ..Default::default()
-        });
+        })
+        .await;
         Ok(())
     }
 
@@ -969,5 +1021,57 @@ mod tests {
             now_playing_artist: String::new(),
         };
         assert!(svc.register_announced_peer(pub_ann, None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn buffers_and_sequences_commands_without_sse_subscribers() {
+        let svc = ConnectService::new();
+        assert_eq!(svc.latest_command_seq(), 0);
+
+        let s1 = svc
+            .emit_local_command(RemoteCommand {
+                action: "play".to_string(),
+                ..Default::default()
+            })
+            .await;
+        let s2 = svc
+            .emit_local_command(RemoteCommand {
+                action: "next".to_string(),
+                ..Default::default()
+            })
+            .await;
+        assert_eq!(s1, 1);
+        assert_eq!(s2, 2);
+
+        let (latest, all) = svc.commands_since(0).await;
+        assert_eq!(latest, 2);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].command.action, "play");
+        assert_eq!(all[1].command.action, "next");
+
+        let (latest2, delta) = svc.commands_since(1).await;
+        assert_eq!(latest2, 2);
+        assert_eq!(delta.len(), 1);
+        assert_eq!(delta[0].seq, 2);
+        assert_eq!(delta[0].command.action, "next");
+    }
+
+    #[test]
+    fn track_deserializes_with_float_duration_and_omitted_fields() {
+        let raw = json!({
+            "action": "playTrack",
+            "track": {
+                "id": "4NRXx6U8ABQ",
+                "title": "Blinding Lights",
+                "artist": "The Weeknd",
+                "duration": 215.7
+            }
+        });
+        let cmd: RemoteCommand = serde_json::from_value(raw).unwrap();
+        let tr = cmd.track.unwrap();
+        assert_eq!(tr.title, "Blinding Lights");
+        assert_eq!(tr.duration, 216);
+        assert_eq!(tr.thumbnail_fallback, "");
+        assert_eq!(tr.source, "");
     }
 }
