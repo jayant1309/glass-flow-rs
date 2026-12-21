@@ -2,6 +2,16 @@ name: Build Glass Flow (macOS, Windows, Android & Fire TV)
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Which platform(s) to build"
+        type: choice
+        default: all
+        options:
+          - all
+          - android
+          - windows
+          - macos
   push:
     tags:
       - "v*"
@@ -9,6 +19,7 @@ on:
 jobs:
   build-macos:
     name: macOS (.dmg & .app)
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +50,7 @@ jobs:
 
   build-windows:
     name: Windows (.exe & .msi)
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +87,7 @@ jobs:
 
   build-android-firetv:
     name: Android & Fire TV Stick (Universal APK)
+    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -94,12 +107,15 @@ jobs:
 
       - uses: swatinem/rust-cache@v2
 
-      - uses: android-actions/setup-android@v3
-
       - name: Install Android SDK Platforms, Build-Tools & NDK 26
         run: |
-          SDKMANAGER=$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")
-          yes | "$SDKMANAGER" --licenses || true
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          SDKMANAGER=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)
+          SDKMANAGER="${SDKMANAGER:-$(command -v sdkmanager)}"
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
           yes | "$SDKMANAGER" \
             "platforms;android-34" \
             "platforms;android-35" \
