@@ -1,8 +1,6 @@
 /**
- * Glass Flow — Inspiration Features Module
- *  - Inspo 1: Deterministic Waveform Scrubber + Fullscreen "Up Next" Artwork Thumbnail Strip
- *  - Inspo 2: Vinyl Record Crate Stack (Color-tinted overlapping sleeve deck for Albums / Library)
- *  - Inspo 3: Remaining-time toggle (-1:21) + cohesive mobile/Android rounded glass metadata
+ * Glass Flow — Vinyl Record Crate Stack View (Inspo 2)
+ * Color-tinted overlapping record sleeves for Library / Albums.
  */
 
 import { applyThumbWithFallback } from "./api.js";
@@ -17,64 +15,6 @@ const CRATE_FALLBACK_PALETTES = [
   "64, 86, 122",
   "112, 58, 66",
 ];
-
-function hashSeed(str) {
-  let h = 2166136261;
-  const s = String(str || "glass-flow");
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-export function buildWaveformPeaks(seedKey, count = 48) {
-  let state = hashSeed(seedKey) || 1337;
-  const peaks = [];
-  for (let i = 0; i < count; i++) {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    const r = (state & 0xffff) / 0xffff;
-    const env = Math.sin((i / Math.max(1, count - 1)) * Math.PI);
-    const wave = 0.35 + 0.65 * Math.abs(Math.sin(i * 0.42 + (state % 7)));
-    const val = Math.max(0.18, Math.min(1, (0.28 + r * 0.62) * (0.45 + env * 0.55) * wave + 0.14));
-    peaks.push(val);
-  }
-  return peaks;
-}
-
-let lastWaveformKey = "";
-
-export function renderWaveformBars(containerEl, track, barCount = 48) {
-  if (!containerEl) return;
-  const key = track ? `${track.id || ""}|${track.title || ""}|${track.artist || ""}|${barCount}` : "";
-  if (key === lastWaveformKey && containerEl.childElementCount === barCount) return;
-  lastWaveformKey = key;
-
-  const peaks = buildWaveformPeaks(key || "idle", barCount);
-  containerEl.innerHTML = "";
-  const frag = document.createDocumentFragment();
-  for (let i = 0; i < peaks.length; i++) {
-    const bar = document.createElement("span");
-    bar.className = "wf-bar";
-    bar.style.setProperty("--h", peaks[i].toFixed(3));
-    bar.dataset.pos = (i / Math.max(1, peaks.length - 1)).toFixed(4);
-    frag.appendChild(bar);
-  }
-  containerEl.appendChild(frag);
-}
-
-export function syncWaveformProgress(containerEl, frac) {
-  if (!containerEl) return;
-  const p = Math.max(0, Math.min(1, Number(frac) || 0));
-  containerEl.style.setProperty("--wf-p", `${(p * 100).toFixed(2)}%`);
-  const bars = containerEl.children;
-  for (let i = 0; i < bars.length; i++) {
-    const pos = i / Math.max(1, bars.length - 1);
-    bars[i].classList.toggle("is-played", pos <= p);
-  }
-}
-
-/* ---- Inspo 2: Vinyl Record Crate Stack View ---- */
 
 export function renderCrateStack(albums = [], { onOpen, onPlay, onRemove, onArtistClick } = {}) {
   const wrap = document.createElement("div");
@@ -176,7 +116,6 @@ export function renderCrateStack(albums = [], { onOpen, onPlay, onRemove, onArti
       }
     });
 
-    // Tint each sleeve dynamically from its artwork palette
     if (alb.cover) {
       extractDominantColor(alb.cover).then((raw) => {
         if (!raw) return;

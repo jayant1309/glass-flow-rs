@@ -148,33 +148,6 @@ export class CoverFlowCarousel {
     };
   }
 
-  /**
-   * Gently fan neighbor covers out from behind the active hero cover (pure opacity/scale).
-   */
-  playSideFanReveal() {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    if (this.splitLyricsOpen || this.splitQueueOpen || this.splitTarget > 0.4) return;
-    for (const [idx, cardObj] of this.mounted.entries()) {
-      if (idx === this.targetIndex) continue;
-      const dist = Math.abs(idx - this.targetIndex);
-      if (dist > 3) continue;
-      const targetOp = cardObj.el.style.opacity || "1";
-      const targetTf = cardObj.el.style.transform || "";
-      cardObj.el.animate(
-        [
-          { opacity: 0, transform: `${targetTf} translate3d(${idx < this.targetIndex ? 56 : -56}px, 0, -40px) scale(0.9)` },
-          { opacity: Number(targetOp), transform: targetTf },
-        ],
-        {
-          duration: 520,
-          delay: 140 + dist * 55,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-          fill: "backwards",
-        }
-      );
-    }
-  }
-
   _resetWheelState(clearLock = true) {
     clearTimeout(this.wheelEndTimer);
     this.wheelEndTimer = null;

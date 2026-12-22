@@ -46,14 +46,11 @@ import { AudioVisualizer } from "./visualizer.js";
 import { initMonochromeShell } from "./monochrome.js";
 import { initNowPlayingRail } from "./nowPlayingRail.js";
 import { initFluidScrolling } from "./smoothScroll.js";
-import {
-  renderCrateStack,
-  renderWaveformBars,
-  syncWaveformProgress,
-} from "./inspoFeatures.js";
+import { renderCrateStack } from "./inspoFeatures.js";
 import {
   cancelHeroTransition,
   captureRailCoverSource,
+  runDockFadeSwap,
   runHeroMorph,
 } from "./heroTransition.js";
 import {
@@ -275,7 +272,6 @@ const dom = {
   scrubberTooltip: document.getElementById("scrubber-tooltip"),
   scrubberElapsed: document.getElementById("scrubber-elapsed"),
   scrubberTotal: document.getElementById("scrubber-total"),
-  scrubberWaveform: document.getElementById("scrubber-waveform"),
   visualizerCanvas: document.getElementById("visualizer-canvas"),
 
   btnLike: document.getElementById("btn-like"),
@@ -612,7 +608,6 @@ function setView(view) {
     if (railSrc && railSrc.src) {
       const toRect = carousel.getRestingActiveRect();
       const destCard = carousel.getActiveCardEl();
-      carousel.playSideFanReveal();
       runHeroMorph({
         fromRect: railSrc.rect,
         toRect,
@@ -621,7 +616,9 @@ function setView(view) {
         hideDestEl: destCard,
       });
     } else if (changing) {
-      carousel.playSideFanReveal();
+      document.body.classList.add("is-stage-switching");
+      runDockFadeSwap(160);
+      setTimeout(() => document.body.classList.remove("is-stage-switching"), 380);
     }
   } else {
     clearTimeout(coverIdleTimer);
@@ -640,7 +637,15 @@ function setView(view) {
           toPlayer: false,
           hideDestEl: railDst.el,
         });
+      } else if (changing) {
+        document.body.classList.add("is-stage-switching");
+        runDockFadeSwap(150);
+        setTimeout(() => document.body.classList.remove("is-stage-switching"), 360);
       }
+    } else if (changing) {
+      document.body.classList.add("is-stage-switching");
+      runDockFadeSwap(150);
+      setTimeout(() => document.body.classList.remove("is-stage-switching"), 360);
     }
 
     if (state.homeTasteDirty) {
@@ -837,7 +842,6 @@ function updateDockTrack(track) {
   updateDockQualityBadge(track);
   updateLikeButton(track);
   updateScrubberVisual(0, 0, track.duration || 0);
-  renderWaveformBars(dom.scrubberWaveform, track, 48);
   nowPlayingRail?.setTrack(track, document.body.classList.contains("is-playing"));
 }
 
@@ -2706,7 +2710,6 @@ function updateScrubberVisual(frac, currentSec, durationSec) {
       dom.scrubberTotal.textContent = formatTime(durationSec);
     }
   }
-  syncWaveformProgress(dom.scrubberWaveform, frac);
 }
 
 function bindScrubber() {
