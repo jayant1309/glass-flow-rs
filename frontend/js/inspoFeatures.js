@@ -74,69 +74,6 @@ export function syncWaveformProgress(containerEl, frac) {
   }
 }
 
-/* ---- Inspo 1: Fullscreen Horizontal "Up Next" Thumbnail Strip ---- */
-
-function formatTotalMinutes(tracks = []) {
-  const sec = tracks.reduce((sum, t) => sum + (Number(t?.duration) || 0), 0);
-  if (sec <= 0) return "";
-  const mins = Math.round(sec / 60);
-  if (mins < 60) return `${mins} min`;
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return m ? `${h}h ${m}m` : `${h}h`;
-}
-
-export function renderStageUpNextStrip(stripEl, tracks = [], activeIndex = -1, onSelect = null) {
-  if (!stripEl) return;
-  const listEl = stripEl.querySelector(".stage-upnext-thumbs");
-  const metaEl = stripEl.querySelector(".stage-upnext-meta");
-  if (!listEl) return;
-
-  if (!tracks.length) {
-    stripEl.hidden = true;
-    listEl.innerHTML = "";
-    return;
-  }
-
-  stripEl.hidden = false;
-  const remaining = Math.max(0, tracks.length - Math.max(0, activeIndex));
-  const durStr = formatTotalMinutes(tracks.slice(Math.max(0, activeIndex)));
-  if (metaEl) {
-    metaEl.textContent = [
-      `${remaining} track${remaining === 1 ? "" : "s"}`,
-      durStr,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
-
-  const start = Math.max(0, activeIndex - 3);
-  const end = Math.min(tracks.length - 1, Math.max(0, activeIndex) + 6);
-  listEl.innerHTML = "";
-  const frag = document.createDocumentFragment();
-
-  for (let i = start; i <= end; i++) {
-    const tr = tracks[i];
-    if (!tr) continue;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = `stage-upnext-thumb${i === activeIndex ? " is-active" : ""}${i < activeIndex ? " is-past" : ""}`;
-    btn.title = `${tr.title || "Track"} — ${tr.artist || "Artist"}`;
-    btn.setAttribute("aria-label", `Play ${tr.title || "track"}`);
-
-    const img = document.createElement("img");
-    img.alt = "";
-    img.loading = "lazy";
-    img.referrerPolicy = "no-referrer";
-    applyThumbWithFallback(img, tr.thumbnail, tr.thumbnailFallback);
-    btn.appendChild(img);
-
-    btn.addEventListener("click", () => onSelect?.(i));
-    frag.appendChild(btn);
-  }
-  listEl.appendChild(frag);
-}
-
 /* ---- Inspo 2: Vinyl Record Crate Stack View ---- */
 
 export function renderCrateStack(albums = [], { onOpen, onPlay, onRemove, onArtistClick } = {}) {

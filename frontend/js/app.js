@@ -48,7 +48,6 @@ import { initNowPlayingRail } from "./nowPlayingRail.js";
 import { initFluidScrolling } from "./smoothScroll.js";
 import {
   renderCrateStack,
-  renderStageUpNextStrip,
   renderWaveformBars,
   syncWaveformProgress,
 } from "./inspoFeatures.js";
@@ -277,7 +276,6 @@ const dom = {
   scrubberElapsed: document.getElementById("scrubber-elapsed"),
   scrubberTotal: document.getElementById("scrubber-total"),
   scrubberWaveform: document.getElementById("scrubber-waveform"),
-  stageUpNextStrip: document.getElementById("stage-upnext-strip"),
   visualizerCanvas: document.getElementById("visualizer-canvas"),
 
   btnLike: document.getElementById("btn-like"),
@@ -2293,7 +2291,6 @@ function renderQueueDrawer() {
   if (!state.queue.length) {
     dom.queueList.innerHTML = `<div class="queue-empty">Your queue is empty.<br/>Pick a track from Home or Search.</div>`;
     nowPlayingRail?.renderQueue(state.queue, state.activeIndex, state.queueMode, state.radioFetching, state.shuffle);
-    renderStageUpNextStrip(dom.stageUpNextStrip, [], -1);
     return;
   }
 
@@ -2308,10 +2305,6 @@ function renderQueueDrawer() {
   });
   dom.queueList.appendChild(frag);
   nowPlayingRail?.renderQueue(state.queue, state.activeIndex, state.queueMode, state.radioFetching, state.shuffle);
-  renderStageUpNextStrip(dom.stageUpNextStrip, state.queue, state.activeIndex, (idx) => {
-    if (state.remotePeer) dispatchRemoteCommand({ action: "playIndex", index: idx });
-    else playTrackAt(idx, true);
-  });
 }
 
 function createQueueRow(track, idx, isActive, draggable) {

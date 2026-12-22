@@ -10338,105 +10338,6 @@ body.view-player.is-playing:not(.opt-cd-spin) .cf-card.is-active:not(.is-flippin
   transition: transform 90ms linear;
 }
 
-/* ---- Inspo 1: Fullscreen Horizontal "Up Next" Artwork Strip ---- */
-.stage-upnext-strip {
-  position: absolute;
-  left: 50%;
-  bottom: 118px;
-  transform: translate3d(-50%, 0, 0);
-  width: min(680px, calc(100vw - 48px));
-  z-index: 28;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  pointer-events: auto;
-  transition: opacity 420ms var(--ease-fluid), transform 460ms var(--ease-fluid);
-}
-
-body.view-home .stage-upnext-strip,
-body.view-player.lyrics-open .stage-upnext-strip,
-body.view-player.queue-open .stage-upnext-strip,
-body.view-player.is-idle-focus .stage-upnext-strip {
-  opacity: 0;
-  transform: translate3d(-50%, 10px, 0);
-  pointer-events: none;
-}
-
-.stage-upnext-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 8px;
-  font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.62);
-  font-weight: 560;
-}
-
-.stage-upnext-rail {
-  padding: 7px 9px;
-  border-radius: 20px;
-  background: rgba(14, 14, 20, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(20px) saturate(165%);
-  -webkit-backdrop-filter: blur(20px) saturate(165%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.34);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.stage-upnext-rail::-webkit-scrollbar {
-  display: none;
-}
-
-.stage-upnext-thumbs {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: max-content;
-  margin: 0 auto;
-}
-
-.stage-upnext-thumb {
-  position: relative;
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  overflow: hidden;
-  flex-shrink: 0;
-  border: 1.5px solid transparent;
-  opacity: 0.62;
-  padding: 0;
-  background: rgba(255, 255, 255, 0.06);
-  cursor: pointer;
-  transition: transform 220ms var(--ease-fluid), opacity 200ms ease, border-color 200ms ease;
-}
-
-.stage-upnext-thumb.is-past {
-  opacity: 0.36;
-}
-
-.stage-upnext-thumb:hover {
-  opacity: 0.94;
-  transform: translateY(-2px) scale(1.06);
-}
-
-.stage-upnext-thumb.is-active {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  opacity: 1;
-  border-color: var(--accent-color, #ffffff);
-  box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 255, 255, 255), 0.28), 0 6px 18px rgba(0, 0, 0, 0.45);
-}
-
-.stage-upnext-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
 /* Clickable Remaining Time Toggle */
 #scrubber-total {
   cursor: pointer;
@@ -10615,11 +10516,6 @@ body.view-player.is-idle-focus .stage-upnext-strip {
 
 /* ---- Inspo 3: Elevated Android / Mobile Rounded Liquid Glass Consistency ---- */
 @media (max-width: 760px) {
-  body.view-player:not(.is-tv) .stage-upnext-strip {
-    bottom: calc(var(--safe-bottom) + 256px);
-    width: calc(100vw - 24px);
-  }
-
   body.view-player:not(.is-tv) .scrubber-thumb {
     width: 3px !important;
     height: 15px !important;
@@ -10633,29 +10529,8 @@ body.view-player.is-idle-focus .stage-upnext-strip {
     border: 1px solid rgba(255, 255, 255, 0.26);
   }
 
-  body.view-player:not(.is-tv) .stage-upnext-head {
-    display: none;
-  }
-
-  body.view-player:not(.is-tv) .stage-upnext-rail {
-    border-radius: 18px;
-    padding: 6px 7px;
-  }
-
-  body.view-player:not(.is-tv) .stage-upnext-thumb {
-    width: 38px;
-    height: 38px;
-    border-radius: 10px;
-  }
-
-  body.view-player:not(.is-tv) .stage-upnext-thumb.is-active {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-  }
-
   body.view-player:not(.is-tv) .carousel-viewport {
-    bottom: calc(var(--safe-bottom) + 300px);
+    bottom: calc(var(--safe-bottom) + 234px);
   }
 
   body.view-player:not(.is-tv) .player-dock {
