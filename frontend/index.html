@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="black" data-font="inter">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -17,211 +17,848 @@
   <!-- macOS Native Overlay Titlebar Drag Strip -->
   <div class="macos-drag-region" aria-hidden="true"></div>
 
-  <!-- Top Floating Navigation & Search Bar -->
-  <header class="top-bar">
-    <!-- Home / Now Playing Segmented Liquid Glass Switcher -->
-    <nav id="nav-switcher" class="nav-switcher liquid-glass" aria-label="Primary view">
-      <div class="glass-sheen" aria-hidden="true"></div>
-      <div class="nav-switcher-inner glass-content">
-        <span id="nav-indicator" class="nav-indicator" aria-hidden="true"></span>
-        <button id="tab-home" class="nav-tab is-active" type="button" aria-pressed="true">Home</button>
-        <button id="tab-player" class="nav-tab" type="button" aria-pressed="false">Now Playing</button>
-      </div>
-    </nav>
-
-    <!-- Floating Liquid Glass Search Pill -->
-    <div id="search-wrapper" class="search-wrapper">
-      <div id="search-pill" class="search-pill liquid-glass" role="search" tabindex="0">
-        <div class="glass-sheen" aria-hidden="true"></div>
-        <div class="search-pill-inner glass-content">
-          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7.2"></circle>
-            <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+  <!-- ======================================================================
+       MONOCHROME-INSPIRED DESKTOP APP SHELL (Collapsible Sidebar + Workspace)
+       ====================================================================== -->
+  <div id="app-shell" class="app-shell">
+    <!-- Collapsible Left Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-top">
+        <div class="sidebar-brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <rect x="3" y="3" width="8.5" height="8.5" rx="2.2"/>
+              <rect x="12.5" y="12.5" width="8.5" height="8.5" rx="2.2" opacity="0.5"/>
+              <circle cx="16.75" cy="7.25" r="4.25" opacity="0.88"/>
+              <circle cx="7.25" cy="16.75" r="4.25" opacity="0.32"/>
+            </svg>
+          </span>
+          <span class="sidebar-brand-name">Glass Flow</span>
+        </div>
+        <button id="btn-sidebar-collapse" class="sidebar-collapse-btn" type="button" aria-label="Collapse sidebar" title="Collapse sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
           </svg>
-          <input
-            id="search-input"
-            type="text"
-            placeholder="Search songs, artists..."
-            autocomplete="off"
-            spellcheck="false"
-            aria-label="Search songs or artists"
-          />
-          <button id="search-clear" class="icon-mini-btn" type="button" aria-label="Clear search" hidden>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-              <line x1="17" y1="7" x2="7" y2="17"></line>
-              <line x1="7" y1="7" x2="17" y2="17"></line>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Main sections">
+        <button class="sidebar-item is-active" type="button" data-page="home" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10.5 12 3l9 7.5"></path>
+            <path d="M5.5 9.5V20a1 1 0 0 0 1 1h4v-6h3v6h4a1 1 0 0 0 1-1V9.5"></path>
+          </svg>
+          <span class="sidebar-label">Home</span>
+        </button>
+
+        <button class="sidebar-item" type="button" data-page="player">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <circle cx="12" cy="12" r="2.6"></circle>
+          </svg>
+          <span class="sidebar-label">Now Playing</span>
+        </button>
+
+        <button class="sidebar-item" type="button" data-page="library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 5v14"></path>
+            <path d="M9 5v14"></path>
+            <path d="m14 5 5 14"></path>
+          </svg>
+          <span class="sidebar-label">Library</span>
+        </button>
+
+        <button class="sidebar-item" type="button" data-page="recent">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <polyline points="12 7 12 12 15.5 14"></polyline>
+          </svg>
+          <span class="sidebar-label">Recent</span>
+        </button>
+
+        <button class="sidebar-item" type="button" data-page="settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+          </svg>
+          <span class="sidebar-label">Settings</span>
+        </button>
+      </nav>
+
+      <!-- Custom Playlists Quick List inside Sidebar -->
+      <div class="sidebar-playlists-wrap" id="sidebar-playlists-wrap">
+        <div class="sidebar-section-head">
+          <span class="sidebar-section-label">Playlists</span>
+          <button id="btn-sidebar-new-playlist" class="sidebar-mini-add" type="button" aria-label="Create playlist" title="New playlist">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
           </button>
-          <kbd id="search-kbd" class="search-kbd" aria-hidden="true">/</kbd>
         </div>
+        <div id="sidebar-playlists-list" class="sidebar-playlists-list"></div>
       </div>
 
-      <!-- Scrollable 20+ Search Results Sheet -->
-      <div id="search-results" class="search-results liquid-glass" hidden role="listbox" aria-label="Search results">
-        <div class="glass-sheen" aria-hidden="true"></div>
-        <div id="search-results-inner" class="search-results-inner glass-content"></div>
+      <div class="sidebar-footer">
+        <button id="btn-cmd-palette" class="sidebar-foot-item" type="button" title="Open Command Palette (⌘K)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3Z"></path>
+          </svg>
+          <span class="sidebar-label">Command Palette</span>
+          <kbd class="sidebar-kbd">⌘K</kbd>
+        </button>
+
+        <button id="btn-sidebar-sleep" class="sidebar-foot-item" type="button" hidden title="Sleep Timer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"></path>
+          </svg>
+          <span class="sidebar-label" id="sidebar-sleep-label">Sleep Timer</span>
+        </button>
+
+        <button id="btn-sidebar-spotify" class="sidebar-foot-item" type="button" title="Spotify Connect">
+          <svg class="spotify-dot-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.15a.75.75 0 0 1-.33-1.46c4.58-1.05 8.5-.6 11.66 1.33a.75.75 0 0 1 .25 1.03Zm1.22-2.72a.94.94 0 0 1-1.29.31c-3.23-1.99-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.37-1.33 9.79-.68 13.5 1.6a.94.94 0 0 1 .31 1.29Zm.11-2.84C14.04 8.56 7.66 8.35 3.96 9.47a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.3-1.04 15.77 1.61a1.12 1.12 0 0 1-1.17 1.93Z"/>
+          </svg>
+          <span class="sidebar-label" id="sidebar-spotify-label">Connect Spotify</span>
+        </button>
       </div>
-    </div>
+    </aside>
 
-    <!-- Optional Spotify Connect / Profile Pill -->
-    <button id="btn-spotify-connect" class="spotify-pill liquid-glass" type="button" title="Connect Spotify for personal playlists & recommendations">
-      <div class="glass-sheen" aria-hidden="true"></div>
-      <span class="spotify-pill-inner glass-content">
-        <svg class="spotify-dot-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.15a.75.75 0 0 1-.33-1.46c4.58-1.05 8.5-.6 11.66 1.33a.75.75 0 0 1 .25 1.03Zm1.22-2.72a.94.94 0 0 1-1.29.31c-3.23-1.99-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.37-1.33 9.79-.68 13.5 1.6a.94.94 0 0 1 .31 1.29Zm.11-2.84C14.04 8.56 7.66 8.35 3.96 9.47a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.3-1.04 15.77 1.61a1.12 1.12 0 0 1-1.17 1.93Z"/>
-        </svg>
-        <span id="spotify-pill-label">Connect Spotify</span>
-      </span>
-    </button>
-  </header>
+    <!-- Main Right Workspace -->
+    <div id="workspace" class="workspace">
+      <!-- Top Floating / Monochrome Navigation & Search Header -->
+      <header class="top-bar" id="app-header">
+        <!-- Desktop History Back / Forward (Monochrome Style) -->
+        <div class="header-history" aria-label="Navigation history">
+          <button id="btn-nav-back" class="history-btn" type="button" aria-label="Go back" title="Back (⌘[)" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+          <button id="btn-nav-forward" class="history-btn" type="button" aria-label="Go forward" title="Forward (⌘])" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+        </div>
 
-  <!-- HOME VIEW: Spotify Playlists & 20+ Scrollable Recommendations -->
-  <section id="home-view" class="home-view" aria-label="Home">
-    <div id="home-scroll" class="home-scroll">
-      <div class="home-container">
-        <!-- Hero Greeting & Paste Spotify Playlist URL -->
-        <div class="home-hero">
-          <div>
-            <h1 id="home-greeting" class="home-greeting">Good evening</h1>
-            <p class="home-subtitle">Spotify playlists &amp; infinite mixes — pure black until you press play.</p>
+        <!-- Home / Now Playing Segmented Liquid Glass Switcher (visible on Mobile / TV / Fullscreen) -->
+        <nav id="nav-switcher" class="nav-switcher liquid-glass" aria-label="Primary view">
+          <div class="glass-sheen" aria-hidden="true"></div>
+          <div class="nav-switcher-inner glass-content">
+            <span id="nav-indicator" class="nav-indicator" aria-hidden="true"></span>
+            <button id="tab-home" class="nav-tab is-active" type="button" aria-pressed="true">Home</button>
+            <button id="tab-player" class="nav-tab" type="button" aria-pressed="false">Now Playing</button>
           </div>
-          <form id="spotify-import-form" class="spotify-import-form liquid-glass">
+        </nav>
+
+        <!-- Wide Monochrome Search Pill -->
+        <div id="search-wrapper" class="search-wrapper">
+          <div id="search-pill" class="search-pill liquid-glass" role="search" tabindex="0">
             <div class="glass-sheen" aria-hidden="true"></div>
-            <div class="spotify-import-inner glass-content">
+            <div class="search-pill-inner glass-content">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7.2"></circle>
+                <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+              </svg>
               <input
-                id="spotify-import-input"
+                id="search-input"
                 type="text"
-                placeholder="Paste any Spotify playlist URL..."
+                placeholder="Search for tracks, artists, albums..."
                 autocomplete="off"
                 spellcheck="false"
-                aria-label="Paste Spotify playlist URL"
+                aria-label="Search songs or artists"
               />
-              <button type="submit" class="spotify-import-btn">Import</button>
+              <button id="search-clear" class="icon-mini-btn" type="button" aria-label="Clear search" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                  <line x1="17" y1="7" x2="7" y2="17"></line>
+                  <line x1="7" y1="7" x2="17" y2="17"></line>
+                </svg>
+              </button>
+              <kbd id="search-kbd" class="search-kbd" aria-hidden="true">⌘K</kbd>
             </div>
-          </form>
+          </div>
+
+          <!-- Scrollable 20+ Search Results Sheet -->
+          <div id="search-results" class="search-results liquid-glass" hidden role="listbox" aria-label="Search results">
+            <div class="glass-sheen" aria-hidden="true"></div>
+            <div id="search-results-inner" class="search-results-inner glass-content"></div>
+          </div>
         </div>
 
-        <!-- Cold-Start / Anytime Taste Tuner -->
-        <section id="taste-tuner" class="taste-tuner liquid-glass" hidden aria-label="Tune your recommendations">
-          <div class="glass-sheen" aria-hidden="true"></div>
-          <div class="taste-tuner-inner glass-content">
-            <div class="taste-tuner-head">
-              <div>
-                <h2 class="taste-tuner-title">Tune Your Recommendations</h2>
-                <p class="taste-tuner-sub">Pick a few artists you love to generate Daily Mixes &amp; Discover Weekly right away.</p>
-              </div>
-              <button id="btn-taste-done" class="mini-glass-pill" type="button">Done</button>
-            </div>
-            <div id="taste-chips" class="taste-chips"></div>
-          </div>
-        </section>
-
-        <!-- Made For You: Taste-Clustered Daily Mixes & Discover Weekly -->
-        <section id="home-mixes-section" class="home-section" hidden>
-          <div class="section-header">
-            <h2>Made For You</h2>
-            <span id="home-mixes-meta" class="section-meta">Daily Mixes &amp; Discover Weekly</span>
-          </div>
-          <div id="home-mixes-shelf" class="playlist-shelf"></div>
-        </section>
-
-        <!-- Because You Listened To [Artist] -->
-        <section id="home-because-section" class="home-section" hidden>
-          <div class="section-header">
-            <h2 id="home-because-title">Because You Listened</h2>
-            <span id="home-because-sub" class="section-meta"></span>
-          </div>
-          <div id="home-because-grid" class="track-grid"></div>
-        </section>
-
-        <!-- Personal Spotify Section (Visible when OAuth connected) -->
-        <div id="home-personal-section" class="home-personal-section" hidden>
-          <section class="home-section">
-            <div class="section-header">
-              <h2>Your Spotify Playlists</h2>
-              <span id="personal-playlists-count" class="section-meta"></span>
-            </div>
-            <div id="home-personal-playlists" class="playlist-shelf"></div>
-          </section>
-
-          <section class="home-section">
-            <div class="section-header">
-              <h2>Made From Your Listening</h2>
-              <span class="section-meta">From your Spotify Top Tracks &amp; Liked Songs</span>
-            </div>
-            <div id="home-personal-tracks" class="track-grid"></div>
-          </section>
-        </div>
-
-        <!-- Curated & Imported Spotify Playlists -->
-        <section class="home-section">
-          <div class="section-header">
-            <h2>Spotify Playlists</h2>
-            <span class="section-meta">Scroll horizontally or paste any playlist link</span>
-          </div>
-          <div id="home-playlists-shelf" class="playlist-shelf"></div>
-        </section>
-
-        <!-- 28+ Scrollable Recommended Tracks -->
-        <section class="home-section">
-          <div class="section-header">
-            <div>
-              <h2>Recommended For You</h2>
-              <span id="home-rec-count" class="section-meta">Loading personalized picks...</span>
-            </div>
-            <div class="section-actions">
-              <button id="btn-taste-toggle" class="mini-glass-pill" type="button">Tune Taste</button>
-              <button id="btn-refresh-recs" class="mini-glass-pill" type="button">Refresh Mix</button>
-            </div>
-          </div>
-          <div id="home-recommended-grid" class="track-grid"></div>
-        </section>
-      </div>
-    </div>
-
-    <!-- Playlist Detail Sheet (slides smoothly over Home content) -->
-    <div id="playlist-detail" class="playlist-detail" hidden aria-label="Playlist details">
-      <div class="playlist-detail-scroll" id="playlist-detail-scroll">
-        <div class="home-container">
-          <button id="btn-playlist-back" class="back-pill liquid-glass" type="button">
-            <span class="back-pill-inner glass-content">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="15 18 9 12 15 6"></polyline>
+        <!-- Header Right Quick Controls -->
+        <div class="header-actions">
+          <button id="btn-header-eq" class="header-chip-btn" type="button" hidden title="Equalizer active — click to open Audio Settings">
+            <span>EQ</span>
+          </button>
+          <button id="btn-header-sleep" class="header-chip-btn" type="button" hidden title="Sleep Timer active">
+            <span id="header-sleep-text">15:00</span>
+          </button>
+          <button id="btn-spotify-connect" class="spotify-pill liquid-glass" type="button" title="Connect Spotify for personal playlists & recommendations">
+            <div class="glass-sheen" aria-hidden="true"></div>
+            <span class="spotify-pill-inner glass-content">
+              <svg class="spotify-dot-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.15a.75.75 0 0 1-.33-1.46c4.58-1.05 8.5-.6 11.66 1.33a.75.75 0 0 1 .25 1.03Zm1.22-2.72a.94.94 0 0 1-1.29.31c-3.23-1.99-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.37-1.33 9.79-.68 13.5 1.6a.94.94 0 0 1 .31 1.29Zm.11-2.84C14.04 8.56 7.66 8.35 3.96 9.47a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.3-1.04 15.77 1.61a1.12 1.12 0 0 1-1.17 1.93Z"/>
               </svg>
-              Back to Home
+              <span id="spotify-pill-label">Connect Spotify</span>
             </span>
           </button>
+        </div>
+      </header>
 
-          <div class="playlist-detail-hero">
-            <img id="pd-cover" class="pd-cover" alt="" referrerpolicy="no-referrer" />
-            <div class="pd-meta">
-              <span class="pd-kicker">Spotify Playlist</span>
-              <h2 id="pd-title" class="pd-title"></h2>
-              <p id="pd-subtitle" class="pd-subtitle"></p>
-              <div class="pd-actions">
-                <button id="btn-pd-play" class="pd-btn-primary" type="button">Play All</button>
-                <button id="btn-pd-shuffle" class="pd-btn-secondary liquid-glass" type="button">
-                  <span class="glass-content">Shuffle</span>
-                </button>
-                <button id="btn-pd-save" class="pd-btn-secondary liquid-glass" type="button" hidden>
-                  <span class="glass-content">Remove Saved</span>
-                </button>
+      <!-- ====================================================================
+           BROWSE PAGES CONTAINER (Home / Hot & New / Library / Recent / Settings)
+           ==================================================================== -->
+      <section id="home-view" class="home-view" aria-label="Browse">
+        <div id="home-scroll" class="home-scroll">
+          <div class="home-container">
+
+            <!-- PAGE 1: HOME (with Monochrome Underline Sub-Tabs: Home | Hot & New | Editor's Picks) -->
+            <div id="page-home" class="browse-page is-active">
+              <div class="mono-subtabs" role="tablist" aria-label="Home sections">
+                <button class="mono-subtab is-active" type="button" role="tab" aria-selected="true" data-home-tab="for-you">Home</button>
+                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-home-tab="hot-new">Hot &amp; New</button>
+                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-home-tab="picks">Editor's Picks</button>
+              </div>
+
+              <!-- Sub-tab A: For You (Personalized Home) -->
+              <div id="home-tab-for-you" class="home-subpanel">
+                <div class="home-hero">
+                  <div>
+                    <h1 id="home-greeting" class="home-greeting">Good evening</h1>
+                    <p class="home-subtitle">Distraction-free listening — pure monochrome until you press play.</p>
+                  </div>
+                  <div class="home-hero-actions">
+                    <button id="btn-hero-coverflow" class="mono-btn-outline" type="button">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9"></circle>
+                        <circle cx="12" cy="12" r="2.5"></circle>
+                      </svg>
+                      <span>Cover Flow</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Jump Back In (Recent Listening Strip) -->
+                <section id="home-jumpback-section" class="home-section" hidden>
+                  <div class="section-header">
+                    <h2>Jump Back In</h2>
+                    <button id="btn-jumpback-all" class="section-link-btn" type="button">See all recent</button>
+                  </div>
+                  <div id="home-jumpback-grid" class="jumpback-grid"></div>
+                </section>
+
+                <!-- Cold-Start / Anytime Taste Tuner -->
+                <section id="taste-tuner" class="taste-tuner liquid-glass" hidden aria-label="Tune your recommendations">
+                  <div class="glass-sheen" aria-hidden="true"></div>
+                  <div class="taste-tuner-inner glass-content">
+                    <div class="taste-tuner-head">
+                      <div>
+                        <h2 class="taste-tuner-title">Tune Your Recommendations</h2>
+                        <p class="taste-tuner-sub">Pick a few artists you love to generate Daily Mixes &amp; Discover Weekly right away.</p>
+                      </div>
+                      <button id="btn-taste-done" class="mini-glass-pill" type="button">Done</button>
+                    </div>
+                    <div id="taste-chips" class="taste-chips"></div>
+                  </div>
+                </section>
+
+                <!-- Made For You: Taste-Clustered Daily Mixes & Discover Weekly -->
+                <section id="home-mixes-section" class="home-section" hidden>
+                  <div class="section-header">
+                    <h2>Made For You</h2>
+                    <span id="home-mixes-meta" class="section-meta">Daily Mixes &amp; Discover Weekly</span>
+                  </div>
+                  <div id="home-mixes-shelf" class="playlist-shelf"></div>
+                </section>
+
+                <!-- Because You Listened To [Artist] -->
+                <section id="home-because-section" class="home-section" hidden>
+                  <div class="section-header">
+                    <h2 id="home-because-title">Because You Listened</h2>
+                    <span id="home-because-sub" class="section-meta"></span>
+                  </div>
+                  <div id="home-because-grid" class="track-grid"></div>
+                </section>
+
+                <!-- 28+ Scrollable Recommended Tracks -->
+                <section id="home-recommended-section" class="home-section">
+                  <div class="section-header">
+                    <div>
+                      <h2>Recommended For You</h2>
+                      <span id="home-rec-count" class="section-meta">Loading personalized picks...</span>
+                    </div>
+                    <div class="section-actions">
+                      <button id="btn-taste-toggle" class="mini-glass-pill" type="button">Tune Taste</button>
+                      <button id="btn-refresh-recs" class="mini-glass-pill" type="button">Refresh Mix</button>
+                    </div>
+                  </div>
+                  <div id="home-recommended-grid" class="track-grid"></div>
+                </section>
+              </div>
+
+              <!-- Sub-tab B: Hot & New (Monochrome 5-Column Album Card Grid + Trending Tracks) -->
+              <div id="home-tab-hot-new" class="home-subpanel" hidden>
+                <section class="home-section">
+                  <div class="section-header">
+                    <div>
+                      <h2 class="mono-page-heading">New &amp; Noteworthy</h2>
+                      <span id="hotnew-meta" class="section-meta">Fresh releases &amp; trending albums</span>
+                    </div>
+                    <button id="btn-hotnew-refresh" class="mini-glass-pill" type="button">Refresh</button>
+                  </div>
+                  <div id="hotnew-albums-grid" class="mono-album-grid"></div>
+                </section>
+
+                <section class="home-section">
+                  <div class="section-header">
+                    <h2>Trending Tracks</h2>
+                    <span class="section-meta">Click any track to start Smart Radio</span>
+                  </div>
+                  <div id="hotnew-tracks-grid" class="track-grid"></div>
+                </section>
+              </div>
+
+              <!-- Sub-tab C: Editor's Picks & Spotify Playlists -->
+              <div id="home-tab-picks" class="home-subpanel" hidden>
+                <div class="picks-import-bar">
+                  <div>
+                    <h2 class="mono-page-heading">Editor's Picks &amp; Playlists</h2>
+                    <p class="home-subtitle">Curated Spotify playlists, your library, or paste any public Spotify playlist URL.</p>
+                  </div>
+                  <form id="spotify-import-form" class="spotify-import-form liquid-glass">
+                    <div class="glass-sheen" aria-hidden="true"></div>
+                    <div class="spotify-import-inner glass-content">
+                      <input
+                        id="spotify-import-input"
+                        type="text"
+                        placeholder="Paste any Spotify playlist URL..."
+                        autocomplete="off"
+                        spellcheck="false"
+                        aria-label="Paste Spotify playlist URL"
+                      />
+                      <button type="submit" class="spotify-import-btn">Import</button>
+                    </div>
+                  </form>
+                </div>
+
+                <!-- Personal Spotify Section (Visible when OAuth connected) -->
+                <div id="home-personal-section" class="home-personal-section" hidden>
+                  <section class="home-section">
+                    <div class="section-header">
+                      <h2>Your Spotify Playlists</h2>
+                      <span id="personal-playlists-count" class="section-meta"></span>
+                    </div>
+                    <div id="home-personal-playlists" class="playlist-shelf"></div>
+                  </section>
+
+                  <section class="home-section">
+                    <div class="section-header">
+                      <h2>Made From Your Listening</h2>
+                      <span class="section-meta">From your Spotify Top Tracks &amp; Liked Songs</span>
+                    </div>
+                    <div id="home-personal-tracks" class="track-grid"></div>
+                  </section>
+                </div>
+
+                <!-- Curated & Imported Spotify Playlists -->
+                <section id="home-playlists-section" class="home-section">
+                  <div class="section-header">
+                    <h2>Spotify Playlists</h2>
+                    <span class="section-meta">Curated collections &amp; saved imports</span>
+                  </div>
+                  <div id="home-playlists-shelf" class="mono-album-grid"></div>
+                </section>
               </div>
             </div>
-          </div>
 
-          <div id="pd-tracks" class="pd-tracks"></div>
+            <!-- PAGE 2: LIBRARY (Exact Monochrome Library Layout) -->
+            <div id="page-library" class="browse-page" hidden>
+              <div class="mono-page-header">
+                <h1 class="mono-page-title">Library</h1>
+              </div>
+
+              <section class="home-section">
+                <div class="section-header">
+                  <h2>My Playlists</h2>
+                  <div class="section-actions">
+                    <button id="btn-lib-import-file" class="mono-btn-ghost" type="button">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                        <polyline points="17 8 12 3 7 8"></polyline>
+                        <line x1="12" y1="3" x2="12" y2="15"></line>
+                      </svg>
+                      <span>Import M3U / JSON</span>
+                    </button>
+                    <button id="btn-lib-new-playlist" class="mono-btn-solid" type="button">+ New playlist</button>
+                  </div>
+                </div>
+                <div id="lib-playlists-grid" class="mono-album-grid"></div>
+              </section>
+
+              <div class="lib-tabs-row">
+                <div class="mono-subtabs" role="tablist" aria-label="Library sections">
+                  <button class="mono-subtab is-active" type="button" role="tab" aria-selected="true" data-lib-tab="liked">Liked Tracks</button>
+                  <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-lib-tab="artists">Artists</button>
+                  <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-lib-tab="hidden">Hidden</button>
+                </div>
+                <div class="mono-inline-search">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7.2"></circle>
+                    <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+                  </svg>
+                  <input id="lib-filter-input" type="text" placeholder="Filter library" autocomplete="off" spellcheck="false" aria-label="Filter library" />
+                </div>
+              </div>
+
+              <div id="lib-tab-content" class="lib-tab-content"></div>
+            </div>
+
+            <!-- PAGE 3: RECENT (Chronological Listening History) -->
+            <div id="page-recent" class="browse-page" hidden>
+              <div class="mono-page-header mono-page-header-row">
+                <div>
+                  <h1 class="mono-page-title">Recent</h1>
+                  <p id="recent-subtitle" class="home-subtitle">Your listening history</p>
+                </div>
+                <div class="section-actions">
+                  <button id="btn-recent-play-all" class="mono-btn-solid" type="button">Play All</button>
+                  <button id="btn-recent-clear" class="mono-btn-ghost" type="button">Clear History</button>
+                </div>
+              </div>
+              <div id="recent-tracks-list" class="mono-track-list"></div>
+            </div>
+
+            <!-- PAGE 4: SETTINGS (Exact Monochrome Settings Layout + EQ Studio + Sleep Timer) -->
+            <div id="page-settings" class="browse-page" hidden>
+              <div class="mono-page-header">
+                <h1 class="mono-page-title">Settings</h1>
+              </div>
+
+              <div class="settings-search-box">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7.2"></circle>
+                  <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+                </svg>
+                <input id="settings-search-input" type="text" placeholder="Search settings" autocomplete="off" spellcheck="false" aria-label="Search settings" />
+              </div>
+
+              <div class="mono-subtabs" role="tablist" aria-label="Settings sections">
+                <button class="mono-subtab is-active" type="button" role="tab" aria-selected="true" data-settings-tab="appearance">Appearance</button>
+                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-settings-tab="audio">Audio</button>
+                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-settings-tab="interface">Interface</button>
+                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-settings-tab="data">Library &amp; Data</button>
+              </div>
+
+              <!-- Settings Panel: Appearance -->
+              <div id="settings-tab-appearance" class="settings-panel">
+                <div class="settings-group" data-search="theme black dark ocean purple forest mocha paper light mode color">
+                  <div class="settings-group-label">THEME</div>
+                  <div id="settings-theme-grid" class="theme-grid"></div>
+                </div>
+
+                <div class="settings-group" data-search="typography font inter sf pro mono size scale">
+                  <div class="settings-group-label">TYPOGRAPHY</div>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Font Preset</div>
+                        <div class="settings-row-desc">Choose the primary interface typeface</div>
+                      </div>
+                      <select id="setting-font-preset" class="mono-select" aria-label="Font preset">
+                        <option value="inter">Inter / SF Pro (Default)</option>
+                        <option value="system">Apple System Display</option>
+                        <option value="mono">Monospace Technical</option>
+                      </select>
+                    </div>
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">UI Scale</div>
+                        <div class="settings-row-desc">Base text and layout scale (85% – 120%)</div>
+                      </div>
+                      <div class="settings-range-wrap">
+                        <input id="setting-ui-scale" type="range" min="85" max="120" step="5" value="100" class="mono-range" aria-label="UI Scale" />
+                        <span id="setting-ui-scale-val" class="settings-range-val">100%</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-group" data-search="effects blur ambient dynamic background pause fade zoom">
+                  <div class="settings-group-label">EFFECTS</div>
+                  <div class="settings-card">
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Ambient Album Backdrop</div>
+                        <div class="settings-row-desc">Match the blurred background canvas to the current album cover</div>
+                      </div>
+                      <input id="setting-ambient-bg" type="checkbox" class="mono-switch" checked />
+                    </label>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Pause Fade-to-Black &amp; Cover Zoom-Out</div>
+                        <div class="settings-row-desc">Melt ambient color to OLED black and gently zoom out album art when paused</div>
+                      </div>
+                      <input id="setting-pause-fade" type="checkbox" class="mono-switch" checked />
+                    </label>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Disable Blur Effects</div>
+                        <div class="settings-row-desc">Flat ultra-low-GPU monochrome surfaces with zero backdrop blur</div>
+                      </div>
+                      <input id="setting-disable-blur" type="checkbox" class="mono-switch" />
+                    </label>
+                  </div>
+                </div>
+
+                <div class="settings-group" data-search="fullscreen player cover square cd spin visualizer aurora bars">
+                  <div class="settings-group-label">FULLSCREEN PLAYER &amp; VISUALIZER</div>
+                  <div class="settings-card">
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Square Album Cover</div>
+                        <div class="settings-row-desc">Use sharp minimalist corners on the Cover-Flow artwork</div>
+                      </div>
+                      <input id="setting-square-cover" type="checkbox" class="mono-switch" />
+                    </label>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">CD Spin Album Cover</div>
+                        <div class="settings-row-desc">Rotate the active cover like a spinning vinyl/CD while playing</div>
+                      </div>
+                      <input id="setting-cd-spin" type="checkbox" class="mono-switch" />
+                    </label>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Fullscreen Audio Visualizer</div>
+                        <div class="settings-row-desc">Show a live frequency-reactive canvas behind Cover-Flow</div>
+                      </div>
+                      <input id="setting-visualizer" type="checkbox" class="mono-switch" />
+                    </label>
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Visualizer Style</div>
+                        <div class="settings-row-desc">Visual shader pattern in Now Playing</div>
+                      </div>
+                      <select id="setting-visualizer-style" class="mono-select" aria-label="Visualizer style">
+                        <option value="aurora">Aurora Glow</option>
+                        <option value="bars">Monochrome Spectrum Bars</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Settings Panel: Audio (Quality + 10-Band EQ Studio + Speed + DSP + Sleep Timer) -->
+              <div id="settings-tab-audio" class="settings-panel" hidden>
+                <div class="settings-group" data-search="streaming quality low standard high bitrate opus aac">
+                  <div class="settings-group-label">STREAMING &amp; PLAYBACK</div>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Streaming Quality</div>
+                        <div class="settings-row-desc">Default audio bitrate tier for YouTube streams</div>
+                      </div>
+                      <div id="settings-quality-seg" class="mono-seg-group" role="radiogroup" aria-label="Streaming quality">
+                        <button type="button" class="mono-seg" data-quality="low">Low (64k)</button>
+                        <button type="button" class="mono-seg" data-quality="medium">Standard (128k)</button>
+                        <button type="button" class="mono-seg is-active" data-quality="high">High (Best)</button>
+                      </div>
+                    </div>
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Playback Speed</div>
+                        <div class="settings-row-desc">Adjust playback rate (0.50× – 2.00×)</div>
+                      </div>
+                      <div class="settings-range-wrap">
+                        <input id="setting-speed" type="range" min="0.5" max="2.0" step="0.05" value="1.0" class="mono-range" aria-label="Playback speed" />
+                        <span id="setting-speed-val" class="settings-range-val">1.00×</span>
+                        <button id="btn-speed-reset" class="mono-chip-btn" type="button">1× </button>
+                      </div>
+                    </div>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Preserve Pitch</div>
+                        <div class="settings-row-desc">Keep original vocal pitch when changing playback speed</div>
+                      </div>
+                      <input id="setting-preserve-pitch" type="checkbox" class="mono-switch" checked />
+                    </label>
+                  </div>
+                </div>
+
+                <div class="settings-group" data-search="equalizer eq studio autoeq airpods sony sennheiser bass vocal preamp">
+                  <div class="settings-group-label">EQ STUDIO &amp; AUTOEQ HEADPHONE PROFILES</div>
+                  <div class="settings-card">
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Enable 10-Band Parametric Equalizer</div>
+                        <div class="settings-row-desc">Real-time WebAudio Biquad filter bank (32 Hz – 16 kHz)</div>
+                      </div>
+                      <input id="setting-eq-enabled" type="checkbox" class="mono-switch" />
+                    </label>
+                    <div class="eq-studio-body" id="eq-studio-body">
+                      <div class="eq-presets-row" id="eq-presets-row"></div>
+                      <div class="eq-sliders-grid" id="eq-sliders-grid"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-group" data-search="volume preamp replaygain exponential mono audio">
+                  <div class="settings-group-label">VOLUME &amp; OUTPUT</div>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Pre-Amp Gain</div>
+                        <div class="settings-row-desc">Extra headroom or boost (-6 dB to +6 dB)</div>
+                      </div>
+                      <div class="settings-range-wrap">
+                        <input id="setting-preamp" type="range" min="-6" max="6" step="0.5" value="0" class="mono-range" aria-label="Pre-Amp Gain" />
+                        <span id="setting-preamp-val" class="settings-range-val">0.0 dB</span>
+                      </div>
+                    </div>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Exponential Volume Curve</div>
+                        <div class="settings-row-desc">Finer perceptual loudness control at low listening levels</div>
+                      </div>
+                      <input id="setting-exp-volume" type="checkbox" class="mono-switch" checked />
+                    </label>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Mono Audio</div>
+                        <div class="settings-row-desc">Combine left and right stereo channels into mono</div>
+                      </div>
+                      <input id="setting-mono-audio" type="checkbox" class="mono-switch" />
+                    </label>
+                  </div>
+                </div>
+
+                <div class="settings-group" data-search="sleep timer stop pause minutes end of track">
+                  <div class="settings-group-label">SLEEP TIMER</div>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Auto-Pause Playback</div>
+                        <div class="settings-row-desc" id="sleep-timer-status">Off — music plays continuously</div>
+                      </div>
+                      <div id="sleep-timer-pills" class="sleep-pills">
+                        <button type="button" class="mono-chip-btn is-active" data-sleep="0">Off</button>
+                        <button type="button" class="mono-chip-btn" data-sleep="15">15m</button>
+                        <button type="button" class="mono-chip-btn" data-sleep="30">30m</button>
+                        <button type="button" class="mono-chip-btn" data-sleep="45">45m</button>
+                        <button type="button" class="mono-chip-btn" data-sleep="60">60m</button>
+                        <button type="button" class="mono-chip-btn" data-sleep="track">End of track</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Settings Panel: Interface -->
+              <div id="settings-tab-interface" class="settings-panel" hidden>
+                <div class="settings-group" data-search="home page sections jump back in mixes because recommended compact quality badges">
+                  <div class="settings-group-label">HOME PAGE &amp; DENSITY</div>
+                  <div class="settings-card">
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Show Quality Badges</div>
+                        <div class="settings-row-desc">Display active audio format and bitrate (e.g. Opus 140k) in the player bar</div>
+                      </div>
+                      <input id="setting-show-quality" type="checkbox" class="mono-switch" checked />
+                    </label>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Compact Track Rows</div>
+                        <div class="settings-row-desc">Tighter vertical spacing for high-density desktop browsing</div>
+                      </div>
+                      <input id="setting-compact-density" type="checkbox" class="mono-switch" />
+                    </label>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Show Jump Back In</div>
+                        <div class="settings-row-desc">Display recently played cards at the top of Home</div>
+                      </div>
+                      <input id="setting-show-jumpback" type="checkbox" class="mono-switch" checked />
+                    </label>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Show Made For You Mixes</div>
+                        <div class="settings-row-desc">Display Daily Mixes &amp; Discover Weekly shelves</div>
+                      </div>
+                      <input id="setting-show-mixes" type="checkbox" class="mono-switch" checked />
+                    </label>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Show Because You Listened</div>
+                        <div class="settings-row-desc">Display artist-connected recommendations on Home</div>
+                      </div>
+                      <input id="setting-show-because" type="checkbox" class="mono-switch" checked />
+                    </label>
+                  </div>
+                </div>
+
+                <div class="settings-group" data-search="keyboard shortcuts hotkeys keys command palette">
+                  <div class="settings-group-label">KEYBOARD SHORTCUTS</div>
+                  <div class="settings-card shortcuts-grid">
+                    <div class="shortcut-row"><span>Command Palette</span><kbd>⌘K</kbd></div>
+                    <div class="shortcut-row"><span>Focus Search</span><kbd>/</kbd></div>
+                    <div class="shortcut-row"><span>Play / Pause</span><kbd>Space</kbd></div>
+                    <div class="shortcut-row"><span>Next / Previous Track</span><kbd>→ / ←</kbd></div>
+                    <div class="shortcut-row"><span>Seek ±10s</span><kbd>Shift + → / ←</kbd></div>
+                    <div class="shortcut-row"><span>Volume Up / Down</span><kbd>↑ / ↓</kbd></div>
+                    <div class="shortcut-row"><span>Fullscreen Cover Flow</span><kbd>F</kbd></div>
+                    <div class="shortcut-row"><span>Toggle Synced Lyrics</span><kbd>L</kbd></div>
+                    <div class="shortcut-row"><span>Toggle Up Next Queue</span><kbd>Q</kbd></div>
+                    <div class="shortcut-row"><span>Like Current Track</span><kbd>H</kbd></div>
+                    <div class="shortcut-row"><span>Mute / Unmute</span><kbd>M</kbd></div>
+                    <div class="shortcut-row"><span>Navigate Back / Forward</span><kbd>⌘[ / ⌘]</kbd></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Settings Panel: Library & Data -->
+              <div id="settings-tab-data" class="settings-panel" hidden>
+                <div class="settings-group" data-search="spotify account oauth connect">
+                  <div class="settings-group-label">INTEGRATIONS</div>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Spotify Account</div>
+                        <div class="settings-row-desc" id="settings-spotify-status">Connect Spotify PKCE to sync your personal playlists and Top Tracks</div>
+                      </div>
+                      <button id="btn-settings-spotify" class="mono-btn-solid" type="button">Manage Spotify</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-group" data-search="export import backup json m3u playlist library">
+                  <div class="settings-group-label">BACKUP &amp; MIGRATION</div>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Export Library Backup (JSON)</div>
+                        <div class="settings-row-desc">Save your liked tracks, custom playlists, and imported Spotify IDs</div>
+                      </div>
+                      <button id="btn-export-library" class="mono-btn-outline" type="button">Export JSON</button>
+                    </div>
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Import Playlists (JSON / M3U8)</div>
+                        <div class="settings-row-desc">Import tracks from a Glass Flow backup or standard M3U/M3U8 playlist file</div>
+                      </div>
+                      <button id="btn-import-library" class="mono-btn-outline" type="button">Choose File</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-group" data-search="taste profile reset history stats">
+                  <div class="settings-group-label">TASTE PROFILE</div>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Local Taste Profile</div>
+                        <div class="settings-row-desc" id="settings-taste-stats">Learns privately on this device from plays, likes, and skips</div>
+                      </div>
+                      <button id="btn-reset-taste" class="mono-btn-danger" type="button">Reset Profile</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+          </div>
         </div>
+
+        <!-- Playlist / Album Detail Sheet (slides cleanly inside workspace) -->
+        <div id="playlist-detail" class="playlist-detail" hidden aria-label="Playlist details">
+          <div class="playlist-detail-scroll" id="playlist-detail-scroll">
+            <div class="home-container">
+              <button id="btn-playlist-back" class="back-pill liquid-glass" type="button">
+                <span class="back-pill-inner glass-content">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                  </svg>
+                  Back
+                </span>
+              </button>
+
+              <div class="playlist-detail-hero">
+                <img id="pd-cover" class="pd-cover" alt="" referrerpolicy="no-referrer" />
+                <div class="pd-meta">
+                  <span id="pd-kicker" class="pd-kicker">Playlist</span>
+                  <h2 id="pd-title" class="pd-title"></h2>
+                  <p id="pd-subtitle" class="pd-subtitle"></p>
+                  <div class="pd-actions">
+                    <button id="btn-pd-play" class="pd-btn-primary" type="button">Play All</button>
+                    <button id="btn-pd-shuffle" class="pd-btn-secondary liquid-glass" type="button">
+                      <span class="glass-content">Shuffle</span>
+                    </button>
+                    <button id="btn-pd-export-m3u" class="pd-btn-secondary liquid-glass" type="button" hidden>
+                      <span class="glass-content">Export M3U</span>
+                    </button>
+                    <button id="btn-pd-rename" class="pd-btn-secondary liquid-glass" type="button" hidden>
+                      <span class="glass-content">Rename</span>
+                    </button>
+                    <button id="btn-pd-delete" class="pd-btn-secondary liquid-glass" type="button" hidden>
+                      <span class="glass-content">Delete</span>
+                    </button>
+                    <button id="btn-pd-save" class="pd-btn-secondary liquid-glass" type="button" hidden>
+                      <span class="glass-content">Remove Saved</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="pd-tracks" class="pd-tracks"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- NOW PLAYING STAGE: Full-Bleed Pure Square 3D Cover-Flow + Split Time-Synced Lyrics -->
+  <main id="stage" class="stage" aria-label="Now Playing">
+    <!-- Optional Live Audio Visualizer Canvas -->
+    <canvas id="visualizer-canvas" class="visualizer-canvas" aria-hidden="true"></canvas>
+
+    <!-- Fullscreen Top Floating Utility Strip (Desktop Now Playing) -->
+    <div class="stage-top-controls" aria-label="Now Playing controls">
+      <button id="btn-stage-exit" class="stage-pill-btn liquid-glass" type="button" title="Exit Now Playing (Esc / F)">
+        <span class="glass-content stage-pill-inner">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6"></polyline>
+          </svg>
+          <span>Browse</span>
+        </span>
+      </button>
+      <div class="stage-top-right">
+        <button id="btn-stage-cd" class="stage-icon-pill liquid-glass" type="button" aria-label="Toggle CD spin cover" title="Toggle CD Spin Cover">
+          <span class="glass-content">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <circle cx="12" cy="12" r="2.5"></circle>
+            </svg>
+          </span>
+        </button>
+        <button id="btn-stage-viz" class="stage-icon-pill liquid-glass" type="button" aria-label="Toggle audio visualizer" title="Toggle Audio Visualizer">
+          <span class="glass-content">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <line x1="4" y1="14" x2="4" y2="10"></line>
+              <line x1="8" y1="18" x2="8" y2="6"></line>
+              <line x1="12" y1="20" x2="12" y2="4"></line>
+              <line x1="16" y1="16" x2="16" y2="8"></line>
+              <line x1="20" y1="13" x2="20" y2="11"></line>
+            </svg>
+          </span>
+        </button>
       </div>
     </div>
-  </section>
 
-  <!-- NOW PLAYING STAGE: Pure Square 3D Cover-Flow + Split Time-Synced Lyrics -->
-  <main id="stage" class="stage" aria-label="Now Playing">
     <div id="player-empty-hint" class="player-empty-hint" hidden>
       <p>Nothing in your queue yet.</p>
       <button id="btn-empty-go-home" class="pd-btn-secondary liquid-glass" type="button">
-        <span class="glass-content">Browse Spotify Home</span>
+        <span class="glass-content">Browse Home</span>
       </button>
     </div>
 
@@ -295,6 +932,42 @@
     </div>
   </aside>
 
+  <!-- Power-User Command Palette (⌘K) -->
+  <div id="cmd-palette" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="cmd-card">
+      <div class="cmd-input-row">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7.2"></circle>
+          <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+        </svg>
+        <input id="cmd-input" type="text" placeholder="Jump to page, switch theme/EQ, set timer, or search tracks..." autocomplete="off" spellcheck="false" aria-label="Command palette search" />
+        <kbd class="cmd-esc">ESC</kbd>
+      </div>
+      <div id="cmd-list" class="cmd-list" role="listbox"></div>
+    </div>
+  </div>
+
+  <!-- Add to Custom Playlist Picker Modal -->
+  <div id="playlist-picker-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="picker-title">
+    <div class="modal-card mono-modal-card">
+      <div class="modal-header">
+        <h2 id="picker-title">Add to Playlist</h2>
+        <button id="btn-picker-close" class="icon-mini-btn" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="17" y1="7" x2="7" y2="17"></line>
+            <line x1="7" y1="7" x2="17" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+      <p id="picker-track-label" class="modal-desc"></p>
+      <div id="picker-playlist-list" class="picker-playlist-list"></div>
+      <form id="picker-new-form" class="picker-new-form">
+        <input id="picker-new-input" class="modal-input" type="text" placeholder="Create new playlist..." autocomplete="off" />
+        <button type="submit" class="mono-btn-solid">Create &amp; Add</button>
+      </form>
+    </div>
+  </div>
+
   <!-- Spotify OAuth PKCE Connect Modal -->
   <div id="spotify-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="spotify-modal-title">
     <div class="modal-card liquid-glass">
@@ -340,7 +1013,7 @@
     </div>
   </div>
 
-  <!-- Glass Connect Remote Control Banner (visible when controlling another device on Wi-Fi) -->
+  <!-- Glass Connect Remote Control Banner -->
   <div id="remote-banner" class="remote-banner liquid-glass" hidden role="status" aria-live="polite">
     <div class="remote-banner-inner glass-content">
       <span class="remote-banner-dot" aria-hidden="true"></span>
@@ -352,7 +1025,7 @@
     </div>
   </div>
 
-  <!-- Bottom Floating Liquid Glass Player Dock -->
+  <!-- Bottom Player Dock (Docked Monochrome Bar on Browse Views ↔ Floating Liquid Glass Pill on Now Playing) -->
   <footer id="player-dock" class="player-dock liquid-glass" role="region" aria-label="Audio player controls">
     <div class="glass-sheen" aria-hidden="true"></div>
 
@@ -383,7 +1056,7 @@
         </button>
       </div>
 
-      <!-- Center Recessed Dark-Glass Now Playing Island -->
+      <!-- Center Recessed Now Playing Island -->
       <div id="now-playing-island" class="now-playing-island">
         <div class="island-top" id="island-open-player">
           <div class="dock-art-wrap">
@@ -420,6 +1093,14 @@
             </svg>
           </button>
 
+          <!-- Add to Custom Playlist Button -->
+          <button id="btn-dock-add-playlist" class="island-like-btn" type="button" aria-label="Add to playlist" title="Add to playlist">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+
           <!-- More Options Button & Popover -->
           <div class="more-anchor">
             <button id="btn-more" class="island-more-btn" type="button" aria-label="More options" aria-expanded="false">
@@ -443,6 +1124,9 @@
                 </button>
                 <button id="menu-dislike" class="popover-item" type="button" role="menuitem">
                   <span>Less like this</span>
+                </button>
+                <button id="menu-add-playlist" class="popover-item" type="button" role="menuitem">
+                  <span>Add to Playlist</span>
                 </button>
                 <div class="popover-divider"></div>
                 <div class="popover-quality-group">
@@ -468,14 +1152,18 @@
           </div>
         </div>
 
-        <!-- Integrated Bottom Edge Scrubber -->
-        <div id="scrubber" class="scrubber" role="slider" aria-label="Seek audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
-          <div id="scrubber-tooltip" class="scrubber-tooltip" aria-hidden="true">0:00 / 0:00</div>
-          <div class="scrubber-track">
-            <div id="scrubber-buffered" class="scrubber-buffered"></div>
-            <div id="scrubber-fill" class="scrubber-fill"></div>
-            <div id="scrubber-thumb" class="scrubber-thumb"></div>
+        <!-- Integrated Bottom Edge Scrubber + Tabular Timestamps -->
+        <div class="scrubber-row">
+          <span id="scrubber-elapsed" class="scrubber-time">0:00</span>
+          <div id="scrubber" class="scrubber" role="slider" aria-label="Seek audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+            <div id="scrubber-tooltip" class="scrubber-tooltip" aria-hidden="true">0:00 / 0:00</div>
+            <div class="scrubber-track">
+              <div id="scrubber-buffered" class="scrubber-buffered"></div>
+              <div id="scrubber-fill" class="scrubber-fill"></div>
+              <div id="scrubber-thumb" class="scrubber-thumb"></div>
+            </div>
           </div>
+          <span id="scrubber-total" class="scrubber-time">0:00</span>
         </div>
       </div>
 
@@ -581,9 +1269,22 @@
             </div>
           </div>
         </div>
+
+        <!-- Expand to Fullscreen Cover-Flow Button -->
+        <button id="btn-expand-player" class="dock-btn dock-util-btn" type="button" aria-label="Fullscreen Cover Flow" title="Fullscreen Cover Flow (F)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+        </button>
       </div>
     </div>
   </footer>
+
+  <!-- Hidden File Input for JSON / M3U8 Import -->
+  <input id="file-import-input" type="file" accept=".json,.m3u,.m3u8,application/json,audio/x-mpegurl" hidden />
 
   <!-- Toast Pill -->
   <div id="toast" class="toast liquid-glass" role="status" aria-live="polite" hidden>

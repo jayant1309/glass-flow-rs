@@ -1,4 +1,5 @@
 import { getStreamUrl } from "./api.js";
+import { EQ_FREQUENCIES } from "./settings.js";
 
 const IDLE_BARS = [0.18, 0.26, 0.34, 0.34, 0.26, 0.18];
 
@@ -9,8 +10,23 @@ export class AudioEngine {
 
     this.audioCtx = null;
     this.analyser = null;
+    this.preampNode = null;
+    this.eqNodes = [];
+    this.outputNode = null;
     this.freqData = null;
     this.sourceConnected = false;
+
+    this.dspSettings = {
+      eqEnabled: false,
+      eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      preampDb: 0,
+      monoAudio: false,
+      playbackSpeed: 1.0,
+      preservePitch: true,
+      exponentialVolume: true,
+      spatialCrossfeed: false,
+    };
+    this.linearVolume = 0.85;
 
     this.currentTrack = null;
     this.currentQuality = "high";
@@ -95,16 +111,98 @@ export class AudioEngine {
         this.audioCtx.resume().catch(() => {});
       }
       const source = this.audioCtx.createMediaElementSource(this.el);
+
+      this.preampNode = this.audioCtx.createGain();
+      this.eqNodes = EQ_FREQUENCIES.map((freq) => {
+        const f = this.audioCtx.createBiquadFilter();
+        f.type = "peaking";
+        f.frequency.value = freq;
+        f.Q.value = 1.4;
+        f.gain.value = 0;
+        return f;
+      });
+      this.outputNode = this.audioCtx.createGain();
       this.analyser = this.audioCtx.createAnalyser();
-      this.analyser.fftSize = 64;
+      this.analyser.fftSize = 256;
       this.analyser.smoothingTimeConstant = 0.8;
-      source.connect(this.analyser);
+
+      let tail = source;
+      tail.connect(this.preampNode);
+      tail = this.preampNode;
+      for (const node of this.eqNodes) {
+        tail.connect(node);
+        tail = node;
+      }
+      tail.connect(this.outputNode);
+      this.outputNode.connect(this.analyser);
       this.analyser.connect(this.audioCtx.destination);
+
       this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
       this.sourceConnected = true;
+      this._syncDspNodes();
     } catch {
       this.analyser = null;
     }
+  }
+
+  _syncDspNodes() {
+    const s = this.dspSettings;
+    try {
+      this.el.preservesPitch = s.preservePitch !== false;
+      if ("webkitPreservesPitch" in this.el) {
+        this.el.webkitPreservesPitch = s.preservePitch !== false;
+      }
+      this.el.playbackRate = Math.max(0.5, Math.min(2.0, Number(s.playbackSpeed) || 1.0));
+    } catch {
+      // Ignore unsupported rate/pitch props
+    }
+
+    if (!this.sourceConnected || !this.audioCtx) return;
+    const now = this.audioCtx.currentTime;
+    const db = Math.max(-6, Math.min(6, Number(s.preampDb) || 0));
+    const gainLin = Math.pow(10, db / 20);
+    if (this.preampNode) {
+      this.preampNode.gain.setTargetAtTime(gainLin, now, 0.02);
+    }
+    if (this.eqNodes.length === 10) {
+      for (let i = 0; i < 10; i++) {
+        const g = s.eqEnabled ? Math.max(-12, Math.min(12, Number(s.eqBands?.[i]) || 0)) : 0;
+        this.eqNodes[i].gain.setTargetAtTime(g, now, 0.025);
+      }
+    }
+    if (this.outputNode) {
+      try {
+        this.outputNode.channelCountMode = s.monoAudio ? "explicit" : "max";
+        this.outputNode.channelCount = s.monoAudio ? 1 : 2;
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  applyDspSettings(settings) {
+    if (!settings) return;
+    this.dspSettings = {
+      ...this.dspSettings,
+      eqEnabled: Boolean(settings.eqEnabled),
+      eqBands: Array.isArray(settings.eqBands) ? settings.eqBands.slice(0, 10) : this.dspSettings.eqBands,
+      preampDb: Number(settings.preampDb) || 0,
+      monoAudio: Boolean(settings.monoAudio),
+      playbackSpeed: Number(settings.playbackSpeed) || 1.0,
+      preservePitch: settings.preservePitch !== false,
+      exponentialVolume: settings.exponentialVolume !== false,
+      spatialCrossfeed: Boolean(settings.spatialCrossfeed),
+    };
+    this.setVolume(this.linearVolume);
+    this._syncDspNodes();
+  }
+
+  getSpectrumBytes() {
+    if (this.analyser && this.freqData) {
+      this.analyser.getByteFrequencyData(this.freqData);
+      return this.freqData;
+    }
+    return null;
   }
 
   loadAndPlay(track, autoplay = true, quality = "high", resumeTime = 0) {
@@ -167,7 +265,11 @@ export class AudioEngine {
 
   setVolume(val) {
     const clamped = Math.max(0, Math.min(1, val));
-    this.el.volume = clamped;
+    this.linearVolume = clamped;
+    const effective = this.dspSettings.exponentialVolume
+      ? Math.pow(clamped, 1.85)
+      : clamped;
+    this.el.volume = effective;
     this.el.muted = clamped === 0;
   }
 

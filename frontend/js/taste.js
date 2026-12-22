@@ -70,8 +70,8 @@ function saveProfile() {
       profile.artists = Object.fromEntries(artistEntries.slice(0, 140));
     }
 
-    if (profile.recentPlays.length > 40) {
-      profile.recentPlays = profile.recentPlays.slice(0, 40);
+    if (profile.recentPlays.length > 60) {
+      profile.recentPlays = profile.recentPlays.slice(0, 60);
     }
 
     localStorage.setItem(TASTE_STORAGE_KEY, JSON.stringify(profile));
@@ -143,6 +143,9 @@ function ensureTrack(track, nowMs) {
       title: track.title || "",
       artist: track.artist || "",
       duration: track.duration || 0,
+      thumbnail: track.thumbnail || "",
+      thumbnailFallback: track.thumbnailFallback || track.thumbnail || "",
+      source: track.source || "youtube",
       score: 0,
       plays: 0,
       completions: 0,
@@ -155,6 +158,8 @@ function ensureTrack(track, nowMs) {
     const rec = profile.tracks[key];
     if (!rec.id && track.id) rec.id = track.id;
     if (!rec.duration && track.duration) rec.duration = track.duration;
+    if (track.thumbnail) rec.thumbnail = track.thumbnail;
+    if (track.thumbnailFallback) rec.thumbnailFallback = track.thumbnailFallback;
     rec.lastPlayedMs = nowMs;
   }
   return profile.tracks[key];
@@ -163,18 +168,31 @@ function ensureTrack(track, nowMs) {
 function pushRecentPlay(track, nowMs) {
   const key = normKey(track.title, track.artist);
   if (key.startsWith("|")) return;
+  const existing = profile.recentPlays.find((r) => r.key === key);
   profile.recentPlays = profile.recentPlays.filter((r) => r.key !== key);
   profile.recentPlays.unshift({
     key,
-    id: track.id || null,
+    id: track.id || existing?.id || null,
     title: track.title || "",
     artist: track.artist || "",
-    duration: track.duration || 0,
+    duration: track.duration || existing?.duration || 0,
+    thumbnail: track.thumbnail || existing?.thumbnail || "",
+    thumbnailFallback: track.thumbnailFallback || existing?.thumbnailFallback || track.thumbnail || "",
+    source: track.source || existing?.source || "youtube",
+    plays: (existing?.plays || 0) + 1,
     ts: nowMs,
   });
-  if (profile.recentPlays.length > 40) {
-    profile.recentPlays.length = 40;
+  if (profile.recentPlays.length > 60) {
+    profile.recentPlays.length = 60;
   }
+}
+
+export function recordTrackStart(track) {
+  if (!track || !track.title) return;
+  const nowMs = Date.now();
+  ensureTrack(track, nowMs);
+  pushRecentPlay(track, nowMs);
+  saveProfile();
 }
 
 export function recordListenOutcome(track, listenedSec, durationSec, manualSkip = false) {
@@ -422,5 +440,96 @@ export function buildRadioPayload(currentTrack, excludeIds = [], excludeKeys = [
     excludeIds: excludeIds.slice(-80),
     excludeKeys: excludeKeys.slice(-80),
     limit,
+  };
+}
+
+export function getLikedTracks() {
+  return Object.values(profile.tracks)
+    .filter((t) => t.liked && t.title)
+    .sort((a, b) => (b.lastPlayedMs || 0) - (a.lastPlayedMs || 0))
+    .map((t) => ({
+      id: t.id || null,
+      title: t.title,
+      artist: t.artist,
+      duration: t.duration || 0,
+      thumbnail: t.thumbnail || (t.id ? `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg` : ""),
+      thumbnailFallback:
+        t.thumbnailFallback || t.thumbnail || (t.id ? `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg` : ""),
+      artHydrated: Boolean(t.thumbnail),
+      source: t.source || "youtube",
+      lastPlayedMs: t.lastPlayedMs || 0,
+    }));
+}
+
+export function getRecentPlays() {
+  return profile.recentPlays
+    .filter((r) => r && r.title)
+    .map((r) => ({
+      id: r.id || null,
+      title: r.title,
+      artist: r.artist,
+      duration: r.duration || 0,
+      thumbnail: r.thumbnail || (r.id ? `https://i.ytimg.com/vi/${r.id}/hqdefault.jpg` : ""),
+      thumbnailFallback:
+        r.thumbnailFallback || r.thumbnail || (r.id ? `https://i.ytimg.com/vi/${r.id}/hqdefault.jpg` : ""),
+      artHydrated: Boolean(r.thumbnail),
+      source: r.source || "youtube",
+      plays: r.plays || 1,
+      ts: r.ts || 0,
+    }));
+}
+
+export function getTopArtists() {
+  return Object.values(profile.artists)
+    .filter((a) => a && a.name && (a.plays > 0 || a.likes > 0 || a.score > 0))
+    .sort((a, b) => (b.score || 0) - (a.score || 0) || (b.plays || 0) - (a.plays || 0))
+    .slice(0, 40)
+    .map((a) => ({
+      name: a.name,
+      plays: a.plays || 0,
+      likes: a.likes || 0,
+      score: a.score || 0,
+    }));
+}
+
+export function getDislikedTracks() {
+  return Object.values(profile.tracks)
+    .filter((t) => t.disliked && t.title)
+    .sort((a, b) => (b.lastPlayedMs || 0) - (a.lastPlayedMs || 0))
+    .map((t) => ({
+      key: t.key,
+      title: t.title,
+      artist: t.artist,
+      thumbnail: t.thumbnail || (t.id ? `https://i.ytimg.com/vi/${t.id}/hqdefault.jpg` : ""),
+    }));
+}
+
+export function undislikeTrack(key) {
+  if (!key || !profile.tracks[key]) return false;
+  profile.tracks[key].disliked = false;
+  profile.tracks[key].score = Math.max(0, profile.tracks[key].score);
+  saveProfile();
+  return true;
+}
+
+export function clearRecentPlays() {
+  profile.recentPlays = [];
+  saveProfile();
+}
+
+export function resetTasteProfile() {
+  profile = emptyProfile();
+  saveProfile();
+}
+
+export function getTasteStats() {
+  const tracks = Object.values(profile.tracks);
+  const artists = Object.values(profile.artists);
+  return {
+    likedCount: tracks.filter((t) => t.liked).length,
+    dislikedCount: tracks.filter((t) => t.disliked).length,
+    recentCount: profile.recentPlays.length,
+    artistCount: artists.filter((a) => a.plays > 0 || a.likes > 0).length,
+    totalPlays: tracks.reduce((sum, t) => sum + (t.plays || 0), 0),
   };
 }

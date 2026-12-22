@@ -230,6 +230,24 @@ pub struct BecauseYouListenedShelf {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ExploreAlbum {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub cover: String,
+    pub year: String,
+    pub track_count: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExploreResponse {
+    pub hot_albums: Vec<ExploreAlbum>,
+    pub hot_tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PersonalizedHomeResponse {
     pub mode: String,
     pub daily_mixes: Vec<PlaylistDetail>,

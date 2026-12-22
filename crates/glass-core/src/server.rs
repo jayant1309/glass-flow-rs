@@ -64,6 +64,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/health", get(api_health))
         .route("/api/home", get(api_home))
+        .route("/api/explore", get(api_explore))
+        .route("/api/deezer/album", get(api_deezer_album))
         .route("/api/recommend/home", post(api_recommend_home))
         .route("/api/recommend/radio", post(api_recommend_radio))
         .route("/api/spotify/playlist", get(api_spotify_playlist))
@@ -165,6 +167,30 @@ async fn api_home(
         .fetch_home_feed(&state.http, &saved_ids, token)
         .await;
     Json(feed)
+}
+
+async fn api_explore(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let data = state.recommend.fetch_explore(&state.http).await;
+    Json(data)
+}
+
+#[derive(Deserialize)]
+struct DeezerAlbumParams {
+    id: String,
+}
+
+async fn api_deezer_album(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<DeezerAlbumParams>,
+) -> Response {
+    match state
+        .recommend
+        .fetch_deezer_album(&state.http, &params.id)
+        .await
+    {
+        Ok(detail) => Json(detail).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
 }
 
 async fn api_recommend_home(

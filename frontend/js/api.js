@@ -12,6 +12,30 @@ export async function searchTracks(query, limit = 20, signal = undefined) {
   return data.results || [];
 }
 
+export async function fetchExplore() {
+  const res = await fetch("/api/explore");
+  if (!res.ok) {
+    throw new Error(`Failed to load Hot & New (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchDeezerAlbum(albumId) {
+  const params = new URLSearchParams({ id: String(albumId) });
+  const res = await fetch(`/api/deezer/album?${params.toString()}`);
+  if (!res.ok) {
+    let msg = `Failed to load album (${res.status})`;
+    try {
+      const err = await res.json();
+      if (err.detail) msg = err.detail;
+    } catch {
+      // Ignore
+    }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
 export async function fetchHomeFeed(savedPlaylistIds = [], spotifyToken = null) {
   const params = new URLSearchParams();
   if (savedPlaylistIds.length) {
