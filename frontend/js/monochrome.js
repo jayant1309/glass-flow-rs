@@ -354,6 +354,7 @@ export function initMonochromeShell(ctx) {
     if (ui.homeHeaderTabs) {
       ui.homeHeaderTabs.hidden = validPage !== "home";
     }
+    document.body.classList.toggle("page-search", validPage === "search");
     updateSidebarActive(validPage);
     const homeScroll = document.getElementById("home-scroll");
     if (homeScroll) homeScroll.scrollTop = 0;

@@ -524,9 +524,96 @@ function loadState() {
   }
 }
 
+let coverFlightCleanup = null;
+
+function getVisibleHomeCoverEl() {
+  const npCover = document.getElementById("np-cover");
+  if (
+    npCover &&
+    !npCover.hidden &&
+    document.body.classList.contains("np-rail-open") &&
+    !document.body.classList.contains("peek-open")
+  ) {
+    const r = npCover.getBoundingClientRect();
+    if (r.width >= 60 && r.height >= 60 && r.bottom > 40 && r.top < window.innerHeight - 40) {
+      return { el: npCover, rect: r, radius: 14 };
+    }
+  }
+  const dockArt = dom.dockArt;
+  if (dockArt && !dockArt.hidden) {
+    const r = dockArt.getBoundingClientRect();
+    if (r.width >= 20 && r.height >= 20) {
+      return { el: dockArt, rect: r, radius: Math.round(r.width / 2) };
+    }
+  }
+  return null;
+}
+
+function getFullscreenCoverTargetRect() {
+  const cardEl = carousel?.getActiveCardEl?.();
+  if (cardEl) {
+    const r = cardEl.getBoundingClientRect();
+    if (r.width >= 100 && r.height >= 100) {
+      return {
+        rect: r,
+        radius: getSettings().squareCover ? 6 : 26,
+      };
+    }
+  }
+  const size = Math.max(235, Math.min(325, window.innerWidth * 0.26));
+  const stageRect = dom.carouselViewport?.getBoundingClientRect() || {
+    left: 0,
+    top: 0,
+    width: window.innerWidth,
+    height: window.innerHeight - 120,
+  };
+  return {
+    rect: {
+      left: stageRect.left + (stageRect.width - size) / 2,
+      top: stageRect.top + (stageRect.height - size) / 2,
+      width: size,
+      height: size,
+    },
+    radius: getSettings().squareCover ? 6 : 26,
+  };
+}
+
 function setView(view) {
+  const prevView = state.view;
+  const nextView = view === "player" ? "player" : "home";
+  const changing = prevView !== nextView;
+
   closeSearch();
-  state.view = view === "player" ? "player" : "home";
+  if (changing && nextView === "player") {
+    // Capture source cover BEFORE hiding #app-shell
+    const preSrc = getVisibleHomeCoverEl();
+    state.view = nextView;
+    document.body.classList.toggle("view-home", false);
+    document.body.classList.toggle("view-player", true);
+    dom.tabHome.classList.remove("is-active");
+    dom.tabHome.setAttribute("aria-pressed", "false");
+    dom.tabPlayer.classList.add("is-active");
+    dom.tabPlayer.setAttribute("aria-pressed", "true");
+    updatePlayerEmptyHint();
+    monochromeShell?.onViewChanged?.(state.view);
+    visualizer.setState({
+      visible: true,
+      playing: document.body.classList.contains("is-playing"),
+    });
+    carousel.renderFrame();
+    wakeCoverNeighbors();
+    if (preSrc && getActiveTrack()?.thumbnail) {
+      requestAnimationFrame(() => animateCoverTransitionWithSource(preSrc, true));
+    }
+    return;
+  }
+
+  let preFs = null;
+  if (changing && nextView === "home") {
+    preFs = getFullscreenCoverTargetRect();
+  }
+
+  state.view = nextView;
   document.body.classList.toggle("view-home", state.view === "home");
   document.body.classList.toggle("view-player", state.view === "player");
   dom.tabHome.classList.toggle("is-active", state.view === "home");
@@ -549,12 +636,123 @@ function setView(view) {
     // Ensure Fullscreen boxed Lyrics/Queue drawers never linger on Home
     if (state.lyricsOpen) setLyricsOpen(false);
     if (state.queueOpen) setQueueOpen(false);
+    if (preFs && getActiveTrack()?.thumbnail) {
+      requestAnimationFrame(() => animateCoverTransitionWithSource(preFs, false));
+    }
     if (state.homeTasteDirty) {
       state.homeTasteDirty = false;
       state.homeListenChanges = 0;
       loadHomeFeed(true);
     }
   }
+}
+
+function animateCoverTransitionWithSource(sourceObj, toPlayer) {
+  if (
+    !sourceObj ||
+    (toPlayer && state.view !== "player") ||
+    (!toPlayer && state.view !== "home") ||
+    document.body.classList.contains("is-mobile") ||
+    document.body.classList.contains("is-tv") ||
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return;
+  }
+  const active = getActiveTrack();
+  const srcUrl = active?.thumbnail || active?.thumbnailFallback || "";
+  if (!srcUrl) return;
+
+  if (coverFlightCleanup) {
+    coverFlightCleanup();
+    coverFlightCleanup = null;
+  }
+
+  const fromRect = sourceObj.rect;
+  const fromRadius = sourceObj.radius;
+  let toRect = null;
+  let toRadius = 26;
+  let hideDestEl = null;
+
+  if (toPlayer) {
+    const target = getFullscreenCoverTargetRect();
+    toRect = target.rect;
+    toRadius = target.radius;
+    hideDestEl = carousel?.getActiveCardEl?.() || null;
+  } else {
+    const homeDst = getVisibleHomeCoverEl();
+    if (!homeDst) return;
+    toRect = homeDst.rect;
+    toRadius = homeDst.radius;
+    hideDestEl = homeDst.el;
+  }
+
+  if (Math.abs(toRect.left - fromRect.left) < 4 && Math.abs(toRect.top - fromRect.top) < 4) {
+    return;
+  }
+
+  const clone = document.createElement("img");
+  clone.className = "cover-flight-clone";
+  clone.src = srcUrl;
+  clone.referrerPolicy = "no-referrer";
+  clone.style.left = `${fromRect.left}px`;
+  clone.style.top = `${fromRect.top}px`;
+  clone.style.width = `${fromRect.width}px`;
+  clone.style.height = `${fromRect.height}px`;
+  clone.style.borderRadius = `${fromRadius}px`;
+  document.body.appendChild(clone);
+
+  if (hideDestEl) {
+    hideDestEl.style.transition = "none";
+    hideDestEl.style.opacity = "0";
+  }
+
+  const dx = toRect.left - fromRect.left;
+  const dy = toRect.top - fromRect.top;
+  const sx = toRect.width / Math.max(1, fromRect.width);
+  const sy = toRect.height / Math.max(1, fromRect.height);
+  const avgScale = Math.max(0.08, (sx + sy) / 2);
+  const endRadius = toRadius / avgScale;
+
+  const anim = clone.animate(
+    [
+      {
+        transform: "translate3d(0, 0, 0) scale(1, 1)",
+        borderRadius: `${fromRadius}px`,
+        boxShadow: toPlayer
+          ? "0 18px 44px rgba(0, 0, 0, 0.45)"
+          : "0 34px 86px rgba(0, 0, 0, 0.65)",
+      },
+      {
+        transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+        borderRadius: `${endRadius.toFixed(1)}px`,
+        boxShadow: toPlayer
+          ? "0 34px 86px rgba(0, 0, 0, 0.65)"
+          : "0 18px 44px rgba(0, 0, 0, 0.45)",
+      },
+    ],
+    {
+      duration: toPlayer ? 460 : 400,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      fill: "forwards",
+    }
+  );
+
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    anim.cancel();
+    clone.remove();
+    if (hideDestEl) {
+      hideDestEl.style.opacity = "";
+      hideDestEl.style.transition = "";
+    }
+    if (coverFlightCleanup === cleanup) coverFlightCleanup = null;
+  };
+  coverFlightCleanup = cleanup;
+  anim.onfinish = cleanup;
+  anim.oncancel = cleanup;
+  setTimeout(cleanup, 650);
 }
 
 function updatePlayerEmptyHint() {
@@ -1924,6 +2122,10 @@ function updateSpotifyConnectUI(profile) {
    ========================================================================== */
 
 function openSearch() {
+  if (document.body.classList.contains("page-search") && !document.body.classList.contains("is-mobile")) {
+    document.getElementById("search-page-input")?.focus();
+    return;
+  }
   dom.searchWrapper.classList.add("is-expanded");
   document.body.classList.add("is-search-open");
   if (window.innerWidth <= 680) {

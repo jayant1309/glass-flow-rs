@@ -1,18 +1,18 @@
 /**
  * Glass Flow — Fluid Spring Scrolling (Idea C)
- * Uses critically-damped spring interpolation matching carousel.js feel:
- *  - Horizontal shelves (.am-picks-shelf, .am-cover-shelf, .am-artist-shelf):
- *    smooths horizontal wheel & Shift+wheel without fighting touch/trackpad drags.
- *  - Vertical containers (#home-scroll, #np-rail-scroll):
- *    smooths discrete mouse wheel steps while passing fine trackpad pixel scrolls
- *    through natively so Apple trackpad momentum never feels double-damped.
+ * - Horizontal shelves (.am-picks-shelf, .am-cover-shelf, .am-artist-shelf):
+ *   let macOS trackpad 2-finger horizontal inertia glide natively at 120Hz with ZERO
+ *   competing JS spring fighting it; only apply critically-damped spring glide for
+ *   Shift+wheel or discrete mouse wheel ticks.
+ * - Vertical containers (#home-scroll, #np-rail-scroll):
+ *   smooth discrete mouse wheel steps while passing fine trackpad pixel scrolls through natively.
  */
 
 const REDUCED_MOTION = () =>
   Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
-const H_STIFFNESS = 190;
-const H_DAMPING = 28;
+const H_STIFFNESS = 195;
+const H_DAMPING = 28.5;
 const V_STIFFNESS = 175;
 const V_DAMPING = 26.5;
 const MAX_STEP = 0.008;
@@ -79,14 +79,21 @@ export function attachSpringHorizontalScroll(el) {
 
       const { dx, dy } = normalizeWheelPixels(e, el.clientWidth);
       const isShiftVert = e.shiftKey && Math.abs(dy) > 0;
-      const isHoriz = Math.abs(dx) > Math.abs(dy) * 1.15 && Math.abs(dx) > 1;
-      if (!isHoriz && !isShiftVert) return;
+      const isDiscreteHoriz =
+        !e.shiftKey &&
+        Math.abs(dx) > Math.abs(dy) * 1.15 &&
+        (e.deltaMode !== 0 || (Math.abs(dx) >= 48 && Math.abs(dx % 1) === 0));
 
-      const delta = isShiftVert ? dy : dx;
+      // Let fine macOS trackpad horizontal gestures scroll natively (zero jitter!).
+      if (!isShiftVert && !isDiscreteHoriz) {
+        stop();
+        return;
+      }
+
+      const delta = isShiftVert ? dy * 1.2 : dx * 1.15;
       const base = state.raf !== null ? state.target : el.scrollLeft;
       const next = Math.max(0, Math.min(maxScroll, base + delta));
 
-      // Let outer container scroll naturally if already pinned at an edge
       if (Math.abs(next - base) < 0.25 && state.raf === null) return;
 
       e.preventDefault();
@@ -144,7 +151,6 @@ export function attachSpringVerticalScroll(el) {
       if (Math.abs(dx) > Math.abs(dy)) return;
 
       // Pass fine macOS trackpad pixel scrolls through natively for zero lag.
-      // Only spring-glide discrete mouse wheel notches (deltaMode !== 0 or large round ticks).
       const isDiscreteWheel =
         e.deltaMode !== 0 || (Math.abs(dy) >= 48 && Math.abs(dy % 1) === 0);
       if (!isDiscreteWheel) {

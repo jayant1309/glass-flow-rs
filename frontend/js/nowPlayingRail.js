@@ -432,54 +432,124 @@ export function initNowPlayingRail(ctx) {
     applyFullDepthStyles(-1);
   }
 
+  function getPreviewStage() {
+    if (!ui.lyricsPreview) return null;
+    let stage = ui.lyricsPreview.querySelector(".np-preview-stage");
+    if (!stage) {
+      ui.lyricsPreview.innerHTML = "";
+      stage = document.createElement("div");
+      stage.className = "np-preview-stage";
+      ui.lyricsPreview.appendChild(stage);
+    }
+    return stage;
+  }
+
+  function buildPreviewNode(line, idx, isKaraoke) {
+    const div = document.createElement("div");
+    div.className = "np-preview-line";
+    div.dataset.lineIdx = String(idx);
+    const words = [];
+    if (!line) {
+      div.innerHTML = "&nbsp;";
+      return { el: div, words };
+    }
+    if (isKaraoke && Array.isArray(line.words) && line.words.length > 0) {
+      div.classList.add("is-karaoke-line");
+      line.words.forEach((w, wIdx) => {
+        const sp = document.createElement("span");
+        sp.className = "np-k-word";
+        sp.textContent = w.text;
+        div.appendChild(sp);
+        if (w.spaceAfter && wIdx + 1 < line.words.length) {
+          div.appendChild(document.createTextNode(" "));
+        }
+        words.push({ el: sp, start: w.start, end: w.end });
+      });
+    } else {
+      div.textContent = line.text || "";
+    }
+    return { el: div, words };
+  }
+
   function renderMiniPreview(activeIdx, t) {
     if (!ui.lyricsPreview || !lyricsLines.length) return;
+    const stage = getPreviewStage();
+    if (!stage) return;
+
+    const prevIdx = previewLineIdx;
     previewLineIdx = activeIdx;
+    const isKaraoke = lyricsMode === "karaoke";
+
+    // Build reusable sliding slots keyed by lineIdx so CSS transitions smoothly glide!
+    const existing = new Map();
+    stage.querySelectorAll(".np-preview-line[data-line-idx]").forEach((el) => {
+      existing.set(Number(el.dataset.lineIdx), el);
+    });
+
+    const centerIdx = activeIdx >= 0 ? activeIdx : 0;
+    const desired = [
+      { idx: centerIdx - 1, role: activeIdx >= 0 ? "is-prev" : "is-hidden-top" },
+      { idx: centerIdx, role: activeIdx >= 0 ? "is-active" : "is-upcoming" },
+      { idx: centerIdx + 1, role: "is-next" },
+    ];
+
+    const keptIndices = new Set();
     previewActiveWords = [];
 
-    const prevLine = activeIdx > 0 ? lyricsLines[activeIdx - 1] : null;
-    const curLine = activeIdx >= 0 ? lyricsLines[activeIdx] : lyricsLines[0];
-    const nextLine = activeIdx >= 0 ? lyricsLines[activeIdx + 1] : lyricsLines[1];
+    for (const slot of desired) {
+      if (slot.idx < 0 || slot.idx >= lyricsLines.length) continue;
+      keptIndices.add(slot.idx);
+      let el = existing.get(slot.idx);
+      let isNew = false;
 
-    ui.lyricsPreview.innerHTML = "";
-    const makeRow = (line, cls, isCur) => {
-      const div = document.createElement("div");
-      div.className = `np-preview-line ${cls}`;
-      if (!line) {
-        div.innerHTML = "&nbsp;";
-        return div;
+      if (!el) {
+        const built = buildPreviewNode(lyricsLines[slot.idx], slot.idx, isKaraoke);
+        el = built.el;
+        // Enter smoothly from below when advancing forward (or above when seeking back)
+        const enterFrom = slot.idx < prevIdx ? "is-enter-top" : "is-enter-bottom";
+        el.classList.add(enterFrom);
+        stage.appendChild(el);
+        el._npWords = built.words;
+        isNew = true;
       }
-      if (
-        isCur &&
-        activeIdx >= 0 &&
-        lyricsMode === "karaoke" &&
-        Array.isArray(line.words) &&
-        line.words.length > 0
-      ) {
-        div.classList.add("is-karaoke-line");
-        line.words.forEach((w, wIdx) => {
-          const sp = document.createElement("span");
-          sp.className = "np-k-word";
-          sp.textContent = w.text;
-          div.appendChild(sp);
-          if (w.spaceAfter && wIdx + 1 < line.words.length) {
-            div.appendChild(document.createTextNode(" "));
-          }
-          previewActiveWords.push({ el: sp, start: w.start, end: w.end });
-        });
+
+      if (slot.idx === activeIdx && Array.isArray(el._npWords)) {
+        previewActiveWords = el._npWords;
+      }
+
+      const applyRole = () => {
+        el.classList.remove(
+          "is-enter-top",
+          "is-enter-bottom",
+          "is-leave-top",
+          "is-leave-bottom",
+          "is-hidden-top",
+          "is-prev",
+          "is-active",
+          "is-upcoming",
+          "is-next"
+        );
+        el.classList.add(slot.role);
+      };
+
+      if (isNew && prevIdx !== -999) {
+        void el.offsetHeight;
+        requestAnimationFrame(applyRole);
       } else {
-        div.textContent = line.text || "";
+        applyRole();
       }
-      return div;
-    };
+    }
 
-    ui.lyricsPreview.appendChild(makeRow(prevLine, "is-prev", false));
-    ui.lyricsPreview.appendChild(
-      makeRow(curLine, activeIdx >= 0 ? "is-active" : "is-upcoming", true)
-    );
-    ui.lyricsPreview.appendChild(makeRow(nextLine, "is-next", false));
+    // Smoothly fade & glide out old lines instead of destroying immediately
+    for (const [idx, el] of existing.entries()) {
+      if (keptIndices.has(idx)) continue;
+      el.classList.remove("is-prev", "is-active", "is-upcoming", "is-next");
+      el.classList.add(idx < centerIdx ? "is-leave-top" : "is-leave-bottom");
+      el.dataset.lineIdx = "-9999";
+      setTimeout(() => el.remove(), 460);
+    }
 
-    if (lyricsMode === "karaoke" && activeIdx >= 0) {
+    if (isKaraoke && activeIdx >= 0) {
       updateKaraokeWords(previewActiveWords, t);
     }
   }
@@ -493,7 +563,9 @@ export function initNowPlayingRail(ctx) {
         const dur = Math.max(0.05, w.end - w.start);
         frac = clamp((t - w.start) / dur, 0, 1);
       }
+      const lift = frac > 0.02 && frac < 0.98 ? (-1.5 * Math.sin(frac * Math.PI)).toFixed(2) : "0";
       w.el.style.setProperty("--p", `${(frac * 100).toFixed(1)}%`);
+      w.el.style.setProperty("--lift", `${lift}px`);
     }
   }
 
@@ -589,8 +661,8 @@ export function initNowPlayingRail(ctx) {
           const g = fullWordGroups[i];
           if (!g.length) continue;
           if (i === found) updateKaraokeWords(g, t);
-          else if (i < found) g.forEach((w) => w.el.style.setProperty("--p", "100%"));
-          else if (i === prev || i > found) g.forEach((w) => w.el.style.setProperty("--p", "0%"));
+          else if (i < found) g.forEach((w) => { w.el.style.setProperty("--p", "100%"); w.el.style.setProperty("--lift", "0px"); });
+          else if (i === prev || i > found) g.forEach((w) => { w.el.style.setProperty("--p", "0%"); w.el.style.setProperty("--lift", "0px"); });
         }
       }
       if (isOpen && lyricsExpanded && (forceScroll || now >= manualScrollUntil)) {

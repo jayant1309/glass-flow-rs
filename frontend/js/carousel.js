@@ -92,6 +92,10 @@ export class CoverFlowCarousel {
     return this.isDragging || this.isWheeling;
   }
 
+  getActiveCardEl() {
+    return this.mounted.get(this.targetIndex)?.el || this.stageEl?.querySelector(".cf-card.is-active") || null;
+  }
+
   _resetWheelState(clearLock = true) {
     clearTimeout(this.wheelEndTimer);
     this.wheelEndTimer = null;
