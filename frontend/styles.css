@@ -1005,7 +1005,6 @@ body.view-player .home-view {
   background: rgba(0, 0, 0, 0.72);
   backdrop-filter: blur(26px) saturate(160%);
   -webkit-backdrop-filter: blur(26px) saturate(160%);
-  animation: fadeSlideIn 480ms var(--ease-fluid);
 }
 
 @keyframes fadeSlideIn {
@@ -6258,8 +6257,18 @@ body.is-macos-desktop .stage-top-controls {
   left: 86px;
 }
 
-.stage-top-controls button {
+body.view-player .stage-top-controls button {
   pointer-events: auto;
+}
+
+body.view-home .stage,
+body.view-home .stage * {
+  pointer-events: none !important;
+}
+
+body.view-home .stage-top-controls {
+  visibility: hidden;
+  opacity: 0;
 }
 
 .stage-pill-btn {
@@ -9419,15 +9428,7 @@ body.page-search:not(.is-mobile):not(.is-tv) .top-bar .search-wrapper {
   will-change: background-position, transform;
 }
 
-/* ---- 7. Shared-Element Flying Cover Transition (Home <-> Fullscreen) ---- */
-.cover-flight-clone {
-  position: fixed;
-  z-index: 200;
-  object-fit: cover;
-  pointer-events: none;
-  transform-origin: top left;
-  will-change: transform, border-radius, opacity, box-shadow;
-}
+/* ---- 7. Shared Depth-Reveal Helpers (cover-flight removed for zero jitter) ---- */
 
 /* ==========================================================================
    Polish Pass: Header Click Fix, Dynamic Artwork Accent, Aurora Mesh,
@@ -9449,43 +9450,114 @@ body:not(.is-mobile):not(.is-tv) .np-rail-toggle-btn {
   z-index: 5;
 }
 
-/* ---- B. Slower, Seamless Home <-> Fullscreen Transitions (Zero Jitter) ---- */
+/* ---- B. Silky GPU Shared-Stage Depth Reveal (Home <-> Fullscreen) ---- */
 .app-shell {
-  transition: opacity 560ms cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity;
+  transition:
+    opacity 460ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+body.view-player .app-shell {
+  opacity: 0;
+  transform: scale(0.965) translate3d(0, 10px, 0);
+  pointer-events: none;
 }
 
 .home-view {
-  transition:
-    opacity 560ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 620ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
 }
 
 body.view-player .home-view {
   opacity: 0;
-  transform: scale(0.985);
+  transform: none;
 }
 
 .stage {
-  transform: scale(0.985);
+  opacity: 0;
+  transform: scale(1.035) translate3d(0, 8px, 0);
   transition:
-    opacity 620ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 660ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 520ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 580ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
 }
 
-/* Keep stage un-scaled while flying cover measures/lands on exact card rect */
-body.is-cover-flight .stage {
-  transform: scale(1) !important;
-  transition: opacity 580ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+body.view-player .stage {
+  opacity: 1;
+  transform: scale(1) translate3d(0, 0, 0);
+}
+
+/* Smooth 3D album cover flip when Lyrics or Queue is open on Fullscreen */
+.cf-card.is-flipping {
+  will-change: transform, filter;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
 
 body:not(.is-mobile):not(.is-tv) .player-dock {
   transition:
     left 420ms cubic-bezier(0.16, 1, 0.3, 1),
     width 420ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 520ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-radius 480ms cubic-bezier(0.16, 1, 0.3, 1),
-    background 480ms ease;
+    transform 460ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-radius 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 360ms ease;
+}
+
+/* Sticky Album Tracklist Column Header + Album Summary Footer */
+.am-tracks-header {
+  position: sticky;
+  top: 56px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 9px;
+  margin-bottom: 2px;
+  font-size: 11px;
+  font-weight: 660;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-bottom: 1px solid var(--mono-border);
+}
+
+.am-th-rank {
+  width: 28px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.am-th-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.am-th-dur {
+  width: 48px;
+  display: flex;
+  justify-content: flex-end;
+  flex-shrink: 0;
+  padding-right: 4px;
+}
+
+.am-th-dur svg {
+  width: 14px;
+  height: 14px;
+  opacity: 0.78;
+}
+
+.am-album-summary {
+  margin-top: 22px;
+  padding: 14px 10px 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  border-top: 1px solid var(--mono-border);
 }
 
 /* ---- C. Slower, Calmer Now Playing Lyric Animations ---- */

@@ -79,6 +79,8 @@ export class CoverFlowCarousel {
     this.wheelLockPeakAbs = 0;
     this.wheelLockMinAbs = 0;
     this.cachedCardWidth = 280;
+    this._flipAnim = null;
+    this._flipTimer = null;
 
     this._measure();
     this._bindInteractions();
@@ -245,11 +247,117 @@ export class CoverFlowCarousel {
     this._ensureAnimating();
   }
 
+  _triggerSplitCoverFlip(prevIdx, nextIdx) {
+    const prevCardObj = this.mounted.get(prevIdx);
+    const nextTrack = this.tracks[nextIdx];
+    if (!nextTrack || !this.stageEl) return;
+
+    if (this._flipAnim) {
+      this._flipAnim.cancel();
+      this._flipAnim = null;
+    }
+    if (this._flipTimer) {
+      clearTimeout(this._flipTimer);
+      this._flipTimer = null;
+    }
+
+    const dir = nextIdx >= prevIdx ? 1 : -1;
+    // Snap straight to the new track in split mode while keeping the old card visible for the first half of the flip
+    const oldTrack = this.tracks[prevIdx];
+    const oldSrc = oldTrack?.thumbnail || oldTrack?.thumbnailFallback || "";
+    this.position = nextIdx;
+    this.velocity = 0;
+    this.targetIndex = nextIdx;
+    this.renderFrame();
+
+    const activeCard = this.mounted.get(nextIdx);
+    if (!activeCard || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+
+    const artEl = activeCard.artEl;
+    const dimEl = activeCard.dimEl;
+    const baseTransform = activeCard.el.style.transform || "translate3d(0,0,0)";
+    const newSrc = nextTrack.thumbnail || nextTrack.thumbnailFallback || "";
+    const newFallback = nextTrack.thumbnailFallback || newSrc;
+
+    // Show outgoing cover on the front half of the flip, then swap cleanly edge-on at 90deg
+    if (oldSrc && oldSrc !== newSrc) {
+      artEl.src = oldSrc;
+    }
+
+    const flipOutMs = 230;
+    const flipInMs = 310;
+    activeCard.el.classList.add("is-flipping");
+
+    const animOut = activeCard.el.animate(
+      [
+        { transform: `${baseTransform} perspective(1100px) rotateY(0deg)`, filter: "brightness(1)" },
+        {
+          transform: `${baseTransform} perspective(1100px) rotateY(${dir * 90}deg) scale(0.95)`,
+          filter: "brightness(0.55)",
+        },
+      ],
+      {
+        duration: flipOutMs,
+        easing: "cubic-bezier(0.4, 0, 1, 1)",
+        fill: "forwards",
+      }
+    );
+    this._flipAnim = animOut;
+
+    const finishFlip = () => {
+      if (this._flipAnim !== animOut) return;
+      applyThumbWithFallback(artEl, newSrc, newFallback);
+      if (dimEl) dimEl.style.opacity = "0";
+      const animIn = activeCard.el.animate(
+        [
+          {
+            transform: `${baseTransform} perspective(1100px) rotateY(${-dir * 90}deg) scale(0.95)`,
+            filter: "brightness(0.55)",
+          },
+          { transform: `${baseTransform} perspective(1100px) rotateY(0deg) scale(1)`, filter: "brightness(1)" },
+        ],
+        {
+          duration: flipInMs,
+          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          fill: "forwards",
+        }
+      );
+      this._flipAnim = animIn;
+      animIn.onfinish = () => {
+        if (this._flipAnim === animIn) {
+          animIn.cancel();
+          this._flipAnim = null;
+        }
+        activeCard.el.classList.remove("is-flipping");
+        this.renderFrame();
+      };
+      animIn.oncancel = () => {
+        activeCard.el.classList.remove("is-flipping");
+      };
+    };
+
+    animOut.onfinish = finishFlip;
+    this._flipTimer = setTimeout(() => {
+      if (this._flipAnim === animOut) finishFlip();
+    }, flipOutMs + 40);
+    if (prevCardObj && prevCardObj !== activeCard) {
+      prevCardObj.el.classList.add("is-split-hidden");
+    }
+  }
+
   setActiveIndex(index, immediate = false) {
     if (!this.tracks.length) return;
+    const prevIdx = this.targetIndex;
     const clamped = Math.max(0, Math.min(index, this.tracks.length - 1));
     if (immediate || clamped !== this.targetIndex) {
       this._resetWheelState(immediate);
+    }
+    const isSplit = this.splitLyricsOpen || this.splitQueueOpen || this.splitTarget > 0.5;
+    if (!immediate && isSplit && clamped !== prevIdx) {
+      this._triggerSplitCoverFlip(prevIdx, clamped);
+      return;
     }
     this.targetIndex = clamped;
     if (immediate) {

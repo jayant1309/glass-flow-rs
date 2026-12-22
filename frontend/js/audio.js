@@ -27,6 +27,8 @@ export class AudioEngine {
       exponentialVolume: true,
     };
     this.linearVolume = 0.85;
+    this._fadeRaf = null;
+    this._pendingFadeInMs = 0;
 
     this.currentTrack = null;
     this.currentQuality = "high";
@@ -281,8 +283,85 @@ export class AudioEngine {
     return null;
   }
 
-  loadAndPlay(track, autoplay = true, quality = "high", resumeTime = 0) {
+  _effectiveTargetGain() {
+    const clamped = Math.max(0, Math.min(1, this.linearVolume));
+    if (clamped === 0) return 0;
+    return this.dspSettings.exponentialVolume ? Math.pow(clamped, 1.85) : clamped;
+  }
+
+  _applyInstantGain(gainVal) {
+    const g = Math.max(0, Math.min(1, gainVal));
+    if (this.sourceConnected && this.outputNode && this.audioCtx) {
+      this.el.volume = 1.0;
+      const now = this.audioCtx.currentTime;
+      try {
+        this.outputNode.gain.cancelScheduledValues(now);
+        this.outputNode.gain.setValueAtTime(g, now);
+      } catch {
+        this.outputNode.gain.value = g;
+      }
+    } else {
+      this.el.volume = g;
+    }
+  }
+
+  cancelFade() {
+    if (this._fadeRaf !== null) {
+      cancelAnimationFrame(this._fadeRaf);
+      this._fadeRaf = null;
+    }
+    this._pendingFadeInMs = 0;
+  }
+
+  fadeTo(targetGain, durationMs = 1000) {
+    this.cancelFade();
+    const dur = Math.max(50, Number(durationMs) || 50);
+    const to = Math.max(0, Math.min(1, targetGain));
+    if (this.sourceConnected && this.outputNode && this.audioCtx && this.audioCtx.state === "running") {
+      const now = this.audioCtx.currentTime;
+      const from = Math.max(0, Math.min(1, this.outputNode.gain.value));
+      try {
+        this.outputNode.gain.cancelScheduledValues(now);
+        this.outputNode.gain.setValueAtTime(from, now);
+        this.outputNode.gain.linearRampToValueAtTime(to, now + dur / 1000);
+      } catch {
+        this.outputNode.gain.value = to;
+      }
+      return new Promise((resolve) => setTimeout(resolve, dur));
+    }
+
+    // Fallback smooth rAF volume ramp when WebAudio context isn't unlocked yet
+    const startVol = this.el.volume;
+    const startAt = performance.now();
+    return new Promise((resolve) => {
+      const step = (now) => {
+        const p = Math.min(1, (now - startAt) / dur);
+        const eased = p * (2 - p);
+        this.el.volume = Math.max(0, Math.min(1, startVol + (to - startVol) * eased));
+        if (p < 1) {
+          this._fadeRaf = requestAnimationFrame(step);
+        } else {
+          this._fadeRaf = null;
+          resolve();
+        }
+      };
+      this._fadeRaf = requestAnimationFrame(step);
+    });
+  }
+
+  fadeOut(durationMs = 1200) {
+    return this.fadeTo(0, durationMs);
+  }
+
+  fadeIn(durationMs = 1200) {
+    const target = this._effectiveTargetGain();
+    this._applyInstantGain(0.001);
+    return this.fadeTo(target, durationMs);
+  }
+
+  loadAndPlay(track, autoplay = true, quality = "high", resumeTime = 0, { fadeInMs = 0 } = {}) {
     if (!track || !track.id) return;
+    this.cancelFade();
     this.currentTrack = track;
     this.currentQuality = quality;
     if (quality === "high") {
@@ -296,9 +375,23 @@ export class AudioEngine {
 
     if (autoplay) {
       this.ensureAnalyser();
+      if (fadeInMs > 0) {
+        this._pendingFadeInMs = fadeInMs;
+        this._applyInstantGain(0.001);
+      } else {
+        this._applyInstantGain(this._effectiveTargetGain());
+      }
       const p = this.el.play();
-      if (p && typeof p.catch === "function") {
-        p.catch(() => {
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          if (this._pendingFadeInMs > 0) {
+            const ms = this._pendingFadeInMs;
+            this._pendingFadeInMs = 0;
+            this.fadeIn(ms);
+          }
+        }).catch(() => {
+          this.cancelFade();
+          this._applyInstantGain(this._effectiveTargetGain());
           if (typeof this.callbacks.onPlayState === "function") {
             this.callbacks.onPlayState(false);
           }
@@ -340,19 +433,19 @@ export class AudioEngine {
   }
 
   setVolume(val) {
+    this.cancelFade();
     const clamped = Math.max(0, Math.min(1, val));
     this.linearVolume = clamped;
-    const effective = this.dspSettings.exponentialVolume
-      ? Math.pow(clamped, 1.85)
-      : clamped;
+    const effective = this._effectiveTargetGain();
     if (this.sourceConnected && this.outputNode && this.audioCtx) {
       // Keep <audio> element at full gain so the pre-fader AnalyserNode sees crisp real audio peaks
       this.el.volume = 1.0;
       const now = this.audioCtx.currentTime;
       if (this.audioCtx.state === "running") {
-        this.outputNode.gain.setTargetAtTime(clamped === 0 ? 0 : effective, now, 0.015);
+        this.outputNode.gain.cancelScheduledValues(now);
+        this.outputNode.gain.setTargetAtTime(effective, now, 0.015);
       } else {
-        this.outputNode.gain.value = clamped === 0 ? 0 : effective;
+        this.outputNode.gain.value = effective;
       }
     } else {
       this.el.volume = effective;

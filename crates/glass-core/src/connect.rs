@@ -87,9 +87,19 @@ pub fn is_private_lan_ip(ip: IpAddr) -> bool {
             v4.is_private() || v4.is_loopback() || v4.is_link_local()
         }
         IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return v4.is_private() || v4.is_loopback() || v4.is_link_local();
+            }
             let seg0 = v6.segments()[0];
             v6.is_loopback() || (seg0 & 0xfe00) == 0xfc00 || (seg0 & 0xffc0) == 0xfe80
         }
+    }
+}
+
+fn normalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+        _ => ip,
     }
 }
 
@@ -142,6 +152,7 @@ fn subnet_broadcast_addr(ip_str: &str) -> Option<SocketAddr> {
 }
 
 pub fn parse_beacon_packet(bytes: &[u8], src_ip: IpAddr, self_id: &str) -> Option<PeerDevice> {
+    let src_ip = normalize_ip(src_ip);
     if !is_private_lan_ip(src_ip) {
         return None;
     }
@@ -317,7 +328,7 @@ impl ConnectService {
             return Err("Invalid peer port".to_string());
         }
 
-        let effective_ip: IpAddr = match observed_ip {
+        let effective_ip: IpAddr = match observed_ip.map(normalize_ip) {
             Some(ip) if is_private_lan_ip(ip) && !ip.is_loopback() => ip,
             _ => {
                 let parsed: IpAddr = info
@@ -325,7 +336,8 @@ impl ConnectService {
                     .trim()
                     .parse()
                     .ok()
-                    .or(observed_ip)
+                    .map(normalize_ip)
+                    .or(observed_ip.map(normalize_ip))
                     .ok_or_else(|| "Invalid peer IP address".to_string())?;
                 if !is_private_lan_ip(parsed) {
                     return Err("Only private LAN peer announcements are accepted".to_string());
@@ -413,7 +425,7 @@ impl ConnectService {
                 let _permit = sem_cl.acquire().await.ok()?;
                 let addr = SocketAddr::V4(SocketAddrV4::new(ip, PREFERRED_HTTP_PORT));
                 let connected = tokio::time::timeout(
-                    Duration::from_millis(450),
+                    Duration::from_millis(950),
                     TcpStream::connect(addr),
                 )
                 .await;
@@ -424,7 +436,7 @@ impl ConnectService {
                 let info_url = format!("http://{ip}:{PREFERRED_HTTP_PORT}/api/connect/info");
                 let resp = http_cl
                     .get(&info_url)
-                    .timeout(Duration::from_secs(2))
+                    .timeout(Duration::from_secs(3))
                     .send()
                     .await
                     .ok()?;

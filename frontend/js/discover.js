@@ -452,7 +452,7 @@ export function initDiscoverModule(ctx) {
 
   async function openAlbumDetail(alb, { recordHistory = true } = {}) {
     if (!alb || !alb.id) return;
-    ctx.closeArtistDetail();
+    closeArtistDetail({ immediate: true });
     ctx.showToast(`Opening ${alb.title || "album"}...`);
     try {
       const detail = await fetchDeezerAlbum(alb.id);

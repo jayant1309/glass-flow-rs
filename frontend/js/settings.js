@@ -66,6 +66,7 @@ export const DEFAULT_SETTINGS = {
   eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   playbackSpeed: 1.0,
   preservePitch: true,
+  crossfadeSecs: 2.0,
   preampDb: 0,
   monoAudio: false,
   exponentialVolume: true,
@@ -102,6 +103,7 @@ export function loadSettings() {
     }
     merged.uiScale = Math.max(85, Math.min(120, Math.round(Number(merged.uiScale) || 100)));
     merged.playbackSpeed = Math.max(0.5, Math.min(2.0, Number(merged.playbackSpeed) || 1.0));
+    merged.crossfadeSecs = Math.max(0, Math.min(6, Math.round((Number(merged.crossfadeSecs) || 0) * 2) / 2));
     merged.preampDb = Math.max(-6, Math.min(6, Number(merged.preampDb) || 0));
     return merged;
   } catch {

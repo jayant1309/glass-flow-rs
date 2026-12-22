@@ -170,6 +170,8 @@ export function initMonochromeShell(ctx) {
     settingSpeedVal: document.getElementById("setting-speed-val"),
     btnSpeedReset: document.getElementById("btn-speed-reset"),
     settingPreservePitch: document.getElementById("setting-preserve-pitch"),
+    settingCrossfade: document.getElementById("setting-crossfade"),
+    settingCrossfadeVal: document.getElementById("setting-crossfade-val"),
     settingEqEnabled: document.getElementById("setting-eq-enabled"),
     eqStudioBody: document.getElementById("eq-studio-body"),
     eqPresetsRow: document.getElementById("eq-presets-row"),
@@ -1216,6 +1218,11 @@ export function initMonochromeShell(ctx) {
     if (ui.settingSpeed) ui.settingSpeed.value = String(s.playbackSpeed);
     if (ui.settingSpeedVal) ui.settingSpeedVal.textContent = `${s.playbackSpeed.toFixed(2)}×`;
     if (ui.settingPreservePitch) ui.settingPreservePitch.checked = Boolean(s.preservePitch);
+    if (ui.settingCrossfade) ui.settingCrossfade.value = String(s.crossfadeSecs ?? 2);
+    if (ui.settingCrossfadeVal) {
+      const cf = Number(s.crossfadeSecs) || 0;
+      ui.settingCrossfadeVal.textContent = cf <= 0 ? "Off" : `${cf.toFixed(1)}s`;
+    }
     if (ui.settingEqEnabled) ui.settingEqEnabled.checked = Boolean(s.eqEnabled);
     if (ui.eqStudioBody) ui.eqStudioBody.classList.toggle("is-disabled", !s.eqEnabled);
     buildEqStudio();
@@ -1813,6 +1820,13 @@ export function initMonochromeShell(ctx) {
   ui.settingPreservePitch?.addEventListener("change", () => {
     const next = updateSettings({ preservePitch: ui.settingPreservePitch.checked });
     ctx.audio.applyDspSettings(next);
+  });
+  ui.settingCrossfade?.addEventListener("input", () => {
+    const val = parseFloat(ui.settingCrossfade.value);
+    if (ui.settingCrossfadeVal) {
+      ui.settingCrossfadeVal.textContent = val <= 0 ? "Off" : `${val.toFixed(1)}s`;
+    }
+    updateSettings({ crossfadeSecs: val });
   });
   ui.settingEqEnabled?.addEventListener("change", () => {
     const next = updateSettings({ eqEnabled: ui.settingEqEnabled.checked });

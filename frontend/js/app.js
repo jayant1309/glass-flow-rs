@@ -217,6 +217,7 @@ const dom = {
   btnPdSave: document.getElementById("btn-pd-save"),
   btnPdSaveAlbum: document.getElementById("btn-pd-save-album"),
   pdTracksHead: document.getElementById("pd-tracks-head"),
+  pdSummaryFooter: document.getElementById("pd-summary-footer"),
   pdMoreSection: document.getElementById("pd-more-section"),
   pdTracks: document.getElementById("pd-tracks"),
 
@@ -422,6 +423,7 @@ const audio = new AudioEngine(dom.audioEl, {
       const frac = effectiveDur > 0 ? Math.max(0, Math.min(1, currentTime / effectiveDur)) : 0;
       updateScrubberVisual(frac, currentTime, effectiveDur);
     }
+    maybeTriggerCrossfade(currentTime, duration || getActiveTrack()?.duration || 0);
     lyricsView.syncTime(currentTime);
     if (isDesktopHome()) {
       nowPlayingRail?.syncLyricsTime(currentTime);
@@ -533,101 +535,34 @@ function loadState() {
   }
 }
 
-let coverFlightCleanup = null;
+let crossfadeInFlightKey = "";
 
-function getVisibleHomeCoverEl() {
-  // Never fly the rotating vinyl from the bottom dock — keep it strictly a vinyl only.
-  const npCover = document.getElementById("np-cover");
-  if (
-    npCover &&
-    !npCover.hidden &&
-    npCover.complete &&
-    npCover.naturalWidth > 0 &&
-    document.body.classList.contains("np-rail-open") &&
-    !document.body.classList.contains("peek-open")
-  ) {
-    const r = npCover.getBoundingClientRect();
-    if (r.width >= 60 && r.height >= 60 && r.bottom > 40 && r.top < window.innerHeight - 40) {
-      return {
-        el: npCover,
-        rect: r,
-        radius: 22,
-        src: npCover.currentSrc || npCover.src || "",
-      };
-    }
-  }
-  return null;
-}
+function maybeTriggerCrossfade(currentTime, duration) {
+  const cfSecs = Math.max(0, Number(getSettings().crossfadeSecs) || 0);
+  if (cfSecs <= 0 || state.remotePeer || audio.el.paused || state.repeat === "one") return;
+  if (!duration || duration < cfSecs + 4) return;
+  const remaining = duration - currentTime;
+  if (remaining <= 0 || remaining > cfSecs) return;
+  const active = getActiveTrack();
+  if (!active) return;
+  const key = trackNormKey(active);
+  if (!key || crossfadeInFlightKey === key) return;
+  const hasNext = state.activeIndex < state.queue.length - 1 || state.repeat === "all" || state.shuffle;
+  if (!hasNext) return;
 
-function getFullscreenCoverTargetRect() {
-  const cardEl = carousel?.getActiveCardEl?.();
-  if (cardEl) {
-    const r = cardEl.getBoundingClientRect();
-    if (r.width >= 100 && r.height >= 100) {
-      return {
-        rect: r,
-        radius: getSettings().squareCover ? 6 : 26,
-      };
+  crossfadeInFlightKey = key;
+  const fadeMs = Math.round(Math.min(cfSecs, remaining) * 1000);
+  audio.fadeOut(fadeMs).then(() => {
+    if (crossfadeInFlightKey !== key) return;
+    if (getActiveTrack() && trackNormKey(getActiveTrack()) === key && !audio.el.paused) {
+      playNext(true, { fadeInMs: Math.round(Math.min(cfSecs * 0.75, 2.5) * 1000) });
     }
-  }
-  const size = Math.max(235, Math.min(325, window.innerWidth * 0.26));
-  const stageRect = dom.carouselViewport?.getBoundingClientRect() || {
-    left: 0,
-    top: 0,
-    width: window.innerWidth,
-    height: window.innerHeight - 120,
-  };
-  return {
-    rect: {
-      left: stageRect.left + (stageRect.width - size) / 2,
-      top: stageRect.top + (stageRect.height - size) / 2,
-      width: size,
-      height: size,
-    },
-    radius: getSettings().squareCover ? 6 : 26,
-  };
+  });
 }
 
 function setView(view) {
-  const prevView = state.view;
   const nextView = view === "player" ? "player" : "home";
-  const changing = prevView !== nextView;
-
   closeSearch();
-  if (changing && nextView === "player") {
-    // Capture source rail cover BEFORE hiding #app-shell (null when only dock vinyl is visible)
-    const preSrc = getVisibleHomeCoverEl();
-    if (preSrc) document.body.classList.add("is-cover-flight");
-    state.view = nextView;
-    document.body.classList.toggle("view-home", false);
-    document.body.classList.toggle("view-player", true);
-    dom.tabHome.classList.remove("is-active");
-    dom.tabHome.setAttribute("aria-pressed", "false");
-    dom.tabPlayer.classList.add("is-active");
-    dom.tabPlayer.setAttribute("aria-pressed", "true");
-    updatePlayerEmptyHint();
-    monochromeShell?.onViewChanged?.(state.view);
-    visualizer.setState({
-      visible: true,
-      playing: document.body.classList.contains("is-playing"),
-    });
-    carousel.renderFrame();
-    wakeCoverNeighbors();
-    if (preSrc && getActiveTrack()?.thumbnail) {
-      requestAnimationFrame(() => animateCoverTransitionWithSource(preSrc, true));
-    }
-    return;
-  }
-
-  let preFs = null;
-  if (changing && nextView === "home") {
-    const canReturnToRail = Boolean(getVisibleHomeCoverEl());
-    if (canReturnToRail) {
-      preFs = getFullscreenCoverTargetRect();
-      document.body.classList.add("is-cover-flight");
-    }
-  }
-
   state.view = nextView;
   document.body.classList.toggle("view-home", state.view === "home");
   document.body.classList.toggle("view-player", state.view === "player");
@@ -651,153 +586,12 @@ function setView(view) {
     // Ensure Fullscreen boxed Lyrics/Queue drawers never linger on Home
     if (state.lyricsOpen) setLyricsOpen(false);
     if (state.queueOpen) setQueueOpen(false);
-    if (preFs && getActiveTrack()?.thumbnail) {
-      requestAnimationFrame(() => animateCoverTransitionWithSource(preFs, false));
-    }
     if (state.homeTasteDirty) {
       state.homeTasteDirty = false;
       state.homeListenChanges = 0;
       loadHomeFeed(true);
     }
   }
-}
-
-function animateCoverTransitionWithSource(sourceObj, toPlayer) {
-  if (
-    !sourceObj ||
-    (toPlayer && state.view !== "player") ||
-    (!toPlayer && state.view !== "home") ||
-    document.body.classList.contains("is-mobile") ||
-    document.body.classList.contains("is-tv") ||
-    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-  ) {
-    document.body.classList.remove("is-cover-flight");
-    return;
-  }
-  const active = getActiveTrack();
-  const srcUrl = sourceObj.src || active?.thumbnail || active?.thumbnailFallback || "";
-  if (!srcUrl) {
-    document.body.classList.remove("is-cover-flight");
-    return;
-  }
-
-  if (coverFlightCleanup) {
-    coverFlightCleanup();
-    coverFlightCleanup = null;
-  }
-
-  const fromRect = sourceObj.rect;
-  const fromRadius = sourceObj.radius;
-  let toRect = null;
-  let toRadius = 26;
-  let hideDestEl = null;
-
-  if (toPlayer) {
-    const target = getFullscreenCoverTargetRect();
-    toRect = target.rect;
-    toRadius = target.radius;
-    hideDestEl = carousel?.getActiveCardEl?.() || null;
-  } else {
-    const homeDst = getVisibleHomeCoverEl();
-    if (!homeDst) {
-      document.body.classList.remove("is-cover-flight");
-      return;
-    }
-    toRect = homeDst.rect;
-    toRadius = homeDst.radius;
-    hideDestEl = homeDst.el;
-  }
-
-  if (Math.abs(toRect.left - fromRect.left) < 4 && Math.abs(toRect.top - fromRect.top) < 4) {
-    document.body.classList.remove("is-cover-flight");
-    return;
-  }
-
-  const clone = document.createElement("img");
-  clone.className = "cover-flight-clone";
-  clone.src = srcUrl;
-  clone.referrerPolicy = "no-referrer";
-  clone.style.left = `${fromRect.left}px`;
-  clone.style.top = `${fromRect.top}px`;
-  clone.style.width = `${fromRect.width}px`;
-  clone.style.height = `${fromRect.height}px`;
-  clone.style.borderRadius = `${fromRadius}px`;
-  document.body.appendChild(clone);
-
-  if (hideDestEl) {
-    hideDestEl.style.transition = "none";
-    hideDestEl.style.opacity = "0";
-  }
-
-  const dx = toRect.left - fromRect.left;
-  const dy = toRect.top - fromRect.top;
-  const sx = toRect.width / Math.max(1, fromRect.width);
-  const sy = toRect.height / Math.max(1, fromRect.height);
-  const avgScale = Math.max(0.08, (sx + sy) / 2);
-  const endRadius = toRadius / avgScale;
-  const duration = toPlayer ? 640 : 580;
-
-  const anim = clone.animate(
-    [
-      {
-        transform: "translate3d(0, 0, 0) scale(1, 1)",
-        borderRadius: `${fromRadius}px`,
-        opacity: 1,
-        boxShadow: toPlayer
-          ? "0 18px 44px rgba(0, 0, 0, 0.44)"
-          : "0 34px 86px rgba(0, 0, 0, 0.62)",
-      },
-      {
-        transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
-        borderRadius: `${endRadius.toFixed(1)}px`,
-        opacity: 1,
-        boxShadow: toPlayer
-          ? "0 34px 86px rgba(0, 0, 0, 0.62)"
-          : "0 18px 44px rgba(0, 0, 0, 0.44)",
-        offset: 0.88,
-      },
-      {
-        transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
-        borderRadius: `${endRadius.toFixed(1)}px`,
-        opacity: 0,
-        boxShadow: toPlayer
-          ? "0 34px 86px rgba(0, 0, 0, 0.62)"
-          : "0 18px 44px rgba(0, 0, 0, 0.44)",
-      },
-    ],
-    {
-      duration,
-      easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-      fill: "forwards",
-    }
-  );
-
-  // Reveal the real destination cover gently right before the clone fades off
-  const revealTimer = setTimeout(() => {
-    if (hideDestEl) {
-      hideDestEl.style.transition = "opacity 160ms ease";
-      hideDestEl.style.opacity = "1";
-    }
-  }, Math.round(duration * 0.72));
-
-  let cleaned = false;
-  const cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    clearTimeout(revealTimer);
-    anim.cancel();
-    clone.remove();
-    if (hideDestEl) {
-      hideDestEl.style.opacity = "";
-      hideDestEl.style.transition = "";
-    }
-    document.body.classList.remove("is-cover-flight");
-    if (coverFlightCleanup === cleanup) coverFlightCleanup = null;
-  };
-  coverFlightCleanup = cleanup;
-  anim.onfinish = cleanup;
-  anim.oncancel = cleanup;
-  setTimeout(cleanup, duration + 220);
 }
 
 function updatePlayerEmptyHint() {
@@ -993,9 +787,11 @@ function updateDockTrack(track) {
    Core Playback + Instant Skip Audio Head Prefetch + Quality Switching
    ========================================================================== */
 
-async function playTrackAt(index, autoplay = true, resumeTime = 0) {
+async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
   if (index < 0 || index >= state.queue.length) return;
   const reqSeq = ++playRequestSeq;
+  crossfadeInFlightKey = "";
+  audio.cancelFade();
 
   const track = state.queue[index];
   if (
@@ -1070,7 +866,9 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0) {
   }
 
   if (reqSeq !== playRequestSeq) return;
-  audio.loadAndPlay(track, autoplay, state.quality, resumeTime);
+  audio.loadAndPlay(track, autoplay, state.quality, resumeTime, {
+    fadeInMs: Number(opts?.fadeInMs) || 0,
+  });
 
   // Query live codec/bitrate metadata if not yet known on this track
   if (!track.streamMeta?.[state.quality]) {
@@ -1335,7 +1133,7 @@ function handleTrackEnded() {
   playNext(true);
 }
 
-function playNext(fromAutoEnd = false) {
+function playNext(fromAutoEnd = false, opts = {}) {
   if (state.remotePeer) {
     dispatchRemoteCommand({ action: "next" });
     return;
@@ -1347,14 +1145,14 @@ function playNext(fromAutoEnd = false) {
     while (nextIdx === state.activeIndex) {
       nextIdx = Math.floor(Math.random() * state.queue.length);
     }
-    playTrackAt(nextIdx, true);
+    playTrackAt(nextIdx, true, 0, opts);
     return;
   }
 
   if (state.activeIndex < state.queue.length - 1) {
-    playTrackAt(state.activeIndex + 1, true);
+    playTrackAt(state.activeIndex + 1, true, 0, opts);
   } else if (state.repeat === "all" || !fromAutoEnd) {
-    playTrackAt(0, true);
+    playTrackAt(0, true, 0, opts);
   }
 }
 
@@ -1817,6 +1615,20 @@ function openLocalPlaylistDetail(pl, opts = {}) {
   applyDetailHeaderTint(pl.cover, dom.playlistDetail);
   if (dom.pdMoreSection) dom.pdMoreSection.hidden = true;
   if (dom.pdTracksHead) dom.pdTracksHead.hidden = !pl.tracks.length;
+  if (dom.pdSummaryFooter) {
+    if (pl.tracks.length) {
+      const parts = [
+        `${pl.tracks.length} song${pl.tracks.length === 1 ? "" : "s"}`,
+        formatTotalRuntime(pl.tracks),
+        opts.albumMeta?.year || "",
+        opts.albumMeta?.artist ? `© ${opts.albumMeta.artist}` : "",
+      ].filter(Boolean);
+      dom.pdSummaryFooter.textContent = parts.join(" · ");
+      dom.pdSummaryFooter.hidden = false;
+    } else {
+      dom.pdSummaryFooter.hidden = true;
+    }
+  }
 
   applyThumbWithFallback(dom.pdCover, pl.cover, pl.cover);
   dom.pdTitle.textContent = pl.name;
@@ -2055,6 +1867,7 @@ async function openPlaylistDetail(urlOrId, opts = {}) {
   if (dom.pdHeroBackdrop) dom.pdHeroBackdrop.style.backgroundImage = "";
   if (dom.pdMoreSection) dom.pdMoreSection.hidden = true;
   if (dom.pdTracksHead) dom.pdTracksHead.hidden = true;
+  if (dom.pdSummaryFooter) dom.pdSummaryFooter.hidden = true;
   dom.pdTitle.textContent = "Loading playlist...";
   dom.pdSubtitle.textContent = "";
   dom.btnPdSave.hidden = true;
@@ -2109,6 +1922,19 @@ async function openPlaylistDetail(urlOrId, opts = {}) {
     const isSaved = state.savedPlaylists.includes(pl.id);
     dom.btnPdSave.hidden = !isSaved;
     if (dom.pdTracksHead) dom.pdTracksHead.hidden = !pl.tracks.length;
+    if (dom.pdSummaryFooter) {
+      if (pl.tracks.length) {
+        const parts = [
+          `${pl.tracks.length} song${pl.tracks.length === 1 ? "" : "s"}`,
+          runtime,
+          pl.subtitle || "Spotify Playlist",
+        ].filter(Boolean);
+        dom.pdSummaryFooter.textContent = parts.join(" · ");
+        dom.pdSummaryFooter.hidden = false;
+      } else {
+        dom.pdSummaryFooter.hidden = true;
+      }
+    }
 
     dom.pdTracks.innerHTML = "";
     const frag = document.createDocumentFragment();

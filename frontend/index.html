@@ -756,6 +756,16 @@
                       </div>
                       <input id="setting-preserve-pitch" type="checkbox" class="mono-switch" checked />
                     </label>
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Crossfade</div>
+                        <div class="settings-row-desc">Smoothly fade between songs at track transitions (0s = Off)</div>
+                      </div>
+                      <div class="settings-range-wrap">
+                        <input id="setting-crossfade" type="range" min="0" max="6" step="0.5" value="2" class="mono-range" aria-label="Crossfade duration" />
+                        <span id="setting-crossfade-val" class="settings-range-val">2.0s</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -1003,7 +1013,18 @@
             </div>
 
             <div class="home-container pd-body-wrap">
+              <div id="pd-tracks-head" class="am-tracks-header" hidden aria-hidden="true">
+                <span class="am-th-rank">#</span>
+                <span class="am-th-title">Title</span>
+                <span class="am-th-dur" title="Duration">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="8.5"></circle>
+                    <polyline points="12 7.5 12 12 15 13.8"></polyline>
+                  </svg>
+                </span>
+              </div>
               <div id="pd-tracks" class="am-album-tracks"></div>
+              <div id="pd-summary-footer" class="am-album-summary" hidden></div>
 
               <section id="pd-more-section" class="am-section pd-more-section" hidden>
                 <div class="section-header">
