@@ -42,11 +42,13 @@ const JUNK_KEYWORDS: &[&str] = &[
     "2 hour",
     "3 hour",
     "10 hour",
+    "10 min",
     "full album",
     "compilation",
     "megamix",
     "nonstop",
     "mashup",
+    "jukebox",
     "reaction",
     "podcast",
     "interview",
@@ -62,6 +64,12 @@ const JUNK_KEYWORDS: &[&str] = &[
     "piano cover",
     "guitar cover",
     "lyric video",
+    "official video",
+    "music video",
+    "full video",
+    "video song",
+    "extended mix",
+    "extended version",
     "behind the scenes",
 ];
 
@@ -136,7 +144,8 @@ pub fn is_junk_track(track: &Track, seed_allows_modifiers: bool) -> bool {
     if track.title.trim().is_empty() {
         return true;
     }
-    if track.duration > 0 && (track.duration < 60 || track.duration > 660) {
+    let max_dur = if track.source == "youtube" { 420 } else { 600 };
+    if track.duration > 0 && (track.duration < 60 || track.duration > max_dur) {
         return true;
     }
     let hay = format!(
@@ -863,7 +872,7 @@ impl RecommendService {
             }
         }
 
-        let detail = if !raw_key.is_empty() && raw_key.chars().all(|c| c.is_ascii_digit()) {
+        let mut detail = if !raw_key.is_empty() && raw_key.chars().all(|c| c.is_ascii_digit()) {
             self.fetch_deezer_artist_detail_by_id(client, raw_key).await
         } else if let Some(digits) = raw_key.strip_prefix("it-") {
             if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
@@ -893,10 +902,48 @@ impl RecommendService {
             }
         }?;
 
-        self.artist_detail_cache
-            .lock()
-            .await
-            .put(cache_key, (Instant::now(), detail.clone()));
+        // In regions where Deezer geo-restricts /albums & /top, /artist/{id} still succeeds
+        // with empty arrays. Always hydrate missing discography & top tracks from iTunes!
+        if detail.source == "deezer"
+            && (detail.albums.is_empty() || detail.top_tracks.is_empty())
+        {
+            if let Ok(it) = self.fetch_itunes_artist_by_name(client, &detail.name).await {
+                merge_artist_fallback(&mut detail, it);
+            }
+        } else if detail.source == "itunes"
+            && (detail.related_artists.is_empty() || detail.picture.is_empty())
+        {
+            if let Some(dz) = self.lookup_deezer_artist(client, &detail.name).await {
+                let dz_pic = clean_deezer_image(&dz.picture);
+                if !dz_pic.is_empty() {
+                    detail.picture = dz_pic.clone();
+                    detail.banner = dz_pic;
+                }
+                if let Ok(dz_full) = self
+                    .fetch_deezer_artist_detail_by_id(client, &dz.id.to_string())
+                    .await
+                {
+                    if detail.related_artists.is_empty() && !dz_full.related_artists.is_empty() {
+                        detail.related_artists = dz_full.related_artists;
+                    }
+                    if detail.albums.is_empty() && !dz_full.albums.is_empty() {
+                        detail.albums = dz_full.albums;
+                        detail.album_count = detail.albums.len();
+                    }
+                    if detail.top_tracks.is_empty() && !dz_full.top_tracks.is_empty() {
+                        detail.top_tracks = dz_full.top_tracks;
+                    }
+                }
+            }
+        }
+
+        // Only cache non-empty discographies so transient misses can retry cleanly
+        if !detail.albums.is_empty() || !detail.top_tracks.is_empty() {
+            self.artist_detail_cache
+                .lock()
+                .await
+                .put(cache_key, (Instant::now(), detail.clone()));
+        }
         Ok(detail)
     }
 
@@ -1086,7 +1133,7 @@ impl RecommendService {
         let albums_fut = async {
             let resp = client
                 .get("https://itunes.apple.com/lookup")
-                .query(&[("id", digits), ("entity", "album"), ("limit", "25")])
+                .query(&[("id", digits), ("entity", "album"), ("limit", "50")])
                 .header("User-Agent", BROWSER_UA)
                 .timeout(Duration::from_secs(8))
                 .send()
@@ -1100,7 +1147,7 @@ impl RecommendService {
         let songs_fut = async {
             let resp = client
                 .get("https://itunes.apple.com/lookup")
-                .query(&[("id", digits), ("entity", "song"), ("limit", "15")])
+                .query(&[("id", digits), ("entity", "song"), ("limit", "20")])
                 .header("User-Agent", BROWSER_UA)
                 .timeout(Duration::from_secs(8))
                 .send()
@@ -1115,8 +1162,49 @@ impl RecommendService {
         let (albums_opt, songs_opt) = tokio::join!(albums_fut, songs_fut);
         let albums_val = albums_opt.unwrap_or(Value::Null);
         let songs_val = songs_opt.unwrap_or(Value::Null);
-        parse_itunes_artist_detail(&albums_val, &songs_val)
-            .ok_or_else(|| "Artist not found on iTunes".to_string())
+        let mut detail = parse_itunes_artist_detail(&albums_val, &songs_val)
+            .ok_or_else(|| "Artist not found on iTunes".to_string())?;
+
+        // Some regional/indie artists return 0 rows on /lookup; top up via /search?attribute=artistTerm
+        if detail.albums.is_empty() && !detail.name.is_empty() {
+            if let Ok(resp) = client
+                .get("https://itunes.apple.com/search")
+                .query(&[
+                    ("term", detail.name.as_str()),
+                    ("entity", "album"),
+                    ("attribute", "artistTerm"),
+                    ("limit", "30"),
+                ])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(val) = resp.json::<Value>().await {
+                        let target_norm = normalize_artist(&detail.name);
+                        let filtered: Vec<ExploreAlbum> = parse_itunes_search_albums(&val)
+                            .into_iter()
+                            .filter(|a| {
+                                let an = normalize_artist(&a.artist);
+                                an == target_norm || an.contains(&target_norm)
+                            })
+                            .collect();
+                        let deduped = dedupe_and_sort_albums(filtered);
+                        if !deduped.is_empty() {
+                            if detail.picture.is_empty() {
+                                detail.picture = deduped[0].cover.clone();
+                                detail.banner = deduped[0].cover.clone();
+                            }
+                            detail.album_count = deduped.len();
+                            detail.albums = deduped;
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(detail)
     }
 
     pub async fn search_catalog(
@@ -2644,6 +2732,84 @@ mod tests {
         assert_eq!(detail.top_tracks.len(), 1);
         assert_eq!(detail.top_tracks[0].duration, 230);
     }
+
+    #[test]
+    fn merge_artist_fallback_hydrates_empty_deezer_discography() {
+        let mut dz = ArtistDetail {
+            id: "4050205".to_string(),
+            name: "The Weeknd".to_string(),
+            picture: "https://cdn-images.dzcdn.net/images/artist/abc/500x500.jpg".to_string(),
+            banner: "https://cdn-images.dzcdn.net/images/artist/abc/500x500.jpg".to_string(),
+            fans: 0,
+            album_count: 0,
+            source: "deezer".to_string(),
+            top_tracks: Vec::new(),
+            albums: Vec::new(),
+            related_artists: vec![ArtistSummary {
+                id: "99".to_string(),
+                name: "Travis Scott".to_string(),
+                picture: String::new(),
+                fans: 0,
+                source: "deezer".to_string(),
+            }],
+        };
+        let it = ArtistDetail {
+            id: "it-479756766".to_string(),
+            name: "The Weeknd".to_string(),
+            picture: "https://is1-ssl.mzstatic.com/cover/600x600bb.jpg".to_string(),
+            banner: "https://is1-ssl.mzstatic.com/cover/600x600bb.jpg".to_string(),
+            fans: 0,
+            album_count: 1,
+            source: "itunes".to_string(),
+            top_tracks: vec![Track {
+                id: None,
+                spotify_id: None,
+                title: "Blinding Lights".to_string(),
+                artist: "The Weeknd".to_string(),
+                raw_title: None,
+                duration: 200,
+                thumbnail: String::new(),
+                thumbnail_fallback: String::new(),
+                art_hydrated: true,
+                source: "itunes".to_string(),
+                reason: None,
+                album: Some("After Hours".to_string()),
+            }],
+            albums: vec![ExploreAlbum {
+                id: "it-1499378108".to_string(),
+                title: "After Hours".to_string(),
+                artist: "The Weeknd".to_string(),
+                artist_id: Some("it-479756766".to_string()),
+                cover: "https://is1-ssl.mzstatic.com/cover/600x600bb.jpg".to_string(),
+                year: "2020".to_string(),
+                track_count: 14,
+                record_type: Some("album".to_string()),
+            }],
+            related_artists: Vec::new(),
+        };
+        merge_artist_fallback(&mut dz, it);
+        assert_eq!(dz.albums.len(), 1);
+        assert_eq!(dz.album_count, 1);
+        assert_eq!(dz.top_tracks.len(), 1);
+        assert_eq!(dz.related_artists.len(), 1);
+        assert!(dz.picture.contains("dzcdn.net"));
+    }
+}
+
+pub fn merge_artist_fallback(primary: &mut ArtistDetail, fallback: ArtistDetail) {
+    if primary.albums.is_empty() && !fallback.albums.is_empty() {
+        primary.albums = fallback.albums;
+        primary.album_count = primary.albums.len();
+    }
+    if primary.top_tracks.is_empty() && !fallback.top_tracks.is_empty() {
+        primary.top_tracks = fallback.top_tracks;
+    }
+    if primary.picture.is_empty() && !fallback.picture.is_empty() {
+        primary.picture = fallback.picture;
+    }
+    if primary.banner.is_empty() && !fallback.banner.is_empty() {
+        primary.banner = fallback.banner;
+    }
 }
 
 pub fn parse_deezer_chart_artists(val: &Value) -> Vec<ArtistSummary> {
@@ -3126,9 +3292,25 @@ pub fn parse_itunes_artist_detail(albums_val: &Value, songs_val: &Value) -> Opti
         .to_string();
 
     let mut albums = Vec::new();
+    let norm_owner = normalize_artist(&name);
     if let Some(arr) = album_results {
         for item in arr.iter().skip(1) {
             if item.get("wrapperType").and_then(Value::as_str) != Some("collection") {
+                continue;
+            }
+            let col_artist = item
+                .get("artistName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            let norm_col_artist = normalize_artist(col_artist);
+            if norm_col_artist == "various artists"
+                || (!col_artist.is_empty()
+                    && !norm_owner.is_empty()
+                    && norm_col_artist != norm_owner
+                    && !norm_col_artist.contains(&norm_owner)
+                    && !norm_owner.contains(&norm_col_artist))
+            {
                 continue;
             }
             let Some(col_id) = item.get("collectionId").and_then(Value::as_u64) else {

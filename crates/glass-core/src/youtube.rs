@@ -1025,11 +1025,42 @@ impl YouTubeService {
         }
 
         let primary_artist = artist.split(',').next().unwrap_or("").trim();
-        let query = format!("{primary_artist} {} official audio", title.trim())
+        let clean_query = format!("{primary_artist} {}", title.trim())
             .trim()
             .to_string();
 
-        let candidates = self.search_tracks(client, &query, 6).await?;
+        // Primary: YouTube Music Songs catalog WITHOUT "official audio" suffix
+        // (appending "official audio" confuses YTM and forces fallback to 8–10 min WEB videos).
+        let mut candidates = self
+            .search_ytm_songs(client, &clean_query, 8)
+            .await
+            .unwrap_or_default();
+
+        let best_ytm_score = candidates
+            .iter()
+            .map(|c| score_match(c, title, artist, duration))
+            .fold(f64::NEG_INFINITY, f64::max);
+
+        // Fallback: only query standard YouTube WEB search if YTM missed or scored poorly.
+        if candidates.is_empty() || best_ytm_score < 25.0 {
+            let web_query = format!("{primary_artist} {} audio", title.trim())
+                .trim()
+                .to_string();
+            if let Ok(extra) = self.search_tracks(client, &web_query, 6).await {
+                let mut seen: HashSet<String> = candidates
+                    .iter()
+                    .filter_map(|c| c.id.clone())
+                    .collect();
+                for tr in extra {
+                    if let Some(ref id) = tr.id {
+                        if seen.insert(id.clone()) {
+                            candidates.push(tr);
+                        }
+                    }
+                }
+            }
+        }
+
         if candidates.is_empty() {
             return Err(format!("No YouTube match found for {title}"));
         }
@@ -1343,6 +1374,46 @@ impl YouTubeService {
     }
 }
 
+fn normalize_match_tokens(text: &str) -> Vec<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => {
+                if ch.is_alphanumeric() {
+                    for lc in ch.to_lowercase() {
+                        out.push(lc);
+                    }
+                } else {
+                    out.push(' ');
+                }
+            }
+            _ => {}
+        }
+    }
+    out.split_whitespace().map(ToString::to_string).collect()
+}
+
+fn title_token_overlap(want: &str, got: &str) -> (bool, f64) {
+    let want_tokens = normalize_match_tokens(want);
+    let got_tokens = normalize_match_tokens(got);
+    if want_tokens.is_empty() || got_tokens.is_empty() {
+        return (false, 0.0);
+    }
+    let want_joined = want_tokens.join(" ");
+    let got_joined = got_tokens.join(" ");
+    if want_joined == got_joined {
+        return (true, 1.0);
+    }
+    let want_set: HashSet<&str> = want_tokens.iter().map(String::as_str).collect();
+    let got_set: HashSet<&str> = got_tokens.iter().map(String::as_str).collect();
+    let overlap = want_set.intersection(&got_set).count();
+    let ratio = overlap as f64 / want_set.len().max(1) as f64;
+    (false, ratio)
+}
+
 fn score_match(
     track: &Track,
     want_title: &str,
@@ -1358,14 +1429,33 @@ fn score_match(
     let artist_lower = track.artist.to_lowercase();
     let want_lower = want_title.to_lowercase();
 
-    if artist_lower.contains("topic") || artist_lower.contains("vevo") {
-        score += 18.0;
+    // Title relevance (prevents unrelated "Official Audio" hits from winning)
+    let (exact_title, overlap) = title_token_overlap(want_title, &track.title);
+    let (_, raw_overlap) = title_token_overlap(want_title, track.raw_title.as_deref().unwrap_or(&track.title));
+    let best_overlap = overlap.max(raw_overlap);
+    let want_norm = normalize_match_tokens(want_title).join(" ");
+    let got_norm = normalize_match_tokens(&track.title).join(" ");
+    if exact_title {
+        score += 42.0;
+    } else if (!want_norm.is_empty() && got_norm.contains(&want_norm)) || best_overlap >= 0.75 {
+        score += 28.0;
+    } else if best_overlap >= 0.40 {
+        score += 8.0;
+    } else {
+        score -= 65.0;
     }
-    if raw_lower.contains("official audio") || raw_lower.contains("audio") {
-        score += 14.0;
+
+    // Source & channel quality bonuses (prefer official YTM studio audio over Vevo music videos)
+    if track.source == "ytmusic" {
+        score += 26.0;
     }
-    if raw_lower.contains("official") {
-        score += 6.0;
+    if artist_lower.contains("topic") {
+        score += 16.0;
+    } else if artist_lower.contains("vevo") {
+        score += 4.0;
+    }
+    if raw_lower.contains("official audio") {
+        score += 10.0;
     }
 
     for bad in [
@@ -1377,20 +1467,64 @@ fn score_match(
         "nightcore",
         "sped up",
         "remix",
+        "official video",
+        "music video",
+        "full video",
+        "video song",
+        "extended",
+        "1 hour",
+        "10 min",
+        "loop",
+        "mashup",
+        "jukebox",
+        "full album",
+        "live",
+        "concert",
+        "unplugged",
+        "reaction",
+        "dialogue",
+        "behind the scenes",
+        "making of",
+        "lyrical",
+        "instrumental",
+        "acoustic",
+        "lofi",
     ] {
         if raw_lower.contains(bad) && !want_lower.contains(bad) {
-            score -= 22.0;
+            score -= 38.0;
         }
     }
 
+    // Strict duration guard (blocks 8–10 min music videos/loops from beating 3–4 min studio tracks)
     if let Some(want_dur) = want_duration.filter(|&d| d > 0) {
-        let diff = (track.duration as f64 - want_dur as f64).abs();
-        if diff <= 5.0 {
-            score += 24.0;
-        } else if diff <= 12.0 {
-            score += 14.0;
-        } else if diff > 45.0 {
-            score -= 20.0;
+        if track.duration > 0 {
+            let d = want_dur as f64;
+            let got = track.duration as f64;
+            let diff = (got - d).abs();
+            if diff <= 4.0 {
+                score += 32.0;
+            } else if diff <= 10.0 {
+                score += 20.0;
+            } else if diff <= 20.0 {
+                score += 8.0;
+            } else if diff > 35.0 {
+                score -= 55.0;
+            }
+            if got > (d * 1.45).max(d + 75.0) {
+                score -= 140.0;
+            } else if got < d * 0.55 {
+                score -= 90.0;
+            }
+        }
+    } else if track.duration > 0 {
+        if track.duration > 420
+            && !want_lower.contains("extended")
+            && !want_lower.contains("10 minute")
+            && !want_lower.contains("full")
+        {
+            score -= 75.0;
+        } else if track.duration < 60 {
+            score -= 60.0;
         }
     }
 
@@ -1400,10 +1534,12 @@ fn score_match(
         .unwrap_or("")
         .trim()
         .to_lowercase();
-    if !primary_artist.is_empty()
-        && (raw_lower.contains(&primary_artist) || artist_lower.contains(&primary_artist))
-    {
-        score += 12.0;
+    if !primary_artist.is_empty() {
+        if raw_lower.contains(&primary_artist) || artist_lower.contains(&primary_artist) {
+            score += 16.0;
+        } else {
+            score -= 20.0;
+        }
     }
 
     score
@@ -1674,5 +1810,63 @@ mod tests {
         assert_eq!(info.codec, "AAC");
         assert_eq!(info.bitrate_kbps, 128);
         assert_eq!(info.mime_type, "audio/mp4");
+    }
+
+    fn mk_track(title: &str, artist: &str, raw_title: &str, duration: u64, source: &str) -> Track {
+        Track {
+            id: Some("4NRXx6U8ABQ".to_string()),
+            spotify_id: None,
+            title: title.to_string(),
+            artist: artist.to_string(),
+            raw_title: Some(raw_title.to_string()),
+            duration,
+            thumbnail: String::new(),
+            thumbnail_fallback: String::new(),
+            art_hydrated: false,
+            source: source.to_string(),
+            reason: None,
+            album: None,
+        }
+    }
+
+    #[test]
+    fn score_match_prefers_studio_ytm_over_long_music_video() {
+        let studio = mk_track("Blinding Lights", "The Weeknd", "Blinding Lights", 202, "ytmusic");
+        let long_mv = mk_track(
+            "Blinding Lights",
+            "TheWeekndVEVO",
+            "The Weeknd - Blinding Lights (Official Music Video)",
+            525,
+            "youtube",
+        );
+        let s_studio = score_match(&studio, "Blinding Lights", "The Weeknd", Some(200));
+        let s_mv = score_match(&long_mv, "Blinding Lights", "The Weeknd", Some(200));
+        assert!(s_studio > s_mv + 100.0, "studio={s_studio}, mv={s_mv}");
+    }
+
+    #[test]
+    fn score_match_rejects_unrelated_official_audio() {
+        let right = mk_track("All Too Well", "Taylor Swift", "All Too Well", 329, "ytmusic");
+        let wrong = mk_track(
+            "Blank Space",
+            "Taylor Swift",
+            "Blank Space (Official Audio)",
+            232,
+            "youtube",
+        );
+        assert!(
+            score_match(&right, "All Too Well", "Taylor Swift", Some(329))
+                > score_match(&wrong, "All Too Well", "Taylor Swift", Some(329)) + 80.0
+        );
+    }
+
+    #[test]
+    fn score_match_penalizes_overlong_video_without_known_duration() {
+        let studio = mk_track("Kesariya", "Arijit Singh", "Kesariya", 220, "ytmusic");
+        let long_vid = mk_track("Kesariya", "SonyMusicIndiaVEVO", "Kesariya Official Video", 555, "youtube");
+        assert!(
+            score_match(&studio, "Kesariya", "Arijit Singh", None)
+                > score_match(&long_vid, "Kesariya", "Arijit Singh", None) + 80.0
+        );
     }
 }
