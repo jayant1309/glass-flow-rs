@@ -240,6 +240,12 @@
           <button id="btn-header-sleep" class="header-chip-btn" type="button" hidden title="Sleep Timer active">
             <span id="header-sleep-text">15:00</span>
           </button>
+          <button id="btn-np-rail-toggle" class="np-rail-toggle-btn" type="button" aria-label="Toggle Now Playing panel" aria-pressed="false" title="Now Playing &amp; Queue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+              <line x1="15" y1="4" x2="15" y2="20"></line>
+            </svg>
+          </button>
         </div>
       </header>
 
@@ -1097,6 +1103,138 @@
         </div>
       </section>
     </div>
+
+    <!-- Flush Right-Side Liquid Glass Now Playing Rail (Desktop Home/Browse ONLY) -->
+    <aside id="now-playing-rail" class="np-rail" aria-label="Now Playing" aria-hidden="true">
+      <div id="np-rail-ambient" class="np-rail-ambient" aria-hidden="true"></div>
+
+      <div class="np-rail-topbar">
+        <div id="np-rail-sticky-bar" class="np-rail-sticky-bar">
+          <img id="np-sticky-cover" class="np-sticky-cover" alt="" referrerpolicy="no-referrer" hidden />
+          <div class="np-sticky-meta">
+            <div id="np-sticky-title" class="np-sticky-title">Now Playing</div>
+            <div id="np-sticky-artist" class="np-sticky-artist"></div>
+          </div>
+        </div>
+        <span id="np-rail-title-label" class="np-rail-title-label">Now Playing</span>
+        <div class="np-rail-top-actions">
+          <button id="btn-np-rail-fullscreen" class="np-icon-btn" type="button" title="Fullscreen Cover Flow (F)" aria-label="Open Fullscreen Cover Flow">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+          </button>
+          <button id="btn-np-rail-close" class="np-icon-btn" type="button" title="Hide panel" aria-label="Hide Now Playing panel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="np-empty-state" class="np-empty-state">
+        <div class="np-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="12" cy="12" r="9"></circle>
+            <circle cx="12" cy="12" r="2.6"></circle>
+          </svg>
+        </div>
+        <div class="np-empty-title">Nothing Playing</div>
+        <p class="np-empty-sub">Pick any song, album, or mix to see artwork, live lyrics, and your queue here.</p>
+      </div>
+
+      <div id="np-active-body" class="np-active-body" hidden>
+        <div id="np-rail-scroll" class="np-rail-scroll">
+          <!-- Zone 1: Crisp Square Cover + Track Meta -->
+          <section id="np-cover-stage" class="np-cover-stage">
+            <button id="np-cover-wrap" class="np-cover-wrap" type="button" title="Open Fullscreen Cover Flow" aria-label="Open Fullscreen Cover Flow">
+              <img id="np-cover" class="np-cover" alt="" referrerpolicy="no-referrer" hidden />
+              <div id="np-cover-placeholder" class="np-cover-placeholder" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6Z"/>
+                </svg>
+              </div>
+            </button>
+            <div class="np-meta-row">
+              <div class="np-meta-text">
+                <div id="np-title" class="np-title">Nothing Playing</div>
+                <button id="np-artist" type="button" class="artist-link np-artist"></button>
+              </div>
+              <div class="np-meta-actions">
+                <button id="btn-np-like" class="np-icon-btn np-like-btn" type="button" aria-label="Like track" aria-pressed="false" title="Like (H)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 20.4s-7.2-4.6-9.4-8.8C1.1 8.7 2.8 5 6.3 4.6c2-.2 3.7.8 4.7 2.2 1-1.4 2.7-2.4 4.7-2.2 3.5.4 5.2 4.1 3.7 7-2.2 4.2-9.4 8.8-9.4 8.8Z"/>
+                  </svg>
+                </button>
+                <button id="btn-np-add-pl" class="np-icon-btn" type="button" aria-label="Add to playlist" title="Add to playlist">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <line x1="5" y1="12" x2="19" y2="12"></line>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Zone 2: Unboxed Live Lyric Preview (expands full-height inside rail on click) -->
+          <section id="np-lyrics-section" class="np-lyrics-section" aria-label="Lyrics">
+            <div class="np-section-head">
+              <span id="np-lyrics-badge" class="np-section-kicker">Lyrics</span>
+              <div class="np-section-actions">
+                <button id="btn-np-lyrics-edit" class="np-text-btn" type="button">Edit</button>
+                <button id="btn-np-lyrics-expand" class="np-text-btn" type="button" aria-expanded="false">Expand</button>
+              </div>
+            </div>
+
+            <form id="np-lyrics-edit-form" class="np-lyrics-edit-form" hidden>
+              <input id="np-lyrics-edit-title" type="text" placeholder="Song title" aria-label="Song title" />
+              <input id="np-lyrics-edit-artist" type="text" placeholder="Artist" aria-label="Artist" />
+              <button type="submit" class="np-edit-submit">Search</button>
+            </form>
+
+            <div id="np-lyrics-preview" class="np-lyrics-preview" role="button" tabindex="0" title="Click to expand full lyrics"></div>
+
+            <div id="np-lyrics-full-wrap" class="np-lyrics-full-wrap" hidden>
+              <div id="np-lyrics-full-scroll" class="np-lyrics-full-scroll" tabindex="0"></div>
+              <button id="np-lyrics-resync" class="np-resync-btn" type="button" hidden>Re-sync</button>
+            </div>
+          </section>
+
+          <!-- Zone 3: Open Hairline Up Next Queue -->
+          <section id="np-queue-section" class="np-queue-section" aria-label="Up Next queue">
+            <div class="np-section-head">
+              <div>
+                <span class="np-section-kicker">Up Next</span>
+                <span id="np-queue-count" class="np-queue-count"></span>
+              </div>
+              <div class="np-section-actions">
+                <button id="btn-np-q-refresh" class="np-icon-btn is-sm" type="button" title="Refresh smart queue" aria-label="Refresh smart queue">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <polyline points="1 20 1 14 7 14"></polyline>
+                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+                  </svg>
+                </button>
+                <button id="btn-np-q-shuffle" class="np-icon-btn is-sm" type="button" title="Shuffle" aria-label="Toggle shuffle">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="16 3 21 3 21 8"></polyline>
+                    <line x1="4" y1="20" x2="21" y2="3"></line>
+                    <polyline points="21 16 21 21 16 21"></polyline>
+                    <line x1="15" y1="15" x2="21" y2="21"></line>
+                    <line x1="4" y1="4" x2="9" y2="9"></line>
+                  </svg>
+                </button>
+                <button id="btn-np-q-clear" class="np-text-btn" type="button" title="Clear queue">Clear</button>
+              </div>
+            </div>
+            <div id="np-queue-list" class="np-queue-list" role="list"></div>
+          </section>
+        </div>
+      </div>
+    </aside>
   </div>
 
   <!-- NOW PLAYING STAGE: Full-Bleed Pure Square 3D Cover-Flow + Split Time-Synced Lyrics -->

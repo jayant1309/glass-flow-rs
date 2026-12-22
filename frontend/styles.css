@@ -8122,3 +8122,845 @@ body.is-tv .album-peek-drawer {
     scroll-behavior: auto !important;
   }
 }
+
+/* ==========================================================================
+   FLUSH RIGHT-SIDE LIQUID GLASS NOW PLAYING RAIL (IDEAS A + B + C)
+   Strictly scoped to Desktop Home / Browse (body.view-home).
+   Fullscreen Cover Flow (#lyrics-panel, #queue-drawer, #btn-lyrics, #btn-queue)
+   remains 100% untouched!
+   ========================================================================== */
+
+/* Hide separate Lyrics & Queue dock buttons ONLY on Desktop Home */
+body.view-home:not(.is-mobile):not(.is-tv) #btn-lyrics,
+body.view-home:not(.is-mobile):not(.is-tv) #btn-queue {
+  display: none;
+}
+
+/* Header Toggle Button for Now Playing Rail */
+.np-rail-toggle-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.np-rail-toggle-btn:hover {
+  background: var(--bg-card-hover);
+  color: var(--fg);
+}
+
+.np-rail-toggle-btn.is-active {
+  background: var(--glass-pill-active);
+  border-color: var(--glass-border);
+  color: var(--fg);
+}
+
+.np-rail-toggle-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* Keep floating dock centered over #workspace when flush right rail is open */
+body.view-home:not(.is-mobile):not(.is-tv).np-rail-open:not(.peek-open) {
+  --right-drawer-w: 332px;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv).np-rail-open .home-view {
+  padding-right: 0;
+}
+
+/* Unbox Album Peek Drawer on Desktop Home so nothing sits in a floating box */
+body.view-home:not(.is-mobile):not(.is-tv) #album-peek-drawer {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 340px;
+  border-radius: 0;
+  border: none;
+  border-left: 1px solid var(--mono-border);
+  box-shadow: none;
+  background: var(--bg-sidebar);
+  backdrop-filter: blur(30px) saturate(185%);
+  -webkit-backdrop-filter: blur(30px) saturate(185%);
+}
+
+body.view-home:not(.is-mobile):not(.is-tv).peek-open {
+  --right-drawer-w: 340px;
+}
+
+/* Flush Right Rail Container */
+.np-rail {
+  --np-collapse: 0;
+  position: relative;
+  width: 0;
+  flex-shrink: 0;
+  height: calc(100vh / var(--ui-scale-factor, 1));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--bg-sidebar);
+  backdrop-filter: blur(30px) saturate(185%);
+  -webkit-backdrop-filter: blur(30px) saturate(185%);
+  border-left: 1px solid transparent;
+  transition:
+    width 360ms var(--ease-fluid),
+    opacity 260ms ease,
+    border-color 260ms ease;
+  z-index: 22;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv).np-rail-open:not(.peek-open) .np-rail.is-open {
+  width: 332px;
+  opacity: 1;
+  pointer-events: auto;
+  border-left-color: var(--mono-border);
+}
+
+/* Whisper-soft artwork ambient glow inside rail (matches Fullscreen Cover Flow) */
+.np-rail-ambient {
+  position: absolute;
+  inset: -40px;
+  background-size: cover;
+  background-position: center top;
+  filter: blur(72px) saturate(1.55);
+  opacity: 0.2;
+  pointer-events: none;
+  transition: background-image 620ms var(--ease-fluid), opacity 420ms ease;
+}
+
+.np-rail.is-playing .np-rail-ambient {
+  opacity: 0.28;
+}
+
+:root[data-theme="paper"] .np-rail-ambient {
+  opacity: 0.14;
+}
+
+/* Sticky Top Bar with Scroll-Reactive Mini Cover (Idea B) */
+.np-rail-topbar {
+  position: relative;
+  z-index: 5;
+  height: 56px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 14px 0 16px;
+  border-bottom: 1px solid var(--mono-border);
+}
+
+.np-rail-title-label {
+  font-size: 12.5px;
+  font-weight: 640;
+  letter-spacing: 0.01em;
+  color: var(--fg-secondary);
+  opacity: calc(1 - var(--np-collapse, 0));
+  transform: translate3d(0, calc(var(--np-collapse, 0) * -6px), 0);
+  transition: opacity 80ms linear;
+  white-space: nowrap;
+}
+
+.np-rail-sticky-bar {
+  position: absolute;
+  left: 14px;
+  right: 76px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  opacity: var(--np-collapse, 0);
+  transform: translate3d(0, calc((1 - var(--np-collapse, 0)) * 8px), 0);
+  pointer-events: none;
+}
+
+.np-rail.is-cover-collapsed .np-rail-sticky-bar {
+  pointer-events: auto;
+}
+
+.np-sticky-cover {
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.np-sticky-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.np-sticky-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-sticky-artist {
+  font-size: 11px;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-rail-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.np-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.np-icon-btn:hover:not(:disabled) {
+  background: var(--bg-card-hover);
+  color: var(--fg);
+}
+
+.np-icon-btn.is-sm {
+  width: 26px;
+  height: 26px;
+}
+
+.np-icon-btn.is-active {
+  color: var(--fg);
+  background: var(--bg-card-hover);
+}
+
+.np-icon-btn.np-like-btn.is-liked {
+  color: #f43f5e;
+}
+
+.np-icon-btn.np-like-btn.is-liked svg {
+  fill: #f43f5e;
+}
+
+.np-icon-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.np-icon-btn.is-sm svg {
+  width: 13.5px;
+  height: 13.5px;
+}
+
+.np-text-btn {
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--fg-secondary);
+  background: none;
+  border: none;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.np-text-btn:hover {
+  background: var(--bg-card-hover);
+  color: var(--fg);
+}
+
+/* Empty State */
+.np-empty-state {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 32px 24px 120px;
+}
+
+.np-empty-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+  border: 1px solid var(--mono-border);
+  margin-bottom: 14px;
+}
+
+.np-empty-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.np-empty-title {
+  font-size: 15px;
+  font-weight: 660;
+  color: var(--fg);
+}
+
+.np-empty-sub {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg-muted);
+  max-width: 220px;
+}
+
+/* Active Body & Scroll Container */
+.np-active-body {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.np-rail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px 18px 118px;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.np-rail-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Zone 1: Crisp Square Cover + Track Meta */
+.np-cover-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transform-origin: center top;
+  transform: scale(calc(1 - var(--np-collapse, 0) * 0.1));
+  opacity: calc(1 - var(--np-collapse, 0) * 0.92);
+  will-change: transform, opacity;
+}
+
+.np-cover-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--glass-highlight);
+  cursor: pointer;
+  display: block;
+  padding: 0;
+  transition: transform 280ms var(--ease-fluid), box-shadow 280ms ease;
+}
+
+.np-cover-wrap:hover {
+  transform: scale(1.015);
+  box-shadow: 0 24px 52px rgba(0, 0, 0, 0.5), inset 0 1px 0 var(--glass-highlight);
+}
+
+.np-cover {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity 320ms var(--ease-fluid), transform 420ms var(--ease-fluid);
+}
+
+.np-cover.is-switching {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.np-cover-placeholder {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+}
+
+.np-cover-placeholder svg {
+  width: 44px;
+  height: 44px;
+}
+
+.np-meta-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.np-meta-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.np-title {
+  font-size: 18px;
+  font-weight: 720;
+  letter-spacing: -0.022em;
+  line-height: 1.22;
+  color: var(--fg);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.np-artist {
+  display: block;
+  margin-top: 3px;
+  font-size: 13.5px;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.np-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* Shared Section Header Inside Unboxed Rail */
+.np-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.np-section-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.np-section-kicker.is-karaoke {
+  color: var(--fg);
+}
+
+.np-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Zone 2: Unboxed Live Lyric Preview (zero card box, alpha fade mask) */
+.np-lyrics-section {
+  padding-top: 16px;
+  border-top: 1px solid var(--mono-border);
+  display: flex;
+  flex-direction: column;
+}
+
+.np-lyrics-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.np-lyrics-edit-form input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--mono-border-strong);
+  color: var(--fg);
+  font-size: 12.5px;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.np-edit-submit {
+  height: 30px;
+  border-radius: 8px;
+  background: var(--nav-active-bg);
+  color: var(--nav-active-fg);
+  font-size: 12px;
+  font-weight: 640;
+  cursor: pointer;
+}
+
+.np-lyrics-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0;
+  cursor: pointer;
+  min-height: 74px;
+  justify-content: center;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  transition: opacity 180ms ease;
+}
+
+.np-lyrics-preview:hover {
+  opacity: 0.92;
+}
+
+.np-preview-line {
+  font-size: 14px;
+  line-height: 1.34;
+  font-weight: 520;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity 280ms var(--ease-fluid), transform 320ms var(--ease-fluid), color 220ms ease;
+}
+
+.np-preview-line.is-prev,
+.np-preview-line.is-next {
+  opacity: 0.44;
+  font-size: 13px;
+}
+
+.np-preview-line.is-active,
+.np-preview-line.is-upcoming {
+  opacity: 1;
+  font-size: 15.5px;
+  font-weight: 680;
+  color: var(--fg);
+  white-space: normal;
+}
+
+.np-preview-line.is-karaoke-line,
+.np-lyric-line.is-karaoke-line {
+  color: rgba(255, 255, 255, 0.34);
+}
+
+:root[data-theme="paper"] .np-preview-line.is-karaoke-line,
+:root[data-theme="paper"] .np-lyric-line.is-karaoke-line {
+  color: rgba(9, 9, 11, 0.34);
+}
+
+.np-k-word {
+  --p: 0%;
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 1) 0%,
+    rgba(255, 255, 255, 1) 47%,
+    rgba(255, 255, 255, 0.32) 53%,
+    rgba(255, 255, 255, 0.32) 100%
+  );
+  background-size: 220% 100%;
+  background-position: calc(100% - var(--p)) 0%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+:root[data-theme="paper"] .np-k-word {
+  background-image: linear-gradient(
+    90deg,
+    rgba(9, 9, 11, 1) 0%,
+    rgba(9, 9, 11, 1) 47%,
+    rgba(9, 9, 11, 0.28) 53%,
+    rgba(9, 9, 11, 0.28) 100%
+  );
+}
+
+.np-lyric-state {
+  font-size: 13px;
+  color: var(--fg-muted);
+  padding: 6px 0;
+}
+
+.np-lyric-state-sub {
+  font-size: 12px;
+  color: var(--fg-muted);
+  opacity: 0.78;
+}
+
+.np-lyric-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+/* Expanded Unboxed Lyrics Inside Rail */
+.np-rail.is-lyrics-expanded .np-rail-scroll {
+  overflow: hidden;
+  padding-bottom: 102px;
+}
+
+.np-rail.is-lyrics-expanded .np-cover-stage,
+.np-rail.is-lyrics-expanded .np-queue-section {
+  display: none;
+}
+
+.np-rail.is-lyrics-expanded .np-lyrics-section {
+  flex: 1;
+  min-height: 0;
+  border-top: none;
+  padding-top: 0;
+}
+
+.np-lyrics-full-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.np-lyrics-full-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20% 2px 38%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 88%, transparent 100%);
+}
+
+.np-lyrics-full-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.np-lyric-line {
+  width: 100%;
+  text-align: left;
+  font-size: 19px;
+  font-weight: 680;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  padding: 2px 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  transform-origin: left center;
+  transition: opacity 280ms var(--ease-fluid), transform 320ms var(--ease-fluid);
+}
+
+.np-lyric-line.dist-far {
+  opacity: 0.24;
+  transform: scale(0.95);
+}
+
+.np-lyric-line.dist-2 {
+  opacity: 0.36;
+  transform: scale(0.97);
+}
+
+.np-lyric-line.dist-1 {
+  opacity: 0.56;
+  transform: scale(0.985);
+}
+
+.np-lyric-line.is-active {
+  opacity: 1;
+  transform: scale(1.01);
+}
+
+.np-lyrics-plain {
+  font-size: 14.5px;
+  line-height: 1.65;
+  color: var(--fg-secondary);
+  white-space: pre-wrap;
+}
+
+.np-resync-btn {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 28px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 620;
+  background: var(--nav-active-bg);
+  color: var(--nav-active-fg);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34);
+  cursor: pointer;
+}
+
+/* Zone 3: Open Hairline Up Next Queue (Zero Box) */
+.np-queue-section {
+  padding-top: 16px;
+  border-top: 1px solid var(--mono-border);
+}
+
+.np-queue-count {
+  margin-left: 8px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
+
+.np-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.np-queue-empty {
+  padding: 16px 0;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+
+.np-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 6px;
+  margin: 0 -6px;
+  border-radius: 9px;
+  border-bottom: 1px solid var(--mono-border);
+  cursor: pointer;
+  transition: background 140ms ease, opacity 140ms ease;
+}
+
+.np-queue-row:last-child {
+  border-bottom-color: transparent;
+}
+
+.np-queue-row:hover {
+  background: var(--bg-card-hover);
+  border-bottom-color: transparent;
+}
+
+.np-queue-row.is-active {
+  background: var(--bg-card);
+}
+
+.np-queue-row.is-dragging {
+  opacity: 0.45;
+}
+
+.np-queue-row.is-drag-over {
+  box-shadow: inset 0 2px 0 var(--fg);
+}
+
+.np-queue-art {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--bg-elevated);
+}
+
+.np-queue-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.np-queue-title {
+  font-size: 13px;
+  font-weight: 590;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-queue-artist {
+  font-size: 11.5px;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-queue-rm {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  color: var(--fg-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.np-queue-row:hover .np-queue-rm,
+.np-queue-row:focus-within .np-queue-rm {
+  opacity: 1;
+}
+
+.np-queue-rm:hover {
+  background: var(--bg-card-hover);
+  color: var(--fg);
+}
+
+/* Collapse 2-col track grids earlier when right rail is open */
+@media (max-width: 1280px) {
+  body.np-rail-open .am-track-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Low-GPU / Disable Blur Support */
+body.opt-disable-blur .np-rail,
+body.opt-disable-blur #album-peek-drawer {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--bg-elevated) !important;
+}
+
+body.opt-disable-blur .np-rail-ambient {
+  display: none !important;
+}
+
+/* Hide Desktop Right Rail on Mobile & TV */
+@media (max-width: 760px) {
+  .np-rail,
+  .np-rail-toggle-btn {
+    display: none !important;
+  }
+}
+
+body.is-tv .np-rail,
+body.is-tv .np-rail-toggle-btn {
+  display: none !important;
+}

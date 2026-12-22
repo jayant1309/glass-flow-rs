@@ -14,7 +14,6 @@ import {
   applyThumbWithFallback,
   fetchArtistDetail,
   fetchDeezerAlbum,
-  formatFans,
   formatTime,
   searchAll,
 } from "./api.js";
@@ -187,7 +186,7 @@ export function createArtistCircleCard(artist, { onOpen, subtitle = "" } = {}) {
 
   const sub = document.createElement("div");
   sub.className = "artist-circle-sub";
-  sub.textContent = subtitle || formatFans(artist.fans) || "Artist";
+  sub.textContent = subtitle || "Artist";
 
   card.appendChild(avatarWrap);
   card.appendChild(name);
@@ -585,7 +584,7 @@ export function initDiscoverModule(ctx) {
 
         const info = document.createElement("div");
         info.className = "search-info";
-        info.innerHTML = `<div class="search-title">${escapeHtml(art.name)}</div><div class="search-artist">${escapeHtml(formatFans(art.fans) || "Artist")}</div>`;
+        info.innerHTML = `<div class="search-title">${escapeHtml(art.name)}</div><div class="search-artist">Artist</div>`;
         row.appendChild(info);
 
         const badge = document.createElement("span");
@@ -814,7 +813,7 @@ export function initDiscoverModule(ctx) {
       art = exactArtist.picture;
       kicker = "Artist";
       title = exactArtist.name;
-      sub = formatFans(exactArtist.fans) || "Artist";
+      sub = "Artist";
       isRound = true;
       onOpen = () => openArtistPage(exactArtist);
       onPlay = async () => {
@@ -1223,7 +1222,6 @@ export function initDiscoverModule(ctx) {
       currentArtist = detail;
       if (ui.artistName) ui.artistName.textContent = detail.name;
       const parts = [];
-      if (detail.fans) parts.push(formatFans(detail.fans));
       if (detail.albumCount) parts.push(`${detail.albumCount} releases`);
       if (ui.artistStats) ui.artistStats.textContent = parts.join(" · ") || "Artist";
 

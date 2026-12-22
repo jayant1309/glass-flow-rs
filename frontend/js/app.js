@@ -44,6 +44,8 @@ import {
 } from "./taste.js";
 import { AudioVisualizer } from "./visualizer.js";
 import { initMonochromeShell } from "./monochrome.js";
+import { initNowPlayingRail } from "./nowPlayingRail.js";
+import { initFluidScrolling } from "./smoothScroll.js";
 import { getSettings, isAlbumSaved, toggleSaveAlbum } from "./settings.js";
 import {
   addManualPeer,
@@ -326,6 +328,15 @@ let lastStatePushAt = 0;
 let lastLanScanAt = 0;
 let savedLocalQueueBeforeRemote = null;
 let monochromeShell = null;
+let nowPlayingRail = null;
+
+function isDesktopHome() {
+  return (
+    state.view === "home" &&
+    !document.body.classList.contains("is-mobile") &&
+    !document.body.classList.contains("is-tv")
+  );
+}
 
 // Implicit listen telemetry (counts actual played seconds, never paused time)
 let activeListenTrack = null;
@@ -403,6 +414,9 @@ const audio = new AudioEngine(dom.audioEl, {
       updateScrubberVisual(frac, currentTime, effectiveDur);
     }
     lyricsView.syncTime(currentTime);
+    if (isDesktopHome()) {
+      nowPlayingRail?.syncLyricsTime(currentTime);
+    }
     publishLocalState(false);
   },
   onProgress: (bufferedFrac) => {
@@ -532,6 +546,9 @@ function setView(view) {
   } else {
     clearTimeout(coverIdleTimer);
     carousel.setIdleFocus(false);
+    // Ensure Fullscreen boxed Lyrics/Queue drawers never linger on Home
+    if (state.lyricsOpen) setLyricsOpen(false);
+    if (state.queueOpen) setQueueOpen(false);
     if (state.homeTasteDirty) {
       state.homeTasteDirty = false;
       state.homeListenChanges = 0;
@@ -551,6 +568,7 @@ function syncPlaybackVisualState(isPlaying, immediate = false) {
   const pauseZoom = !playing && getSettings().pauseFade !== false;
   carousel.setPaused(pauseZoom, immediate);
   visualizer.setState({ visible: state.view === "player", playing });
+  nowPlayingRail?.setPlayState(playing);
   syncPlayingTrackRows();
 }
 
@@ -695,6 +713,7 @@ function updateLikeButton(track) {
   dom.btnLike.classList.toggle("is-liked", liked);
   dom.btnLike.setAttribute("aria-pressed", String(liked));
   dom.btnLike.disabled = !track;
+  nowPlayingRail?.syncLike(liked);
 }
 
 function updateDockTrack(track) {
@@ -706,6 +725,7 @@ function updateDockTrack(track) {
     dom.dockQualityBadge.hidden = true;
     updateLikeButton(null);
     updateScrubberVisual(0, 0, 0);
+    nowPlayingRail?.setTrack(null, false);
     return;
   }
 
@@ -717,6 +737,7 @@ function updateDockTrack(track) {
   updateDockQualityBadge(track);
   updateLikeButton(track);
   updateScrubberVisual(0, 0, track.duration || 0);
+  nowPlayingRail?.setTrack(track, document.body.classList.contains("is-playing"));
 }
 
 /* ==========================================================================
@@ -742,6 +763,7 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0) {
     syncPlaybackVisualState(true);
     recordTrackStart(track);
     monochromeShell?.onTrackStarted?.();
+    if (isDesktopHome()) nowPlayingRail?.onTrackStarted();
   }
   if (resumeTime <= 0) {
     resetListenTelemetry(track);
@@ -1029,6 +1051,7 @@ async function loadLyricsForTrack(track, overrideTitle = null, overrideArtist = 
   dom.lyricsManualTitle.value = queryTitle || "";
   dom.lyricsManualArtist.value = queryArtist || "";
   lyricsView.setLoading();
+  nowPlayingRail?.setLyricsLoading();
 
   try {
     const data = await fetchLyrics(
@@ -1039,12 +1062,15 @@ async function loadLyricsForTrack(track, overrideTitle = null, overrideArtist = 
     );
     lyricsView.setData(data);
     lyricsView.syncTime(audio.currentTime, true);
-    if (state.lyricsOpen && audio.isPlaying && lyricsView.mode === "karaoke") {
+    nowPlayingRail?.setLyricsData(data);
+    nowPlayingRail?.syncLyricsTime(audio.currentTime, true);
+    if ((state.lyricsOpen || (isDesktopHome() && nowPlayingRail?.isKaraokeActive())) && audio.isPlaying && (lyricsView.mode === "karaoke" || nowPlayingRail?.isKaraokeActive())) {
       ensureVisualLoop();
     }
   } catch (err) {
     if (err.name === "AbortError") return;
     lyricsView.setData({ found: false });
+    nowPlayingRail?.setLyricsData({ found: false });
   }
 }
 
@@ -2119,6 +2145,7 @@ function renderQueueDrawer() {
   dom.queueList.innerHTML = "";
   if (!state.queue.length) {
     dom.queueList.innerHTML = `<div class="queue-empty">Your queue is empty.<br/>Pick a track from Home or Search.</div>`;
+    nowPlayingRail?.renderQueue(state.queue, state.activeIndex, state.queueMode, state.radioFetching, state.shuffle);
     return;
   }
 
@@ -2132,6 +2159,7 @@ function renderQueueDrawer() {
     frag.appendChild(createQueueRow(track, idx, idx === state.activeIndex, true));
   });
   dom.queueList.appendChild(frag);
+  nowPlayingRail?.renderQueue(state.queue, state.activeIndex, state.queueMode, state.radioFetching, state.shuffle);
 }
 
 function createQueueRow(track, idx, isActive, draggable) {
@@ -2293,6 +2321,10 @@ function clearAllQueue() {
    ========================================================================== */
 
 function setLyricsOpen(open) {
+  if (open && isDesktopHome() && nowPlayingRail) {
+    nowPlayingRail.focusLyrics();
+    return;
+  }
   if (open) closeSearch();
   const isMobileLayout =
     document.body.classList.contains("is-mobile") || window.innerWidth <= 760;
@@ -2340,6 +2372,10 @@ function setLyricsOpen(open) {
 }
 
 function setQueueOpen(open) {
+  if (open && isDesktopHome() && nowPlayingRail) {
+    nowPlayingRail.focusQueue();
+    return;
+  }
   if (open) {
     monochromeShell?.closeAlbumPeek?.();
     closeSearch();
@@ -2614,6 +2650,9 @@ function ensureVisualLoop() {
     const localKaraoke = Boolean(
       state.lyricsOpen && audio.isPlaying && lyricsView.mode === "karaoke"
     );
+    const railKaraoke = Boolean(
+      isDesktopHome() && audio.isPlaying && nowPlayingRail?.isKaraokeActive()
+    );
 
     if (remotePlaying) {
       const snap = state.remoteSnapshot;
@@ -2627,11 +2666,15 @@ function ensureVisualLoop() {
       if (state.lyricsOpen) {
         lyricsView.syncTime(t);
       }
-    } else if (localKaraoke) {
-      lyricsView.syncTime(audio.currentTime);
+      if (isDesktopHome()) {
+        nowPlayingRail?.syncLyricsTime(t);
+      }
+    } else {
+      if (localKaraoke) lyricsView.syncTime(audio.currentTime);
+      if (railKaraoke) nowPlayingRail?.syncLyricsTime(audio.currentTime);
     }
 
-    if (remotePlaying || localKaraoke) {
+    if (remotePlaying || localKaraoke || railKaraoke) {
       visualRafId = requestAnimationFrame(tick);
     } else {
       visualRafId = null;
@@ -2733,6 +2776,9 @@ function applyRemoteSnapshot(snap) {
   }
   if (state.lyricsOpen) {
     lyricsView.syncTime(t);
+  }
+  if (isDesktopHome()) {
+    nowPlayingRail?.syncLyricsTime(t);
   }
   if (snap.isPlaying) {
     ensureVisualLoop();
@@ -3531,6 +3577,10 @@ function bindUIEvents() {
   dom.menuRefetchLyrics.addEventListener("click", () => {
     setMoreOpen(false);
     if (!getActiveTrack()) return;
+    if (isDesktopHome() && nowPlayingRail) {
+      nowPlayingRail.openLyricsEdit();
+      return;
+    }
     setLyricsOpen(true);
     dom.lyricsManualForm.hidden = false;
     dom.lyricsManualTitle.focus();
@@ -3686,10 +3736,18 @@ function bindUIEvents() {
       setVolume(state.volume - 0.08);
     } else if (e.key.toLowerCase() === "l") {
       e.preventDefault();
-      setLyricsOpen(!state.lyricsOpen);
+      if (isDesktopHome() && nowPlayingRail) {
+        nowPlayingRail.focusLyrics();
+      } else {
+        setLyricsOpen(!state.lyricsOpen);
+      }
     } else if (e.key.toLowerCase() === "q") {
       e.preventDefault();
-      setQueueOpen(!state.queueOpen);
+      if (isDesktopHome() && nowPlayingRail) {
+        nowPlayingRail.focusQueue();
+      } else {
+        setQueueOpen(!state.queueOpen);
+      }
     } else if (e.key.toLowerCase() === "m") {
       e.preventDefault();
       if (state.volume > 0) setVolume(0);
@@ -3911,6 +3969,51 @@ async function init() {
     onBack: () => handleBackAction(),
     isPlayerView: () => state.view === "player",
   });
+
+  // Initialize Flush Right-Side Liquid Glass Now Playing Rail (Desktop Home/Browse ONLY)
+  nowPlayingRail = initNowPlayingRail({
+    onOpenPlayer: () =>
+      monochromeShell ? monochromeShell.navigateTo("player") : setView("player"),
+    onOpenArtist: (artist) => monochromeShell?.openArtistPage?.(artist),
+    onToggleLike: () => dom.btnLike.click(),
+    onAddToPlaylist: (tr) => monochromeShell?.openPlaylistPicker?.(tr),
+    onSeek: (sec) => {
+      if (state.remotePeer) {
+        dispatchRemoteCommand({ action: "seek", position: sec });
+      } else {
+        audio.seek(sec);
+        if (audio.el.paused && getActiveTrack()) audio.play();
+        publishLocalState(true);
+      }
+    },
+    onRefetchLyrics: (t, a) => {
+      const tr = getActiveTrack();
+      if (tr) loadLyricsForTrack(tr, t, a);
+    },
+    onPlayIndex: (idx) => {
+      if (state.remotePeer) dispatchRemoteCommand({ action: "playIndex", index: idx });
+      else if (idx !== state.activeIndex || audio.el.paused) playTrackAt(idx, true);
+    },
+    onRemoveQueue: (idx) => removeFromQueue(idx),
+    onReorderQueue: (fromIdx, toIdx) => reorderQueue(fromIdx, toIdx),
+    onRefreshQueue: () => {
+      const active = getActiveTrack();
+      if (!active) return;
+      if (state.remotePeer) dispatchRemoteCommand({ action: "refreshRadio" });
+      else {
+        state.queueMode = "radio";
+        rebuildRadioTail(active);
+      }
+    },
+    onToggleShuffle: () => dom.menuShuffle.click(),
+    onClearQueue: () => clearAllQueue(),
+    closeAlbumPeekIfOpen: () => {
+      if (monochromeShell?.isAlbumPeekOpen?.()) monochromeShell.closeAlbumPeek();
+    },
+  });
+
+  // Fluid critically-damped spring scrolling across shelves & workspace
+  initFluidScrolling();
 
   // Start on Home with pure obsidian black backdrop until user plays a song
   setView("home");
