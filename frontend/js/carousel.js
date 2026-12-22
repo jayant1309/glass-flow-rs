@@ -100,6 +100,81 @@ export class CoverFlowCarousel {
     return this.mounted.get(this.targetIndex)?.el || this.stageEl?.querySelector(".cf-card.is-active") || null;
   }
 
+  /**
+   * Mathematically compute the exact resting viewport rect of the active center card
+   * without relying on any mid-transition `.stage` transform.
+   */
+  getRestingActiveRect() {
+    this._measure();
+    const cardW = this.cachedCardWidth || 280;
+    const stageTop = 48;
+    const stageBottom = 108;
+    const vpW = window.innerWidth;
+    const vpH = window.innerHeight;
+    const availH = Math.max(200, vpH - stageTop - stageBottom);
+
+    const pp = Math.max(0, Math.min(1, this.pauseProgress));
+    const sp = Math.max(0, Math.min(1, this.splitProgress));
+    const ip = Math.max(0, Math.min(1, this.idleProgress)) * (1 - sp);
+
+    const safeAvailH = Math.max(200, vpH - 196);
+    const maxIdleBoost = Math.max(0.08, Math.min(0.32, safeAvailH / Math.max(120, cardW) - 1.0));
+    const safeHalfW = Math.max(240, vpW * 0.44 - 36);
+    const maxSplitBoost = Math.max(
+      0.16,
+      Math.min(0.36, Math.min(safeAvailH, safeHalfW) / Math.max(120, cardW) - 1.0)
+    );
+
+    let scale = 1 - 0.115 * pp;
+    if (sp > 0.001) scale *= 1 + maxSplitBoost * sp;
+    if (ip > 0.001) scale *= 1 + maxIdleBoost * ip;
+
+    let shiftX = 0;
+    if (this.splitLyricsOpen && sp > 0.001) {
+      const splitTx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--split-cover-tx")) || 0;
+      shiftX = splitTx * sp;
+    } else if (this.splitQueueOpen && sp > 0.001) {
+      shiftX = -196 * sp;
+    }
+
+    const size = cardW * scale;
+    const cx = vpW / 2 + shiftX;
+    const cy = stageTop + availH / 2;
+    return {
+      left: cx - size / 2,
+      top: cy - size / 2,
+      width: size,
+      height: size,
+    };
+  }
+
+  /**
+   * Gently fan neighbor covers out from behind the active hero cover (pure opacity/scale).
+   */
+  playSideFanReveal() {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (this.splitLyricsOpen || this.splitQueueOpen || this.splitTarget > 0.4) return;
+    for (const [idx, cardObj] of this.mounted.entries()) {
+      if (idx === this.targetIndex) continue;
+      const dist = Math.abs(idx - this.targetIndex);
+      if (dist > 3) continue;
+      const targetOp = cardObj.el.style.opacity || "1";
+      const targetTf = cardObj.el.style.transform || "";
+      cardObj.el.animate(
+        [
+          { opacity: 0, transform: `${targetTf} translate3d(${idx < this.targetIndex ? 56 : -56}px, 0, -40px) scale(0.9)` },
+          { opacity: Number(targetOp), transform: targetTf },
+        ],
+        {
+          duration: 520,
+          delay: 140 + dist * 55,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "backwards",
+        }
+      );
+    }
+  }
+
   _resetWheelState(clearLock = true) {
     clearTimeout(this.wheelEndTimer);
     this.wheelEndTimer = null;

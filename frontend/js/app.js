@@ -53,6 +53,11 @@ import {
   syncWaveformProgress,
 } from "./inspoFeatures.js";
 import {
+  cancelHeroTransition,
+  captureRailCoverSource,
+  runHeroMorph,
+} from "./heroTransition.js";
+import {
   applyDetailHeaderTint,
   bindDetailHeaderScroll,
   clearDetailHeaderTint,
@@ -569,8 +574,25 @@ function maybeTriggerCrossfade(currentTime, duration) {
 }
 
 function setView(view) {
+  const prevView = state.view;
   const nextView = view === "player" ? "player" : "home";
+  const changing = prevView !== nextView;
   closeSearch();
+
+  // Capture Now Playing rail cover strictly BEFORE toggling view (never touches rotating dock vinyl!)
+  const railSrc = changing && nextView === "player" ? captureRailCoverSource() : null;
+  const fsFromRect = changing && nextView === "home" ? carousel?.getRestingActiveRect?.() : null;
+  const fsActiveSrc =
+    changing && nextView === "home"
+      ? carousel?.getActiveCardEl?.()?.querySelector(".cf-card-art")?.currentSrc ||
+        getActiveTrack()?.thumbnail ||
+        ""
+      : "";
+
+  if (!changing) {
+    cancelHeroTransition();
+  }
+
   state.view = nextView;
   document.body.classList.toggle("view-home", state.view === "home");
   document.body.classList.toggle("view-player", state.view === "player");
@@ -585,15 +607,44 @@ function setView(view) {
     visible: state.view === "player",
     playing: document.body.classList.contains("is-playing"),
   });
+
   if (state.view === "player") {
     carousel.renderFrame();
     wakeCoverNeighbors();
+    if (railSrc && railSrc.src) {
+      const toRect = carousel.getRestingActiveRect();
+      const destCard = carousel.getActiveCardEl();
+      carousel.playSideFanReveal();
+      runHeroMorph({
+        fromRect: railSrc.rect,
+        toRect,
+        src: railSrc.src,
+        toPlayer: true,
+        hideDestEl: destCard,
+      });
+    } else if (changing) {
+      carousel.playSideFanReveal();
+    }
   } else {
     clearTimeout(coverIdleTimer);
     carousel.setIdleFocus(false);
     // Ensure Fullscreen boxed Lyrics/Queue drawers never linger on Home
     if (state.lyricsOpen) setLyricsOpen(false);
     if (state.queueOpen) setQueueOpen(false);
+
+    if (fsFromRect && fsActiveSrc) {
+      const railDst = captureRailCoverSource({ allowCached: true });
+      if (railDst) {
+        runHeroMorph({
+          fromRect: fsFromRect,
+          toRect: railDst.rect,
+          src: fsActiveSrc,
+          toPlayer: false,
+          hideDestEl: railDst.el,
+        });
+      }
+    }
+
     if (state.homeTasteDirty) {
       state.homeTasteDirty = false;
       state.homeListenChanges = 0;
