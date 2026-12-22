@@ -81,6 +81,8 @@ export class CoverFlowCarousel {
     this.cachedCardWidth = 280;
     this._flipAnim = null;
     this._flipTimer = null;
+    this._flipEl = null;
+    this._flipGen = 0;
 
     this._measure();
     this._bindInteractions();
@@ -201,6 +203,7 @@ export class CoverFlowCarousel {
   }
 
   setTracks(tracks, activeIndex = 0, immediate = false) {
+    this._cancelFlip();
     this.tracks = tracks.slice();
     const clamped = Math.max(0, Math.min(activeIndex, Math.max(0, this.tracks.length - 1)));
     this.targetIndex = clamped;
@@ -247,55 +250,96 @@ export class CoverFlowCarousel {
     this._ensureAnimating();
   }
 
-  _triggerSplitCoverFlip(prevIdx, nextIdx) {
-    const prevCardObj = this.mounted.get(prevIdx);
-    const nextTrack = this.tracks[nextIdx];
-    if (!nextTrack || !this.stageEl) return;
-
-    if (this._flipAnim) {
-      this._flipAnim.cancel();
-      this._flipAnim = null;
-    }
+  _cancelFlip() {
+    this._flipGen++;
     if (this._flipTimer) {
       clearTimeout(this._flipTimer);
       this._flipTimer = null;
     }
+    if (this._flipAnim) {
+      try {
+        this._flipAnim.cancel();
+      } catch {
+        // Ignore
+      }
+      this._flipAnim = null;
+    }
+    if (this._flipEl) {
+      this._flipEl.classList.remove("is-flipping");
+      this._flipEl.style.visibility = "";
+      this._flipEl.style.filter = "";
+      this._flipEl = null;
+    }
+    for (const obj of this.mounted.values()) {
+      obj.el.classList.remove("is-flipping");
+      obj.el.style.visibility = "";
+      obj.el.style.filter = "";
+    }
+  }
 
+  _triggerSplitCoverFlip(prevIdx, nextIdx) {
+    const nextTrack = this.tracks[nextIdx];
+    if (!nextTrack || !this.stageEl) return;
+
+    this._cancelFlip();
+    const gen = this._flipGen;
     const dir = nextIdx >= prevIdx ? 1 : -1;
-    // Snap straight to the new track in split mode while keeping the old card visible for the first half of the flip
-    const oldTrack = this.tracks[prevIdx];
-    const oldSrc = oldTrack?.thumbnail || oldTrack?.thumbnailFallback || "";
+
+    // Preload incoming cover immediately so it is decoded before the midpoint swap
+    const newSrc = nextTrack.thumbnail || nextTrack.thumbnailFallback || "";
+    if (newSrc) {
+      const pre = new Image();
+      pre.referrerPolicy = "no-referrer";
+      pre.src = newSrc;
+    }
+
+    const oldCardObj = this.mounted.get(prevIdx) || null;
+    const oldTrack = this.tracks[prevIdx] || null;
+    if (!oldCardObj || !oldTrack || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      this.position = nextIdx;
+      this.velocity = 0;
+      this.targetIndex = nextIdx;
+      this.renderFrame();
+      return;
+    }
+
+    // Ensure nextIdx is mounted cleanly with its OWN bound artwork (never mutate artEl.src behind applyThumbWithFallback!)
     this.position = nextIdx;
     this.velocity = 0;
     this.targetIndex = nextIdx;
     this.renderFrame();
 
-    const activeCard = this.mounted.get(nextIdx);
-    if (!activeCard || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    const nextCardObj = this.mounted.get(nextIdx);
+    if (!nextCardObj || nextCardObj === oldCardObj) {
       return;
     }
+    this._bindCardTrack(nextCardObj, nextTrack, nextIdx);
 
-    const artEl = activeCard.artEl;
-    const dimEl = activeCard.dimEl;
-    const baseTransform = activeCard.el.style.transform || "translate3d(0,0,0)";
-    const newSrc = nextTrack.thumbnail || nextTrack.thumbnailFallback || "";
-    const newFallback = nextTrack.thumbnailFallback || newSrc;
+    const centerTransform = nextCardObj.el.style.transform || "translate3d(0,0,0)";
+    const flipOutMs = 240;
+    const flipInMs = 340;
 
-    // Show outgoing cover on the front half of the flip, then swap cleanly edge-on at 90deg
-    if (oldSrc && oldSrc !== newSrc) {
-      artEl.src = oldSrc;
-    }
+    // Phase 1: keep outgoing card visible on top, hide incoming card until edge-on midpoint
+    oldCardObj.el.style.display = "";
+    oldCardObj.el.style.visibility = "visible";
+    oldCardObj.el.style.opacity = "1";
+    oldCardObj.el.style.zIndex = "1100";
+    oldCardObj.el.style.transform = centerTransform;
+    oldCardObj.el.classList.add("is-flipping");
+    oldCardObj.el.classList.remove("is-split-hidden");
 
-    const flipOutMs = 230;
-    const flipInMs = 310;
-    activeCard.el.classList.add("is-flipping");
+    nextCardObj.el.style.visibility = "hidden";
+    this._flipEl = oldCardObj.el;
 
-    const animOut = activeCard.el.animate(
+    const animOut = oldCardObj.el.animate(
       [
-        { transform: `${baseTransform} perspective(1100px) rotateY(0deg)`, filter: "brightness(1)" },
         {
-          transform: `${baseTransform} perspective(1100px) rotateY(${dir * 90}deg) scale(0.95)`,
-          filter: "brightness(0.55)",
+          transform: `${centerTransform} perspective(1100px) rotateY(0deg) scale(1)`,
+          filter: "brightness(1) blur(0px)",
+        },
+        {
+          transform: `${centerTransform} perspective(1100px) rotateY(${dir * 90}deg) scale(0.93)`,
+          filter: "brightness(0.55) blur(8px)",
         },
       ],
       {
@@ -306,17 +350,47 @@ export class CoverFlowCarousel {
     );
     this._flipAnim = animOut;
 
-    const finishFlip = () => {
-      if (this._flipAnim !== animOut) return;
-      applyThumbWithFallback(artEl, newSrc, newFallback);
-      if (dimEl) dimEl.style.opacity = "0";
-      const animIn = activeCard.el.animate(
+    const startPhase2 = () => {
+      if (this._flipGen !== gen) return;
+      if (this._flipTimer) {
+        clearTimeout(this._flipTimer);
+        this._flipTimer = null;
+      }
+
+      // Hide outgoing card & reveal incoming card strictly bound to nextTrack
+      oldCardObj.el.classList.remove("is-flipping");
+      oldCardObj.el.style.visibility = "";
+      oldCardObj.el.style.filter = "";
+      try {
+        animOut.cancel();
+      } catch {
+        // Ignore
+      }
+      this.renderFrame();
+
+      const liveNext = this.mounted.get(nextIdx);
+      if (!liveNext) {
+        this._flipAnim = null;
+        this._flipEl = null;
+        return;
+      }
+      liveNext.el.style.visibility = "visible";
+      liveNext.el.style.opacity = "1";
+      liveNext.el.style.zIndex = "1100";
+      liveNext.el.classList.add("is-flipping");
+      this._flipEl = liveNext.el;
+      const destTransform = liveNext.el.style.transform || centerTransform;
+
+      const animIn = liveNext.el.animate(
         [
           {
-            transform: `${baseTransform} perspective(1100px) rotateY(${-dir * 90}deg) scale(0.95)`,
-            filter: "brightness(0.55)",
+            transform: `${destTransform} perspective(1100px) rotateY(${-dir * 90}deg) scale(0.93)`,
+            filter: "brightness(0.55) blur(8px)",
           },
-          { transform: `${baseTransform} perspective(1100px) rotateY(0deg) scale(1)`, filter: "brightness(1)" },
+          {
+            transform: `${destTransform} perspective(1100px) rotateY(0deg) scale(1)`,
+            filter: "brightness(1) blur(0px)",
+          },
         ],
         {
           duration: flipInMs,
@@ -325,26 +399,31 @@ export class CoverFlowCarousel {
         }
       );
       this._flipAnim = animIn;
-      animIn.onfinish = () => {
-        if (this._flipAnim === animIn) {
-          animIn.cancel();
-          this._flipAnim = null;
+
+      const finish = () => {
+        if (this._flipGen !== gen) return;
+        if (this._flipTimer) {
+          clearTimeout(this._flipTimer);
+          this._flipTimer = null;
         }
-        activeCard.el.classList.remove("is-flipping");
+        try {
+          animIn.cancel();
+        } catch {
+          // Ignore
+        }
+        liveNext.el.classList.remove("is-flipping");
+        liveNext.el.style.visibility = "";
+        liveNext.el.style.filter = "";
+        this._flipAnim = null;
+        this._flipEl = null;
         this.renderFrame();
       };
-      animIn.oncancel = () => {
-        activeCard.el.classList.remove("is-flipping");
-      };
+      animIn.onfinish = finish;
+      this._flipTimer = setTimeout(finish, flipInMs + 60);
     };
 
-    animOut.onfinish = finishFlip;
-    this._flipTimer = setTimeout(() => {
-      if (this._flipAnim === animOut) finishFlip();
-    }, flipOutMs + 40);
-    if (prevCardObj && prevCardObj !== activeCard) {
-      prevCardObj.el.classList.add("is-split-hidden");
-    }
+    animOut.onfinish = startPhase2;
+    this._flipTimer = setTimeout(startPhase2, flipOutMs + 50);
   }
 
   setActiveIndex(index, immediate = false) {
@@ -809,9 +888,10 @@ export class CoverFlowCarousel {
     const minIdx = Math.max(0, center - VISIBLE_RADIUS);
     const maxIdx = Math.min(total - 1, center + VISIBLE_RADIUS);
 
-    // Recycle out-of-window cards
+    // Recycle out-of-window cards (keep active flip card alive until midpoint finishes)
     for (const [idx, cardObj] of this.mounted.entries()) {
       if (idx < minIdx || idx > maxIdx) {
+        if (this._flipEl && cardObj.el === this._flipEl) continue;
         cardObj.el.style.display = "none";
         this.freePool.push(cardObj);
         this.mounted.delete(idx);
@@ -888,12 +968,14 @@ export class CoverFlowCarousel {
         opacity *= 1 - sideBlend * Math.min(1, ip * 1.35);
       }
 
+      const isFlipping = Boolean(this._flipEl && cardObj.el === this._flipEl);
       const isActive = idx === this.targetIndex;
       cardObj.el.classList.toggle("is-active", isActive);
       cardObj.el.classList.toggle(
         "is-split-hidden",
-        (sp > 0.4 && abs >= 0.35) || (ip > 0.55 && abs >= 0.35)
+        !isFlipping && ((sp > 0.4 && abs >= 0.35) || (ip > 0.55 && abs >= 0.35))
       );
+      if (isFlipping) continue;
       cardObj.el.style.zIndex = String(Math.round(1000 - abs * 100));
       cardObj.el.style.opacity = opacity.toFixed(3);
       cardObj.el.style.transform = `translate3d(${tx.toFixed(2)}px, 0px, ${tz.toFixed(2)}px) rotateY(${rotY.toFixed(2)}deg) scale(${scale.toFixed(4)})`;

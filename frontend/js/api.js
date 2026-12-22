@@ -283,11 +283,17 @@ export function formatTime(sec) {
 export function applyThumbWithFallback(imgEl, src, fallback) {
   if (!imgEl) return;
   const nextSrc = src || fallback || "";
-  if (imgEl.dataset.requestedSrc === nextSrc && imgEl.src) return;
+  const curAttr = imgEl.getAttribute("src") || "";
+  if (
+    imgEl.dataset.requestedSrc === nextSrc &&
+    (curAttr === nextSrc || (imgEl.dataset.fallbackUsed === "1" && curAttr === fallback))
+  ) {
+    return;
+  }
   imgEl.dataset.requestedSrc = nextSrc;
   imgEl.dataset.fallbackUsed = "0";
   imgEl.onerror = () => {
-    if (imgEl.dataset.fallbackUsed !== "1" && fallback && imgEl.src !== fallback) {
+    if (imgEl.dataset.fallbackUsed !== "1" && fallback && imgEl.getAttribute("src") !== fallback) {
       imgEl.dataset.fallbackUsed = "1";
       imgEl.src = fallback;
     }
@@ -297,7 +303,7 @@ export function applyThumbWithFallback(imgEl, src, fallback) {
       imgEl.naturalWidth <= 120 &&
       imgEl.dataset.fallbackUsed !== "1" &&
       fallback &&
-      imgEl.src !== fallback
+      imgEl.getAttribute("src") !== fallback
     ) {
       imgEl.dataset.fallbackUsed = "1";
       imgEl.src = fallback;

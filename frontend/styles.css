@@ -10129,3 +10129,85 @@ body:not(.is-mobile):not(.is-tv) .sidebar-foot-item,
 .album-card-peek {
   border-radius: 9999px;
 }
+
+/* ---- K. 120Hz Scroll Performance: Eliminate Nested Blur Repaints Inside Scrollers ---- */
+#home-scroll,
+#playlist-detail-scroll,
+#artist-detail-scroll,
+#np-rail-scroll,
+.am-picks-shelf,
+.am-cover-shelf,
+.am-artist-shelf {
+  -webkit-overflow-scrolling: touch;
+  will-change: auto;
+}
+
+/* Keep real Liquid Glass backdrop-filter on fixed chrome & popovers only;
+   scrolling inner cards use luminous specular gradients at 0ms GPU blur cost. */
+.am-pick-card,
+.am-latest-release,
+.am-btn-glass,
+.mono-subtabs,
+.settings-card,
+.playlist-card-play,
+.album-card-peek,
+.mix-badge,
+.am-pick-play,
+.am-back-btn,
+.am-tracks-header,
+.search-page-bar {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Slightly tighten fixed-chrome blur radii so WKWebView stays locked at 120fps */
+:root {
+  --glass-blur: 20px;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) .sidebar,
+body.view-home:not(.is-mobile):not(.is-tv) .np-rail,
+body.view-home:not(.is-mobile):not(.is-tv) .top-bar {
+  backdrop-filter: blur(22px) saturate(175%) brightness(1.04) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(175%) brightness(1.04) !important;
+}
+
+/* Rich luminous frosted fills for zero-blur scrolling surfaces */
+body:not(.is-mobile):not(.is-tv) .am-pick-card,
+body:not(.is-mobile):not(.is-tv) .am-latest-release,
+body:not(.is-mobile):not(.is-tv) .settings-card {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.085) 0%,
+    rgba(16, 16, 22, 0.62) 100%
+  );
+}
+
+:root[data-theme="paper"] body:not(.is-mobile):not(.is-tv) .am-pick-card,
+:root[data-theme="paper"] body:not(.is-mobile):not(.is-tv) .am-latest-release,
+:root[data-theme="paper"] body:not(.is-mobile):not(.is-tv) .settings-card {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(248, 248, 252, 0.86) 100%
+  );
+}
+
+.am-tracks-header {
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+}
+
+/* Promote scrolling album/pick cards to clean paint boundaries without extra layer explosion */
+.am-pick-card,
+.mono-album-card.is-borderless,
+.artist-circle-card {
+  transform: none;
+  contain: layout style;
+}
+
+/* Keep scrolling card artwork blurred footer super light & free of extra GPU textures */
+.am-pick-footer-bg {
+  filter: blur(18px) saturate(1.6) brightness(0.5);
+  will-change: auto;
+  transform: scale(1.16);
+}
