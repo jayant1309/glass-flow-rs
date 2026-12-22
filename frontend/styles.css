@@ -2063,12 +2063,11 @@ body.is-playing .dock-vinyl-wrap .vinyl-disc {
   font-size: 14px;
   font-weight: 650;
   letter-spacing: -0.018em;
-  line-height: 1.2;
+  line-height: 1.25;
   color: rgba(255, 255, 255, 0.96);
   white-space: nowrap;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 94%, transparent 100%);
-  mask-image: linear-gradient(90deg, #000 0%, #000 94%, transparent 100%);
+  text-overflow: ellipsis;
 }
 
 .dock-subline {
@@ -9507,21 +9506,19 @@ body:not(.is-mobile):not(.is-tv) .player-dock {
 /* Sticky Album Tracklist Column Header + Album Summary Footer */
 .am-tracks-header {
   position: sticky;
-  top: 56px;
-  z-index: 10;
+  top: 0;
+  z-index: 12;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 10px 9px;
+  padding: 11px 10px 9px;
   margin-bottom: 2px;
   font-size: 11px;
   font-weight: 660;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--fg-muted);
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  background: var(--bg);
   border-bottom: 1px solid var(--mono-border);
 }
 
@@ -9541,7 +9538,7 @@ body:not(.is-mobile):not(.is-tv) .player-dock {
   display: flex;
   justify-content: flex-end;
   flex-shrink: 0;
-  padding-right: 4px;
+  margin-right: 86px;
 }
 
 .am-th-dur svg {
@@ -10210,4 +10207,481 @@ body:not(.is-mobile):not(.is-tv) .settings-card {
   filter: blur(18px) saturate(1.6) brightness(0.5);
   will-change: auto;
   transform: scale(1.16);
+}
+
+/* ==========================================================================
+   Inspiration Features (Inspos 1, 2, 3) + Android / Mobile Consistency
+   ========================================================================== */
+
+/* ---- Inspo 1: Waveform Scrubber Bars ---- */
+.scrubber-waveform {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+  height: 15px;
+  pointer-events: none;
+  padding: 0 2px;
+}
+
+body.view-player .scrubber-waveform {
+  display: flex;
+}
+
+body.view-player .now-playing-island {
+  padding-bottom: 6px;
+}
+
+body.view-player .scrubber {
+  height: 18px;
+  display: flex;
+  align-items: center;
+}
+
+body.view-player .scrubber-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 2px;
+  background: transparent;
+}
+
+body.view-player .scrubber-buffered,
+body.view-player .scrubber-fill {
+  opacity: 0;
+}
+
+body.view-player .scrubber-thumb {
+  width: 3px;
+  height: 15px;
+  border-radius: 3px;
+  background: #ffffff !important;
+  box-shadow: 0 0 10px rgba(var(--accent-rgb, 255, 255, 255), 0.72) !important;
+}
+
+/* Light Paper Theme Contrast Fixes (Taste Tuner chips & buttons) */
+:root[data-theme="paper"] .taste-chip {
+  color: #18181b;
+  background: rgba(9, 9, 11, 0.06);
+  border-color: rgba(9, 9, 11, 0.14);
+}
+
+:root[data-theme="paper"] .taste-chip:hover {
+  background: rgba(9, 9, 11, 0.12);
+  color: #09090b;
+}
+
+:root[data-theme="paper"] .taste-chip.is-selected {
+  background: #09090b;
+  color: #ffffff;
+  border-color: #09090b;
+}
+
+:root[data-theme="paper"] .taste-tuner-title {
+  color: #09090b;
+}
+
+:root[data-theme="paper"] .taste-tuner-sub {
+  color: #3f3f46;
+}
+
+.wf-bar {
+  flex: 1;
+  min-width: 2px;
+  max-width: 3.5px;
+  height: calc(var(--h, 0.4) * 100%);
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.24);
+  transition: background 180ms ease;
+}
+
+.wf-bar.is-played {
+  background: var(--accent-color, #ffffff);
+}
+
+/* ---- Subtle Bass-Reactive Cover Breathe on Fullscreen ---- */
+body.view-player.is-playing:not(.opt-cd-spin) .cf-card.is-active:not(.is-flipping) .cf-card-art {
+  transform: scale(var(--bass-pulse, 1));
+  transition: transform 90ms linear;
+}
+
+/* ---- Inspo 1: Fullscreen Horizontal "Up Next" Artwork Strip ---- */
+.stage-upnext-strip {
+  position: absolute;
+  left: 50%;
+  bottom: 118px;
+  transform: translate3d(-50%, 0, 0);
+  width: min(680px, calc(100vw - 48px));
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: auto;
+  transition: opacity 420ms var(--ease-fluid), transform 460ms var(--ease-fluid);
+}
+
+body.view-home .stage-upnext-strip,
+body.view-player.lyrics-open .stage-upnext-strip,
+body.view-player.queue-open .stage-upnext-strip,
+body.view-player.is-idle-focus .stage-upnext-strip {
+  opacity: 0;
+  transform: translate3d(-50%, 10px, 0);
+  pointer-events: none;
+}
+
+.stage-upnext-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.62);
+  font-weight: 560;
+}
+
+.stage-upnext-rail {
+  padding: 7px 9px;
+  border-radius: 20px;
+  background: rgba(14, 14, 20, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.34);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.stage-upnext-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.stage-upnext-thumbs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: max-content;
+  margin: 0 auto;
+}
+
+.stage-upnext-thumb {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1.5px solid transparent;
+  opacity: 0.62;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  transition: transform 220ms var(--ease-fluid), opacity 200ms ease, border-color 200ms ease;
+}
+
+.stage-upnext-thumb.is-past {
+  opacity: 0.36;
+}
+
+.stage-upnext-thumb:hover {
+  opacity: 0.94;
+  transform: translateY(-2px) scale(1.06);
+}
+
+.stage-upnext-thumb.is-active {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  opacity: 1;
+  border-color: var(--accent-color, #ffffff);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb, 255, 255, 255), 0.28), 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.stage-upnext-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Clickable Remaining Time Toggle */
+#scrubber-total {
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+
+#scrubber-total:hover {
+  color: var(--fg);
+}
+
+/* ---- Inspo 2: Vinyl Record Crate Stack View ---- */
+.crate-stack {
+  display: flex;
+  flex-direction: column;
+  max-width: 560px;
+  margin: 8px auto 32px;
+  padding: 8px 4px 110px;
+}
+
+.crate-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 156px;
+  padding: 20px 22px;
+  margin-top: -28px;
+  border-radius: 26px;
+  background: linear-gradient(
+    135deg,
+    rgb(var(--crate-rgb, 74, 84, 118)) 0%,
+    rgba(12, 12, 18, 0.94) 115%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 -6px 24px rgba(0, 0, 0, 0.28),
+    0 18px 40px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  cursor: pointer;
+  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 260ms ease;
+}
+
+.crate-card:first-child {
+  margin-top: 0;
+}
+
+.crate-card:hover,
+.crate-card:focus-visible {
+  transform: translateY(-14px) scale(1.015);
+  box-shadow:
+    0 26px 52px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  z-index: 60 !important;
+}
+
+.crate-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.crate-title {
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.028em;
+  line-height: 1.12;
+  color: #ffffff;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.crate-artist {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.crate-year {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.68);
+  font-variant-numeric: tabular-nums;
+}
+
+.crate-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.crate-pill {
+  font-size: 9.5px;
+  font-weight: 740;
+  letter-spacing: 0.08em;
+  padding: 4px 9px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.crate-art-wrap {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 18px;
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.crate-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.crate-play-btn {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: rgba(12, 12, 16, 0.72);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  opacity: 0;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.crate-play-btn svg {
+  width: 13px;
+  height: 13px;
+  margin-left: 1px;
+}
+
+.crate-card:hover .crate-play-btn,
+.crate-card:focus-within .crate-play-btn {
+  opacity: 1;
+}
+
+.crate-rm-btn {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(0, 0, 0, 0.34);
+  opacity: 0;
+  transition: opacity 160ms ease, background 160ms ease;
+}
+
+.crate-card:hover .crate-rm-btn,
+.crate-card:focus-within .crate-rm-btn {
+  opacity: 1;
+}
+
+.album-view-seg {
+  margin-left: auto;
+}
+
+/* ---- Inspo 3: Elevated Android / Mobile Rounded Liquid Glass Consistency ---- */
+@media (max-width: 760px) {
+  body.view-player:not(.is-tv) .stage-upnext-strip {
+    bottom: calc(var(--safe-bottom) + 256px);
+    width: calc(100vw - 24px);
+  }
+
+  body.view-player:not(.is-tv) .scrubber-thumb {
+    width: 3px !important;
+    height: 15px !important;
+    transform: translate(-50%, -50%) !important;
+    border-radius: 3px !important;
+  }
+
+  body.view-home .playlist-card-play {
+    background: rgba(12, 12, 18, 0.72);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.26);
+  }
+
+  body.view-player:not(.is-tv) .stage-upnext-head {
+    display: none;
+  }
+
+  body.view-player:not(.is-tv) .stage-upnext-rail {
+    border-radius: 18px;
+    padding: 6px 7px;
+  }
+
+  body.view-player:not(.is-tv) .stage-upnext-thumb {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+  }
+
+  body.view-player:not(.is-tv) .stage-upnext-thumb.is-active {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+  }
+
+  body.view-player:not(.is-tv) .carousel-viewport {
+    bottom: calc(var(--safe-bottom) + 300px);
+  }
+
+  body.view-player:not(.is-tv) .player-dock {
+    border-radius: 30px;
+    background: linear-gradient(
+      180deg,
+      rgba(22, 22, 28, 0.78) 0%,
+      rgba(10, 10, 14, 0.9) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  }
+
+  body.view-player:not(.is-tv) #btn-play {
+    background: var(--accent-color, #ffffff);
+    color: var(--accent-fg, #09090d);
+    border: none;
+    box-shadow: 0 8px 24px rgba(var(--accent-rgb, 255, 255, 255), 0.36);
+  }
+
+  body.view-player:not(.is-tv) .scrubber-time {
+    display: inline-block;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.68);
+  }
+
+  .crate-card {
+    min-height: 138px;
+    padding: 16px 18px;
+    border-radius: 24px;
+    margin-top: -22px;
+  }
+
+  .crate-art-wrap {
+    width: 96px;
+    height: 96px;
+    border-radius: 16px;
+  }
+
+  .crate-title {
+    font-size: 18px;
+  }
+
+  /* Match Mac rounded radii on mobile Home/Search/Settings */
+  body.view-home .home-track-row,
+  body.view-home .playlist-card,
+  body.view-home .search-genre-card,
+  body.view-home .settings-card {
+    border-radius: 20px;
+  }
+
+  body.view-home .playlist-card-art-wrap {
+    border-radius: 16px;
+  }
+
+  body.view-home .player-dock {
+    border-radius: 26px;
+  }
 }

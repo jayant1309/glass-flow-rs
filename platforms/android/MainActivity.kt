@@ -102,6 +102,21 @@ class MainActivity : TauriActivity() {
         super.onResume()
         refreshRootInsets()
         injectSafeInsets()
+        // Wake Glass Connect LAN discovery immediately when returning to the app on Android/Fire TV
+        Thread {
+            try {
+                val url = java.net.URL("http://127.0.0.1:17420/api/connect/scan")
+                val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 1500
+                    readTimeout = 3000
+                }
+                conn.responseCode
+                conn.disconnect()
+            } catch (_: Throwable) {
+                // Non-fatal if embedded server is still starting
+            }
+        }.start()
     }
 
     override fun onDestroy() {

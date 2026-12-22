@@ -46,6 +46,9 @@ jobs:
           if [ -n "$APP" ]; then
             curl -L --fail -o "$APP/Contents/MacOS/yt-dlp" "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
             chmod +x "$APP/Contents/MacOS/yt-dlp"
+            codesign --force --sign - "$APP/Contents/MacOS/yt-dlp"
+            codesign --force --deep --sign - "$APP"
+            codesign --verify --deep --strict "$APP"
             mkdir -p dist-release
             ditto -c -k --sequesterRsrc --keepParent "$APP" "dist-release/Glass-Flow-macOS-arm64.zip"
             DMG=$(ls target/release/bundle/dmg/*.dmg src-tauri/target/release/bundle/dmg/*.dmg 2>/dev/null | head -n1 || true)

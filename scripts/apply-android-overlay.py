@@ -36,10 +36,13 @@ def patch_manifest(manifest_path: Path) -> None:
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.POST_NOTIFICATIONS",
+        "android.permission.NEARBY_WIFI_DEVICES",
     ):
         if perm not in existing_perms:
             el = ET.Element("uses-permission")
             el.set(a("name"), perm)
+            if perm == "android.permission.NEARBY_WIFI_DEVICES":
+                el.set(a("usesPermissionFlags"), "neverForLocation")
             root.insert(0, el)
 
     existing_features = {

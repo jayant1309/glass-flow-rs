@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Glass Flow — Music Player</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Crect width='24' height='24' rx='6' fill='%2309090d'/%3E%3Crect x='4' y='4' width='7' height='7' rx='1.8'/%3E%3Ccircle cx='16.5' cy='7.5' r='3.5' opacity='.85'/%3E%3Crect x='13' y='13' width='7' height='7' rx='1.8' opacity='.55'/%3E%3Ccircle cx='7.5' cy='16.5' r='3.5' opacity='.35'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body class="view-home">
@@ -1314,6 +1315,17 @@
     <section id="carousel-viewport" class="carousel-viewport" aria-label="Cover flow carousel" tabindex="0">
       <div id="carousel-stage" class="carousel-stage"></div>
     </section>
+
+    <!-- Inspo 1: Fullscreen Horizontal "Up Next" Thumbnail Strip -->
+    <div id="stage-upnext-strip" class="stage-upnext-strip" hidden aria-label="Up Next quick strip">
+      <div class="stage-upnext-head">
+        <span class="stage-upnext-label">Up next</span>
+        <span class="stage-upnext-meta"></span>
+      </div>
+      <div class="stage-upnext-rail">
+        <div class="stage-upnext-thumbs"></div>
+      </div>
+    </div>
   </main>
 
   <!-- Unified Time-Synced & Karaoke Lyrics (Right-Side Sliding Glass Drawer on Home ↔ Split Column on Now Playing) -->
@@ -1654,18 +1666,19 @@
           </div>
         </div>
 
-        <!-- Integrated Bottom Edge Scrubber + Tabular Timestamps -->
+        <!-- Integrated Bottom Edge Scrubber + Waveform + Tabular Timestamps -->
         <div class="scrubber-row">
           <span id="scrubber-elapsed" class="scrubber-time">0:00</span>
           <div id="scrubber" class="scrubber" role="slider" aria-label="Seek audio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
             <div id="scrubber-tooltip" class="scrubber-tooltip" aria-hidden="true">0:00 / 0:00</div>
+            <div id="scrubber-waveform" class="scrubber-waveform" aria-hidden="true"></div>
             <div class="scrubber-track">
               <div id="scrubber-buffered" class="scrubber-buffered"></div>
               <div id="scrubber-fill" class="scrubber-fill"></div>
               <div id="scrubber-thumb" class="scrubber-thumb"></div>
             </div>
           </div>
-          <span id="scrubber-total" class="scrubber-time">0:00</span>
+          <span id="scrubber-total" class="scrubber-time" role="button" tabindex="0" title="Click to toggle remaining time">0:00</span>
         </div>
       </div>
 

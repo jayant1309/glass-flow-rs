@@ -47,6 +47,12 @@ import { initMonochromeShell } from "./monochrome.js";
 import { initNowPlayingRail } from "./nowPlayingRail.js";
 import { initFluidScrolling } from "./smoothScroll.js";
 import {
+  renderCrateStack,
+  renderStageUpNextStrip,
+  renderWaveformBars,
+  syncWaveformProgress,
+} from "./inspoFeatures.js";
+import {
   applyDetailHeaderTint,
   bindDetailHeaderScroll,
   clearDetailHeaderTint,
@@ -265,6 +271,8 @@ const dom = {
   scrubberTooltip: document.getElementById("scrubber-tooltip"),
   scrubberElapsed: document.getElementById("scrubber-elapsed"),
   scrubberTotal: document.getElementById("scrubber-total"),
+  scrubberWaveform: document.getElementById("scrubber-waveform"),
+  stageUpNextStrip: document.getElementById("stage-upnext-strip"),
   visualizerCanvas: document.getElementById("visualizer-canvas"),
 
   btnLike: document.getElementById("btn-like"),
@@ -780,6 +788,7 @@ function updateDockTrack(track) {
   updateDockQualityBadge(track);
   updateLikeButton(track);
   updateScrubberVisual(0, 0, track.duration || 0);
+  renderWaveformBars(dom.scrubberWaveform, track, 48);
   nowPlayingRail?.setTrack(track, document.body.classList.contains("is-playing"));
 }
 
@@ -2233,6 +2242,7 @@ function renderQueueDrawer() {
   if (!state.queue.length) {
     dom.queueList.innerHTML = `<div class="queue-empty">Your queue is empty.<br/>Pick a track from Home or Search.</div>`;
     nowPlayingRail?.renderQueue(state.queue, state.activeIndex, state.queueMode, state.radioFetching, state.shuffle);
+    renderStageUpNextStrip(dom.stageUpNextStrip, [], -1);
     return;
   }
 
@@ -2247,6 +2257,10 @@ function renderQueueDrawer() {
   });
   dom.queueList.appendChild(frag);
   nowPlayingRail?.renderQueue(state.queue, state.activeIndex, state.queueMode, state.radioFetching, state.shuffle);
+  renderStageUpNextStrip(dom.stageUpNextStrip, state.queue, state.activeIndex, (idx) => {
+    if (state.remotePeer) dispatchRemoteCommand({ action: "playIndex", index: idx });
+    else playTrackAt(idx, true);
+  });
 }
 
 function createQueueRow(track, idx, isActive, draggable) {
@@ -2626,6 +2640,14 @@ function setVolume(vol) {
    Scrubber, On-Demand 60fps Visual Loop (Equalizer + Karaoke Sweep)
    ========================================================================== */
 
+let showRemainingTime = (() => {
+  try {
+    return localStorage.getItem("glass_show_remaining") === "1";
+  } catch {
+    return false;
+  }
+})();
+
 function updateScrubberVisual(frac, currentSec, durationSec) {
   const pct = Math.max(0, Math.min(100, frac * 100));
   dom.scrubberFill.style.width = `${pct.toFixed(2)}%`;
@@ -2633,7 +2655,14 @@ function updateScrubberVisual(frac, currentSec, durationSec) {
   dom.scrubber.setAttribute("aria-valuenow", String(Math.round(pct)));
   dom.scrubberTooltip.textContent = `${formatTime(currentSec)} / ${formatTime(durationSec)}`;
   if (dom.scrubberElapsed) dom.scrubberElapsed.textContent = formatTime(currentSec);
-  if (dom.scrubberTotal) dom.scrubberTotal.textContent = formatTime(durationSec);
+  if (dom.scrubberTotal) {
+    if (showRemainingTime && durationSec > 0) {
+      dom.scrubberTotal.textContent = `-${formatTime(Math.max(0, durationSec - currentSec))}`;
+    } else {
+      dom.scrubberTotal.textContent = formatTime(durationSec);
+    }
+  }
+  syncWaveformProgress(dom.scrubberWaveform, frac);
 }
 
 function bindScrubber() {
@@ -2649,6 +2678,20 @@ function bindScrubber() {
     dom.scrubberTooltip.style.left = `${Math.max(12, Math.min(88, frac * 100))}%`;
     dom.scrubberTooltip.textContent = `${formatTime(frac * dur)} / ${formatTime(dur)}`;
   };
+
+  dom.scrubberTotal?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    showRemainingTime = !showRemainingTime;
+    try {
+      localStorage.setItem("glass_show_remaining", showRemainingTime ? "1" : "0");
+    } catch {
+      // Ignore
+    }
+    const dur = audio.duration || getActiveTrack()?.duration || 0;
+    const cur = audio.currentTime || 0;
+    const frac = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
+    updateScrubberVisual(frac, cur, dur);
+  });
 
   dom.scrubber.addEventListener("pointermove", (e) => {
     updateTooltipHover(e.clientX);
@@ -2783,6 +2826,9 @@ function updateMiniEqBars(now) {
     eqSmooth[i] += (targets[i] - eqSmooth[i]) * rate;
     root.style.setProperty(`--eq-${i + 1}`, eqSmooth[i].toFixed(3));
   }
+  // Subtle GPU-only cover breath pulse synced to bass energy
+  const pulse = 1 + Math.max(0, eqSmooth[0] - 0.28) * 0.024;
+  root.style.setProperty("--bass-pulse", pulse.toFixed(4));
 }
 
 function ensureVisualLoop() {
@@ -3890,19 +3936,28 @@ function bindUIEvents() {
       if (isDesktopHome() && nowPlayingRail) {
         nowPlayingRail.focusLyrics();
       } else {
-        setLyricsOpen(!state.lyricsOpen);
+        const next = !state.lyricsOpen;
+        setLyricsOpen(next);
+        showToast(next ? "Lyrics On (L)" : "Lyrics Off");
       }
     } else if (e.key.toLowerCase() === "q") {
       e.preventDefault();
       if (isDesktopHome() && nowPlayingRail) {
         nowPlayingRail.focusQueue();
       } else {
-        setQueueOpen(!state.queueOpen);
+        const next = !state.queueOpen;
+        setQueueOpen(next);
+        showToast(next ? "Up Next Open (Q)" : "Up Next Closed");
       }
     } else if (e.key.toLowerCase() === "m") {
       e.preventDefault();
-      if (state.volume > 0) setVolume(0);
-      else setVolume(state.lastNonZeroVolume || 0.8);
+      if (state.volume > 0) {
+        setVolume(0);
+        showToast("Muted (M)");
+      } else {
+        setVolume(state.lastNonZeroVolume || 0.8);
+        showToast("Unmuted (M)");
+      }
     } else if (e.key.toLowerCase() === "h") {
       e.preventDefault();
       dom.btnLike.click();

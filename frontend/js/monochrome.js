@@ -25,6 +25,7 @@ import {
   primaryArtistName,
 } from "./discover.js";
 import { openConfirmModal, openPromptModal } from "./modal.js";
+import { renderCrateStack } from "./inspoFeatures.js";
 import {
   EQ_LABELS,
   EQ_PRESETS,
@@ -809,6 +810,52 @@ export function initMonochromeShell(ctx) {
           </div>`;
         return;
       }
+
+      // Inspo 2: Grid | Crate Stack view toggle (defaults to Crate on mobile for tactile vinyl deck)
+      const viewKey = "glass_album_view_mode";
+      let viewMode = "grid";
+      try {
+        viewMode = localStorage.getItem(viewKey) || (document.body.classList.contains("is-mobile") ? "crate" : "grid");
+      } catch {
+        // Ignore
+      }
+      const bar = document.createElement("div");
+      bar.className = "lib-tab-action-bar";
+      bar.innerHTML = `
+        <span class="lib-tab-count">${albums.length} saved album${albums.length === 1 ? "" : "s"}</span>
+        <div class="mono-seg-group album-view-seg" role="radiogroup" aria-label="Album layout">
+          <button type="button" class="mono-seg${viewMode === "grid" ? " is-active" : ""}" data-view="grid">Grid</button>
+          <button type="button" class="mono-seg${viewMode === "crate" ? " is-active" : ""}" data-view="crate">Crate</button>
+        </div>
+      `;
+      bar.querySelectorAll("[data-view]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          try {
+            localStorage.setItem(viewKey, btn.dataset.view);
+          } catch {
+            // Ignore
+          }
+          renderLibraryTabContent();
+        });
+      });
+      ui.libTabContent.appendChild(bar);
+
+      if (viewMode === "crate") {
+        ui.libTabContent.appendChild(
+          renderCrateStack(albums, {
+            onOpen: (a) => openDeezerAlbum(a),
+            onPlay: (a) => discover?.playAlbum?.(a),
+            onArtistClick: (art) => discover?.openArtistPage?.(art),
+            onRemove: (alb) => {
+              toggleSaveAlbum(alb);
+              renderLibraryTabContent();
+              ctx.showToast(`Removed "${alb.title}"`);
+            },
+          })
+        );
+        return;
+      }
+
       const grid = document.createElement("div");
       grid.className = "mono-album-grid";
       albums.forEach((alb) => {
