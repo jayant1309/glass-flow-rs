@@ -16,6 +16,7 @@ import {
   fetchExplore,
   formatTime,
 } from "./api.js";
+import { clearDetailHeaderTint, closeDetailOverlay } from "./artworkAccent.js";
 import {
   bindCardKeyboard,
   createAlbumCard,
@@ -267,10 +268,11 @@ export function initMonochromeShell(ctx) {
     });
   }
 
-  function closeAllDetails() {
+  function closeAllDetails({ immediate = false } = {}) {
     const pd = document.getElementById("playlist-detail");
-    if (pd) pd.hidden = true;
-    discover?.closeArtistDetail?.();
+    if (pd && !pd.hidden) closeDetailOverlay(pd, { immediate });
+    discover?.closeArtistDetail?.({ immediate });
+    clearDetailHeaderTint();
   }
 
   function restoreHistoryEntry(entry) {
@@ -413,7 +415,8 @@ export function initMonochromeShell(ctx) {
     if (navPos <= 0) {
       const pd = document.getElementById("playlist-detail");
       if (pd && !pd.hidden) {
-        pd.hidden = true;
+        closeDetailOverlay(pd);
+        clearDetailHeaderTint();
         return true;
       }
       if (discover?.isArtistDetailOpen?.()) {
@@ -668,7 +671,8 @@ export function initMonochromeShell(ctx) {
         if (!ok) return;
         deleteCustomPlaylist(pl.id);
         const pd = document.getElementById("playlist-detail");
-        if (pd) pd.hidden = true;
+        if (pd && !pd.hidden) closeDetailOverlay(pd);
+        clearDetailHeaderTint();
         renderSidebarPlaylists();
         renderLibrary();
         ctx.showToast(`Deleted "${pl.name}"`);
@@ -2095,9 +2099,14 @@ export function initMonochromeShell(ctx) {
     setHomeTab,
     goBackHistory,
     pushDetailHistory,
-    closePlaylistDetail: () => {
+    closePlaylistDetail: ({ immediate = false } = {}) => {
       const pd = document.getElementById("playlist-detail");
-      if (pd) pd.hidden = true;
+      if (pd && !pd.hidden) {
+        closeDetailOverlay(pd, { immediate });
+      }
+      if (!discover?.isArtistDetailOpen?.()) {
+        clearDetailHeaderTint();
+      }
     },
     closeCompetingRightDrawers: () => ctx.closeLyricsAndQueue?.(),
     openLocalPlaylistDetail: (pl, opts) => ctx.openPlaylistDetailObject(pl, opts),

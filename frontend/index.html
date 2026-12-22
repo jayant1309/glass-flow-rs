@@ -7,8 +7,13 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body class="view-home">
-  <!-- GPU-Light Dynamic Ambient Backdrop (Pure black until a song plays) -->
+  <!-- GPU-Light Dynamic Ambient Backdrop (Drifting aurora mesh when paused/idle -> Album art on play) -->
   <div class="ambient-canvas" aria-hidden="true">
+    <div class="ambient-aurora-mesh">
+      <span class="aurora-blob aurora-blob-1"></span>
+      <span class="aurora-blob aurora-blob-2"></span>
+      <span class="aurora-blob aurora-blob-3"></span>
+    </div>
     <div id="ambient-a" class="ambient-layer"></div>
     <div id="ambient-b" class="ambient-layer"></div>
     <div class="ambient-vignette"></div>
@@ -1552,7 +1557,10 @@
           </div>
 
           <div class="dock-meta">
-            <div id="dock-title" class="dock-title">Nothing Playing</div>
+            <div class="dock-title-row">
+              <div id="dock-title" class="dock-title">Nothing Playing</div>
+              <span id="dock-mini-eq" class="mini-eq is-dock" aria-hidden="true"><i></i><i></i><i></i></span>
+            </div>
             <div class="dock-subline">
               <div id="dock-artist" class="dock-artist">Pick a track from Home</div>
               <span id="dock-quality-badge" class="dock-quality-badge" hidden></span>

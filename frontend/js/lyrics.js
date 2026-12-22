@@ -344,8 +344,8 @@ export class LyricsView {
 
     let pos = this.scrollEl.scrollTop;
     this._lastScrollTime = performance.now();
-    const stiffness = 62;
-    const damping = 15.8;
+    const stiffness = 36;
+    const damping = 12.2;
 
     const tick = (now) => {
       const dt = Math.min(0.032, Math.max(0.001, (now - this._lastScrollTime) / 1000));

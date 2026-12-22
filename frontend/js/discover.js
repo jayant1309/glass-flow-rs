@@ -18,6 +18,14 @@ import {
   searchAll,
 } from "./api.js";
 import {
+  applyDetailHeaderTint,
+  bindDetailHeaderScroll,
+  clearDetailHeaderTint,
+  closeDetailOverlay,
+  openDetailOverlay,
+  setDetailHeaderScrollProgress,
+} from "./artworkAccent.js";
+import {
   clearRecentSearches,
   getRecentSearches,
   isAlbumSaved,
@@ -1183,9 +1191,14 @@ export function initDiscoverModule(ctx) {
     artistAbort = new AbortController();
     const seq = ++artistSeq;
 
-    ctx.closePlaylistDetail();
-    if (ui.artistDetail) ui.artistDetail.hidden = false;
+    ctx.closePlaylistDetail({ immediate: true });
+    if (ui.artistDetail) {
+      openDetailOverlay(ui.artistDetail);
+      bindDetailHeaderScroll(ui.artistDetailScroll);
+    }
     if (ui.artistDetailScroll) ui.artistDetailScroll.scrollTop = 0;
+    setDetailHeaderScrollProgress(0);
+    applyDetailHeaderTint(picture, ui.artistDetail);
 
     if (recordHistory) {
       ctx.pushDetailHistory({ type: "artist", ref: { id, name: cleanName, picture } });
@@ -1231,6 +1244,7 @@ export function initDiscoverModule(ctx) {
         const bg = (detail.banner || heroImg).replace(/"/g, '\\"');
         ui.artistHeroBackdrop.style.backgroundImage = `url("${bg}")`;
       }
+      applyDetailHeaderTint(detail.banner || heroImg, ui.artistDetail);
 
       syncArtistFollowBtn();
       renderArtistPopular();
@@ -1254,12 +1268,18 @@ export function initDiscoverModule(ctx) {
     }
   }
 
-  function closeArtistDetail() {
+  function closeArtistDetail({ immediate = false } = {}) {
     if (artistAbort) {
       artistAbort.abort();
       artistAbort = null;
     }
-    if (ui.artistDetail) ui.artistDetail.hidden = true;
+    if (ui.artistDetail && !ui.artistDetail.hidden) {
+      closeDetailOverlay(ui.artistDetail, { immediate });
+      const pd = document.getElementById("playlist-detail");
+      if (!pd || pd.hidden || pd.classList.contains("is-closing")) {
+        clearDetailHeaderTint();
+      }
+    }
   }
 
   ui.btnArtistBack?.addEventListener("click", () => {

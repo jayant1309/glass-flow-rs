@@ -9426,5 +9426,634 @@ body.page-search:not(.is-mobile):not(.is-tv) .top-bar .search-wrapper {
   object-fit: cover;
   pointer-events: none;
   transform-origin: top left;
-  will-change: transform, border-radius, box-shadow;
+  will-change: transform, border-radius, opacity, box-shadow;
+}
+
+/* ==========================================================================
+   Polish Pass: Header Click Fix, Dynamic Artwork Accent, Aurora Mesh,
+   Live Mini EQ, Detail Header Glow, Smooth Overlays, Slower Lyrics,
+   Contrast Safety & Cohesive Rounded Home Surfaces
+   ========================================================================== */
+
+/* ---- A. Fix Click Pass-Through on Desktop Top Bar (button right of search bar!) ---- */
+body:not(.is-mobile):not(.is-tv) .top-bar {
+  pointer-events: auto !important;
+}
+
+body:not(.is-mobile):not(.is-tv) .header-history,
+body:not(.is-mobile):not(.is-tv) .header-actions,
+body:not(.is-mobile):not(.is-tv) .header-chip-btn,
+body:not(.is-mobile):not(.is-tv) .np-rail-toggle-btn {
+  pointer-events: auto !important;
+  position: relative;
+  z-index: 5;
+}
+
+/* ---- B. Slower, Seamless Home <-> Fullscreen Transitions (Zero Jitter) ---- */
+.app-shell {
+  transition: opacity 560ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity;
+}
+
+.home-view {
+  transition:
+    opacity 560ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 620ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+body.view-player .home-view {
+  opacity: 0;
+  transform: scale(0.985);
+}
+
+.stage {
+  transform: scale(0.985);
+  transition:
+    opacity 620ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 660ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Keep stage un-scaled while flying cover measures/lands on exact card rect */
+body.is-cover-flight .stage {
+  transform: scale(1) !important;
+  transition: opacity 580ms cubic-bezier(0.16, 1, 0.3, 1) !important;
+}
+
+body:not(.is-mobile):not(.is-tv) .player-dock {
+  transition:
+    left 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 520ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-radius 480ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 480ms ease;
+}
+
+/* ---- C. Slower, Calmer Now Playing Lyric Animations ---- */
+.lyric-line {
+  transition:
+    opacity 840ms cubic-bezier(0.19, 1, 0.22, 1),
+    transform 880ms cubic-bezier(0.19, 1, 0.22, 1),
+    text-shadow 780ms ease;
+}
+
+.np-lyric-line {
+  transition:
+    opacity 680ms cubic-bezier(0.19, 1, 0.22, 1),
+    transform 740ms cubic-bezier(0.19, 1, 0.22, 1),
+    filter 620ms ease;
+}
+
+.np-preview-stage .np-preview-line {
+  transition:
+    transform 740ms cubic-bezier(0.19, 1, 0.22, 1),
+    opacity 620ms cubic-bezier(0.19, 1, 0.22, 1),
+    filter 560ms ease,
+    color 380ms ease;
+}
+
+/* ---- D. Idea 1: Dynamic Artwork Accent (Play Pill, Scrubber, Sidebar, Toggle) ---- */
+:root {
+  --accent-color: #ffffff;
+  --accent-rgb: 255, 255, 255;
+  --accent-soft: rgba(255, 255, 255, 0.14);
+  --accent-border: rgba(255, 255, 255, 0.24);
+  --accent-fg: #09090d;
+  --eq-1: 0.24;
+  --eq-2: 0.32;
+  --eq-3: 0.22;
+}
+
+:root[data-theme="paper"] {
+  --accent-color: #09090b;
+  --accent-rgb: 9, 9, 11;
+  --accent-soft: rgba(9, 9, 11, 0.08);
+  --accent-border: rgba(9, 9, 11, 0.18);
+  --accent-fg: #ffffff;
+}
+
+body.has-artwork-accent.view-home:not(.is-mobile):not(.is-tv) .dock-btn-play,
+body.has-artwork-accent .dock-btn-play {
+  background: var(--accent-color);
+  color: var(--accent-fg);
+  box-shadow:
+    0 6px 20px rgba(var(--accent-rgb), 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  transition: background 560ms ease, color 420ms ease, box-shadow 560ms ease, transform 180ms ease;
+}
+
+body.has-artwork-accent.view-home:not(.is-mobile):not(.is-tv) .scrubber-fill,
+body.has-artwork-accent.view-home:not(.is-mobile):not(.is-tv) .scrubber-thumb,
+body.has-artwork-accent .scrubber-fill,
+body.has-artwork-accent .scrubber-thumb {
+  background: var(--accent-color);
+  box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.48);
+  transition: background 560ms ease, box-shadow 560ms ease;
+}
+
+body.has-artwork-accent:not(.is-mobile):not(.is-tv) .sidebar-item.is-active {
+  background: linear-gradient(
+    90deg,
+    rgba(var(--accent-rgb), 0.22) 0%,
+    rgba(var(--accent-rgb), 0.09) 100%
+  );
+  border-color: rgba(var(--accent-rgb), 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 18px rgba(var(--accent-rgb), 0.12);
+  transition: background 560ms ease, border-color 560ms ease, color 320ms ease;
+}
+
+body.has-artwork-accent:not(.is-mobile):not(.is-tv) .sidebar-item.is-active svg {
+  color: var(--accent-color);
+  transition: color 520ms ease;
+}
+
+body.has-artwork-accent .np-rail-toggle-btn.is-active {
+  background: rgba(var(--accent-rgb), 0.2);
+  border-color: rgba(var(--accent-rgb), 0.4);
+  color: var(--accent-color);
+}
+
+/* ---- E. Idea 3: Slow Drifting Aurora Mesh Behind Home Glass When Paused/Idle ---- */
+.ambient-aurora-mesh {
+  position: absolute;
+  inset: -12%;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 1100ms var(--ease-fluid);
+  contain: strict;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv).is-paused .ambient-aurora-mesh,
+body.view-home:not(.is-mobile):not(.is-tv):not(.has-played-session) .ambient-aurora-mesh {
+  opacity: 0.92;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv).is-playing .ambient-aurora-mesh {
+  opacity: 0.18;
+}
+
+body.opt-disable-blur .ambient-aurora-mesh {
+  display: none !important;
+}
+
+.aurora-blob {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+
+.aurora-blob-1 {
+  width: 62vw;
+  height: 62vw;
+  max-width: 780px;
+  max-height: 780px;
+  top: -18%;
+  left: -8%;
+  background: radial-gradient(circle, rgba(96, 128, 255, 0.28) 0%, transparent 66%);
+  animation: auroraDriftA 30s ease-in-out infinite alternate;
+}
+
+.aurora-blob-2 {
+  width: 56vw;
+  height: 56vw;
+  max-width: 700px;
+  max-height: 700px;
+  bottom: -22%;
+  right: -6%;
+  background: radial-gradient(circle, rgba(214, 98, 178, 0.24) 0%, transparent 68%);
+  animation: auroraDriftB 36s ease-in-out infinite alternate;
+}
+
+.aurora-blob-3 {
+  width: 48vw;
+  height: 48vw;
+  max-width: 620px;
+  max-height: 620px;
+  top: 22%;
+  left: 34%;
+  background: radial-gradient(circle, rgba(64, 200, 196, 0.18) 0%, transparent 68%);
+  animation: auroraDriftC 42s ease-in-out infinite alternate;
+}
+
+body.has-artwork-accent .aurora-blob-1 {
+  background: radial-gradient(circle, rgba(var(--accent-rgb), 0.3) 0%, transparent 66%);
+}
+
+:root[data-theme="paper"] .aurora-blob-1 {
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.2) 0%, transparent 68%);
+}
+
+:root[data-theme="paper"] .aurora-blob-2 {
+  background: radial-gradient(circle, rgba(244, 114, 182, 0.18) 0%, transparent 68%);
+}
+
+:root[data-theme="paper"] .aurora-blob-3 {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.18) 0%, transparent 68%);
+}
+
+@keyframes auroraDriftA {
+  0% { transform: translate3d(0%, 0%, 0) scale(1); }
+  50% { transform: translate3d(14%, 10%, 0) scale(1.08); }
+  100% { transform: translate3d(6%, 22%, 0) scale(0.96); }
+}
+
+@keyframes auroraDriftB {
+  0% { transform: translate3d(0%, 0%, 0) scale(1.02); }
+  50% { transform: translate3d(-16%, -12%, 0) scale(0.94); }
+  100% { transform: translate3d(-8%, -20%, 0) scale(1.1); }
+}
+
+@keyframes auroraDriftC {
+  0% { transform: translate3d(0%, 0%, 0) scale(0.96); }
+  50% { transform: translate3d(-12%, 14%, 0) scale(1.08); }
+  100% { transform: translate3d(12%, -10%, 0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-blob {
+    animation: none !important;
+  }
+}
+
+/* ---- F. Idea 4: Crisp 3-Bar Audio-Reactive Mini Equalizer (Dock + Queue) ---- */
+.dock-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dock-title-row .dock-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  height: 12px;
+  width: 12px;
+  flex-shrink: 0;
+}
+
+.mini-eq i {
+  display: block;
+  width: 2.5px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent-color, var(--fg));
+  transform-origin: bottom center;
+  transform: scaleY(0.22);
+  will-change: transform;
+  transition: background 480ms ease;
+}
+
+.mini-eq.is-dock {
+  opacity: 0;
+  transition: opacity 260ms ease;
+}
+
+body.is-playing .mini-eq.is-dock {
+  opacity: 0.95;
+}
+
+body.is-playing .mini-eq i:nth-child(1) {
+  transform: scaleY(var(--eq-1, 0.35));
+}
+
+body.is-playing .mini-eq i:nth-child(2) {
+  transform: scaleY(var(--eq-2, 0.55));
+}
+
+body.is-playing .mini-eq i:nth-child(3) {
+  transform: scaleY(var(--eq-3, 0.3));
+}
+
+.np-queue-art-wrap,
+.queue-item-art-wrap {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--bg-elevated);
+}
+
+.queue-item-art-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+
+.np-queue-art-wrap .np-queue-art,
+.queue-item-art-wrap .queue-item-art {
+  width: 100%;
+  height: 100%;
+  border-radius: 0 !important;
+  object-fit: cover;
+  display: block;
+}
+
+.mini-eq.is-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  align-items: flex-end;
+  background: rgba(6, 6, 10, 0.52);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.mini-eq.is-overlay i {
+  background: var(--accent-color, #ffffff);
+  box-shadow: 0 0 6px rgba(var(--accent-rgb), 0.55);
+}
+
+/* ---- G. Idea 5: Artwork-Tinted Sticky Top Bar Glow on Album/Artist Scroll ---- */
+body.view-home:not(.is-mobile):not(.is-tv).detail-tint-active .top-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(var(--detail-tint-rgb, 120, 120, 140), calc(var(--detail-scroll-p, 0) * 0.44)) 0%,
+    rgba(var(--detail-tint-rgb, 120, 120, 140), calc(var(--detail-scroll-p, 0) * 0.2)) 100%
+  );
+  border-bottom: 1px solid rgba(var(--detail-tint-rgb, 255, 255, 255), calc(var(--detail-scroll-p, 0) * 0.36));
+  transition: background 420ms ease, opacity 320ms ease;
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv).detail-tint-active .top-bar::before {
+  background: linear-gradient(
+    180deg,
+    rgba(var(--detail-tint-rgb, 120, 120, 140), calc(var(--detail-scroll-p, 0) * 0.22)) 0%,
+    rgba(var(--detail-tint-rgb, 120, 120, 140), calc(var(--detail-scroll-p, 0) * 0.08)) 100%
+  );
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) .top-bar > * {
+  position: relative;
+  z-index: 2;
+}
+
+/* Extend wash higher behind sticky top bar on Album & Artist detail views */
+.am-ambient-wash {
+  top: -80px;
+  height: 460px;
+  opacity: 0.3;
+  transition: transform 620ms cubic-bezier(0.16, 1, 0.3, 1), opacity 520ms ease;
+}
+
+/* ---- H. Idea 6: Smooth Scale-Fade Artist / Album Overlay Transition ---- */
+.playlist-detail {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0) scale(0.985);
+  transition:
+    opacity 360ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 440ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+.playlist-detail.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.playlist-detail.is-closing {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.985);
+  pointer-events: none;
+  transition:
+    opacity 220ms ease,
+    transform 240ms ease;
+}
+
+.playlist-detail .pd-cover,
+.playlist-detail .am-artist-portrait-wrap {
+  transform: translate3d(0, 10px, 0) scale(0.92);
+  opacity: 0;
+  transition:
+    transform 520ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 420ms ease;
+  will-change: transform, opacity;
+}
+
+.playlist-detail.is-open .pd-cover,
+.playlist-detail.is-open .am-artist-portrait-wrap {
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+}
+
+.playlist-detail .am-ambient-wash {
+  transform: scale(1.06);
+  opacity: 0;
+}
+
+.playlist-detail.is-open .am-ambient-wash {
+  transform: scale(1);
+  opacity: 0.28;
+}
+
+:root[data-theme="paper"] .playlist-detail.is-open .am-ambient-wash {
+  opacity: 0.16;
+}
+
+/* ---- I. Readability & Adaptive Contrast Scrims (Fix Bright/Busy Artwork) ---- */
+.ambient-layer {
+  filter: blur(26px) saturate(1.5) brightness(0.56);
+}
+
+body.view-player .ambient-layer {
+  filter: blur(24px) saturate(1.6) brightness(0.58);
+}
+
+:root[data-theme="paper"] .ambient-layer {
+  filter: blur(26px) saturate(0.85) brightness(1.26);
+}
+
+.ambient-vignette {
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0.62) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.16) 24%, rgba(0, 0, 0, 0.16) 68%, rgba(0, 0, 0, 0.58) 100%);
+}
+
+:root[data-theme="paper"] .ambient-vignette {
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(246, 246, 250, 0.48) 0%, rgba(243, 243, 247, 0.78) 100%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(246, 246, 250, 0.42) 40%, rgba(243, 243, 247, 0.78) 100%);
+}
+
+/* Strengthen tinted glass backing so bright covers never drown text */
+body.view-home:not(.is-mobile):not(.is-tv) .sidebar,
+body.view-home:not(.is-mobile):not(.is-tv) .np-rail {
+  background: linear-gradient(
+    180deg,
+    rgba(12, 12, 18, 0.56) 0%,
+    rgba(10, 10, 16, 0.46) 52%,
+    rgba(12, 12, 18, 0.58) 100%
+  );
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) .top-bar {
+  background: linear-gradient(
+    180deg,
+    rgba(12, 12, 18, 0.62) 0%,
+    rgba(10, 10, 16, 0.48) 100%
+  );
+}
+
+/* Dark readability scrim inside right rail above ambient artwork */
+.np-rail::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(8, 8, 12, 0.28) 0%,
+    rgba(8, 8, 12, 0.46) 52%,
+    rgba(8, 8, 12, 0.66) 100%
+  );
+}
+
+:root[data-theme="paper"] .np-rail::before {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.58) 0%,
+    rgba(255, 255, 255, 0.72) 52%,
+    rgba(255, 255, 255, 0.86) 100%
+  );
+}
+
+.np-rail-ambient {
+  opacity: 0.16;
+  filter: blur(76px) saturate(1.35) brightness(0.75);
+}
+
+.np-rail.is-playing .np-rail-ambient {
+  opacity: 0.22;
+}
+
+/* Ensure contrast on Album/Artist hero headers and Top Picks footers over bright art */
+.am-album-hero::after,
+.am-artist-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(8, 8, 12, 0.18) 0%,
+    rgba(8, 8, 12, 0.42) 68%,
+    var(--bg) 100%
+  );
+}
+
+:root[data-theme="paper"] .am-album-hero::after,
+:root[data-theme="paper"] .am-artist-hero::after {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.35) 0%,
+    rgba(243, 243, 247, 0.72) 68%,
+    var(--bg) 100%
+  );
+}
+
+.am-album-hero .am-back-btn,
+.am-artist-hero .am-back-btn {
+  z-index: 6;
+}
+
+.pd-title,
+.am-artist-name {
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.32);
+}
+
+:root[data-theme="paper"] .pd-title,
+:root[data-theme="paper"] .am-artist-name {
+  text-shadow: none;
+}
+
+.am-pick-footer::after {
+  background: linear-gradient(180deg, rgba(10, 10, 15, 0.5) 0%, rgba(10, 10, 15, 0.82) 100%);
+}
+
+:root[data-theme="paper"] .am-pick-footer::after {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0.94) 100%);
+}
+
+.lyric-line {
+  text-shadow: 0 1px 16px rgba(0, 0, 0, 0.28);
+}
+
+/* ---- J. Rounded Home Page Elements Matching Fullscreen Display ---- */
+.am-pick-card,
+.am-latest-release,
+.settings-card,
+.taste-tuner {
+  border-radius: 24px;
+}
+
+.pd-cover,
+.np-cover-wrap,
+.np-cover {
+  border-radius: 22px;
+}
+
+.am-latest-cover,
+.mono-album-art-wrap,
+body:not(.is-mobile):not(.is-tv) .playlist-card-art-wrap,
+.mono-album-card.is-borderless,
+body:not(.is-mobile):not(.is-tv) .playlist-card {
+  border-radius: 18px;
+}
+
+.search-genre-card {
+  border-radius: 20px;
+}
+
+.am-row-art-wrap,
+.np-sticky-cover {
+  border-radius: 12px;
+}
+
+body:not(.is-mobile):not(.is-tv) .home-track-row.is-editorial,
+body:not(.is-mobile):not(.is-tv) .mono-track-row.is-am-compact,
+.home-track-row.is-album-track,
+.np-queue-row {
+  border-radius: 14px !important;
+}
+
+body:not(.is-mobile):not(.is-tv) .sidebar-item,
+body:not(.is-mobile):not(.is-tv) .sidebar-foot-item,
+.np-rail-toggle-btn,
+.np-icon-btn {
+  border-radius: 12px;
+}
+
+.np-rail-toggle-btn {
+  border-radius: 9999px;
+}
+
+.am-pick-play {
+  border-radius: 9999px;
+}
+
+.album-card-peek {
+  border-radius: 9999px;
 }

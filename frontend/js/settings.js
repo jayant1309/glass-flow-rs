@@ -3,6 +3,8 @@
  * and Local Custom Playlists (with JSON & M3U8 Import/Export).
  */
 
+import { reapplyArtworkAccentForTheme } from "./artworkAccent.js";
+
 const SETTINGS_KEY = "glass_settings_v1";
 const CUSTOM_PLAYLISTS_KEY = "glass_playlists_v1";
 const SAVED_ALBUMS_KEY = "glass_saved_albums_v1";
@@ -145,6 +147,7 @@ export function applySettingsToDom(s = currentSettings) {
   document.body.classList.toggle("opt-compact", Boolean(s.compactDensity));
   document.body.classList.toggle("opt-hide-quality", !s.showQualityBadges);
   document.body.classList.toggle("sidebar-collapsed", Boolean(s.sidebarCollapsed));
+  reapplyArtworkAccentForTheme();
 }
 
 /* ==========================================================================

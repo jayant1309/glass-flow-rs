@@ -546,7 +546,7 @@ export function initNowPlayingRail(ctx) {
       el.classList.remove("is-prev", "is-active", "is-upcoming", "is-next");
       el.classList.add(idx < centerIdx ? "is-leave-top" : "is-leave-bottom");
       el.dataset.lineIdx = "-9999";
-      setTimeout(() => el.remove(), 460);
+      setTimeout(() => el.remove(), 780);
     }
 
     if (isKaraoke && activeIdx >= 0) {
@@ -610,7 +610,7 @@ export function initNowPlayingRail(ctx) {
       const dt = Math.min(0.032, Math.max(0.001, (now - lastScrollTime) / 1000));
       lastScrollTime = now;
       const disp = pos - scrollTargetTop;
-      scrollVel += (-68 * disp - 16.5 * scrollVel) * dt;
+      scrollVel += (-34 * disp - 11.8 * scrollVel) * dt;
       pos += scrollVel * dt;
       if (Math.abs(disp) < 0.45 && Math.abs(scrollVel) < 0.45) {
         ui.lyricsFullScroll.scrollTop = scrollTargetTop;
@@ -732,12 +732,22 @@ export function initNowPlayingRail(ctx) {
         ctx.onReorderQueue?.(dragFromIdx, idx);
       });
 
+      const artWrap = document.createElement("div");
+      artWrap.className = "np-queue-art-wrap";
       const img = document.createElement("img");
       img.className = "np-queue-art";
       img.alt = "";
       img.loading = "lazy";
       img.referrerPolicy = "no-referrer";
       applyThumbWithFallback(img, tr.thumbnail, tr.thumbnailFallback);
+      artWrap.appendChild(img);
+      if (isAct) {
+        const eq = document.createElement("span");
+        eq.className = "mini-eq is-overlay";
+        eq.setAttribute("aria-hidden", "true");
+        eq.innerHTML = "<i></i><i></i><i></i>";
+        artWrap.appendChild(eq);
+      }
 
       const meta = document.createElement("div");
       meta.className = "np-queue-meta";
@@ -760,7 +770,7 @@ export function initNowPlayingRail(ctx) {
         ctx.onRemoveQueue?.(idx);
       });
 
-      row.appendChild(img);
+      row.appendChild(artWrap);
       row.appendChild(meta);
       row.appendChild(rm);
       row.addEventListener("click", () => ctx.onPlayIndex?.(idx));
@@ -777,7 +787,13 @@ export function initNowPlayingRail(ctx) {
   }
 
   /* ---- Events ---- */
-  ui.toggleBtn?.addEventListener("click", () => setOpen(!isOpen, { userInitiated: true }));
+  ui.toggleBtn?.addEventListener("click", () => {
+    if (document.body.classList.contains("peek-open")) {
+      setOpen(true, { userInitiated: true });
+    } else {
+      setOpen(!isOpen, { userInitiated: true });
+    }
+  });
   ui.btnClose?.addEventListener("click", () => setOpen(false, { userInitiated: true }));
   ui.btnFullscreen?.addEventListener("click", () => ctx.onOpenPlayer?.());
   ui.coverBtn?.addEventListener("click", () => {

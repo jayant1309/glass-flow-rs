@@ -46,6 +46,15 @@ import { AudioVisualizer } from "./visualizer.js";
 import { initMonochromeShell } from "./monochrome.js";
 import { initNowPlayingRail } from "./nowPlayingRail.js";
 import { initFluidScrolling } from "./smoothScroll.js";
+import {
+  applyDetailHeaderTint,
+  bindDetailHeaderScroll,
+  clearDetailHeaderTint,
+  closeDetailOverlay,
+  openDetailOverlay,
+  setDetailHeaderScrollProgress,
+  updateArtworkAccentFromUrl,
+} from "./artworkAccent.js";
 import { getSettings, isAlbumSaved, toggleSaveAlbum } from "./settings.js";
 import {
   addManualPeer,
@@ -527,23 +536,24 @@ function loadState() {
 let coverFlightCleanup = null;
 
 function getVisibleHomeCoverEl() {
+  // Never fly the rotating vinyl from the bottom dock — keep it strictly a vinyl only.
   const npCover = document.getElementById("np-cover");
   if (
     npCover &&
     !npCover.hidden &&
+    npCover.complete &&
+    npCover.naturalWidth > 0 &&
     document.body.classList.contains("np-rail-open") &&
     !document.body.classList.contains("peek-open")
   ) {
     const r = npCover.getBoundingClientRect();
     if (r.width >= 60 && r.height >= 60 && r.bottom > 40 && r.top < window.innerHeight - 40) {
-      return { el: npCover, rect: r, radius: 14 };
-    }
-  }
-  const dockArt = dom.dockArt;
-  if (dockArt && !dockArt.hidden) {
-    const r = dockArt.getBoundingClientRect();
-    if (r.width >= 20 && r.height >= 20) {
-      return { el: dockArt, rect: r, radius: Math.round(r.width / 2) };
+      return {
+        el: npCover,
+        rect: r,
+        radius: 22,
+        src: npCover.currentSrc || npCover.src || "",
+      };
     }
   }
   return null;
@@ -585,8 +595,9 @@ function setView(view) {
 
   closeSearch();
   if (changing && nextView === "player") {
-    // Capture source cover BEFORE hiding #app-shell
+    // Capture source rail cover BEFORE hiding #app-shell (null when only dock vinyl is visible)
     const preSrc = getVisibleHomeCoverEl();
+    if (preSrc) document.body.classList.add("is-cover-flight");
     state.view = nextView;
     document.body.classList.toggle("view-home", false);
     document.body.classList.toggle("view-player", true);
@@ -610,7 +621,11 @@ function setView(view) {
 
   let preFs = null;
   if (changing && nextView === "home") {
-    preFs = getFullscreenCoverTargetRect();
+    const canReturnToRail = Boolean(getVisibleHomeCoverEl());
+    if (canReturnToRail) {
+      preFs = getFullscreenCoverTargetRect();
+      document.body.classList.add("is-cover-flight");
+    }
   }
 
   state.view = nextView;
@@ -656,11 +671,15 @@ function animateCoverTransitionWithSource(sourceObj, toPlayer) {
     document.body.classList.contains("is-tv") ||
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
   ) {
+    document.body.classList.remove("is-cover-flight");
     return;
   }
   const active = getActiveTrack();
-  const srcUrl = active?.thumbnail || active?.thumbnailFallback || "";
-  if (!srcUrl) return;
+  const srcUrl = sourceObj.src || active?.thumbnail || active?.thumbnailFallback || "";
+  if (!srcUrl) {
+    document.body.classList.remove("is-cover-flight");
+    return;
+  }
 
   if (coverFlightCleanup) {
     coverFlightCleanup();
@@ -680,13 +699,17 @@ function animateCoverTransitionWithSource(sourceObj, toPlayer) {
     hideDestEl = carousel?.getActiveCardEl?.() || null;
   } else {
     const homeDst = getVisibleHomeCoverEl();
-    if (!homeDst) return;
+    if (!homeDst) {
+      document.body.classList.remove("is-cover-flight");
+      return;
+    }
     toRect = homeDst.rect;
     toRadius = homeDst.radius;
     hideDestEl = homeDst.el;
   }
 
   if (Math.abs(toRect.left - fromRect.left) < 4 && Math.abs(toRect.top - fromRect.top) < 4) {
+    document.body.classList.remove("is-cover-flight");
     return;
   }
 
@@ -712,47 +735,69 @@ function animateCoverTransitionWithSource(sourceObj, toPlayer) {
   const sy = toRect.height / Math.max(1, fromRect.height);
   const avgScale = Math.max(0.08, (sx + sy) / 2);
   const endRadius = toRadius / avgScale;
+  const duration = toPlayer ? 640 : 580;
 
   const anim = clone.animate(
     [
       {
         transform: "translate3d(0, 0, 0) scale(1, 1)",
         borderRadius: `${fromRadius}px`,
+        opacity: 1,
         boxShadow: toPlayer
-          ? "0 18px 44px rgba(0, 0, 0, 0.45)"
-          : "0 34px 86px rgba(0, 0, 0, 0.65)",
+          ? "0 18px 44px rgba(0, 0, 0, 0.44)"
+          : "0 34px 86px rgba(0, 0, 0, 0.62)",
       },
       {
         transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
         borderRadius: `${endRadius.toFixed(1)}px`,
+        opacity: 1,
         boxShadow: toPlayer
-          ? "0 34px 86px rgba(0, 0, 0, 0.65)"
-          : "0 18px 44px rgba(0, 0, 0, 0.45)",
+          ? "0 34px 86px rgba(0, 0, 0, 0.62)"
+          : "0 18px 44px rgba(0, 0, 0, 0.44)",
+        offset: 0.88,
+      },
+      {
+        transform: `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`,
+        borderRadius: `${endRadius.toFixed(1)}px`,
+        opacity: 0,
+        boxShadow: toPlayer
+          ? "0 34px 86px rgba(0, 0, 0, 0.62)"
+          : "0 18px 44px rgba(0, 0, 0, 0.44)",
       },
     ],
     {
-      duration: toPlayer ? 460 : 400,
-      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      duration,
+      easing: "cubic-bezier(0.16, 1, 0.3, 1)",
       fill: "forwards",
     }
   );
+
+  // Reveal the real destination cover gently right before the clone fades off
+  const revealTimer = setTimeout(() => {
+    if (hideDestEl) {
+      hideDestEl.style.transition = "opacity 160ms ease";
+      hideDestEl.style.opacity = "1";
+    }
+  }, Math.round(duration * 0.72));
 
   let cleaned = false;
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    clearTimeout(revealTimer);
     anim.cancel();
     clone.remove();
     if (hideDestEl) {
       hideDestEl.style.opacity = "";
       hideDestEl.style.transition = "";
     }
+    document.body.classList.remove("is-cover-flight");
     if (coverFlightCleanup === cleanup) coverFlightCleanup = null;
   };
   coverFlightCleanup = cleanup;
   anim.onfinish = cleanup;
   anim.oncancel = cleanup;
-  setTimeout(cleanup, 650);
+  setTimeout(cleanup, duration + 220);
 }
 
 function updatePlayerEmptyHint() {
@@ -768,6 +813,7 @@ function syncPlaybackVisualState(isPlaying, immediate = false) {
   visualizer.setState({ visible: state.view === "player", playing });
   nowPlayingRail?.setPlayState(playing);
   syncPlayingTrackRows();
+  if (playing) ensureVisualLoop();
 }
 
 function syncPlayingTrackRows() {
@@ -858,10 +904,14 @@ function resetAmbientToBlack() {
   document.body.classList.remove("has-played-session");
   dom.ambientA.classList.remove("is-visible");
   dom.ambientB.classList.remove("is-visible");
+  updateArtworkAccentFromUrl(null);
 }
 
 function updateAmbientBackdrop(thumbUrl, fallbackUrl) {
-  if (!thumbUrl && !fallbackUrl) return;
+  if (!thumbUrl && !fallbackUrl) {
+    updateArtworkAccentFromUrl(null);
+    return;
+  }
   if (state.hasPlayedSession) {
     document.body.classList.add("has-played-session");
   }
@@ -873,6 +923,7 @@ function updateAmbientBackdrop(thumbUrl, fallbackUrl) {
     nextEl.style.backgroundImage = `url("${url.replace(/"/g, '\\"')}")`;
     nextEl.classList.add("is-visible");
     prevEl.classList.remove("is-visible");
+    updateArtworkAccentFromUrl(url);
   };
 
   const preloader = new Image();
@@ -1743,9 +1794,11 @@ function renderTasteChips() {
 }
 
 function openLocalPlaylistDetail(pl, opts = {}) {
-  monochromeShell?.closeArtistDetail?.();
-  dom.playlistDetail.hidden = false;
+  monochromeShell?.closeArtistDetail?.({ immediate: true });
+  openDetailOverlay(dom.playlistDetail);
+  bindDetailHeaderScroll(dom.playlistDetailScroll);
   if (dom.playlistDetailScroll) dom.playlistDetailScroll.scrollTop = 0;
+  setDetailHeaderScrollProgress(0);
   state.activePlaylistDetail = pl;
 
   if (opts.recordHistory !== false && opts.albumMeta) {
@@ -1761,6 +1814,7 @@ function openLocalPlaylistDetail(pl, opts = {}) {
   if (dom.pdHeroBackdrop) {
     dom.pdHeroBackdrop.style.backgroundImage = pl.cover ? `url("${pl.cover.replace(/"/g, '\\"')}")` : "";
   }
+  applyDetailHeaderTint(pl.cover, dom.playlistDetail);
   if (dom.pdMoreSection) dom.pdMoreSection.hidden = true;
   if (dom.pdTracksHead) dom.pdTracksHead.hidden = !pl.tracks.length;
 
@@ -1991,9 +2045,12 @@ async function loadHomeFeed(silent = false) {
 }
 
 async function openPlaylistDetail(urlOrId, opts = {}) {
-  monochromeShell?.closeArtistDetail?.();
-  dom.playlistDetail.hidden = false;
+  monochromeShell?.closeArtistDetail?.({ immediate: true });
+  openDetailOverlay(dom.playlistDetail);
+  bindDetailHeaderScroll(dom.playlistDetailScroll);
   if (dom.playlistDetailScroll) dom.playlistDetailScroll.scrollTop = 0;
+  setDetailHeaderScrollProgress(0);
+  clearDetailHeaderTint();
   dom.pdCover.removeAttribute("src");
   if (dom.pdHeroBackdrop) dom.pdHeroBackdrop.style.backgroundImage = "";
   if (dom.pdMoreSection) dom.pdMoreSection.hidden = true;
@@ -2033,6 +2090,7 @@ async function openPlaylistDetail(urlOrId, opts = {}) {
     if (dom.pdHeroBackdrop) {
       dom.pdHeroBackdrop.style.backgroundImage = pl.cover ? `url("${pl.cover.replace(/"/g, '\\"')}")` : "";
     }
+    applyDetailHeaderTint(pl.cover, dom.playlistDetail);
     const kickerEl = document.getElementById("pd-kicker");
     if (kickerEl) {
       kickerEl.textContent = "Spotify Playlist";
@@ -2076,7 +2134,8 @@ async function openPlaylistDetail(urlOrId, opts = {}) {
       hydrateRemainingPlaylistArt(pl.id, unhydratedIds, imgBySpotifyId);
     }
   } catch (err) {
-    dom.playlistDetail.hidden = true;
+    closeDetailOverlay(dom.playlistDetail, { immediate: true });
+    clearDetailHeaderTint();
     showToast(err.message || "Could not open Spotify playlist");
   }
 }
@@ -2406,12 +2465,22 @@ function createQueueRow(track, idx, isActive, draggable) {
     });
   }
 
+  const artWrap = document.createElement("div");
+  artWrap.className = "queue-item-art-wrap";
   const img = document.createElement("img");
   img.className = "queue-item-art";
   img.alt = "";
   img.loading = "lazy";
   img.referrerPolicy = "no-referrer";
   applyThumbWithFallback(img, track.thumbnail, track.thumbnailFallback);
+  artWrap.appendChild(img);
+  if (isActive) {
+    const eq = document.createElement("span");
+    eq.className = "mini-eq is-overlay";
+    eq.setAttribute("aria-hidden", "true");
+    eq.innerHTML = "<i></i><i></i><i></i>";
+    artWrap.appendChild(eq);
+  }
 
   const meta = document.createElement("div");
   meta.className = "queue-item-meta";
@@ -2424,7 +2493,7 @@ function createQueueRow(track, idx, isActive, draggable) {
   meta.appendChild(titleEl);
   meta.appendChild(artistEl);
 
-  row.appendChild(img);
+  row.appendChild(artWrap);
   row.appendChild(meta);
 
   if (draggable) {
@@ -2845,16 +2914,66 @@ function bindVolumeSlider() {
   dom.volumeSlider.addEventListener("pointercancel", stopVol);
 }
 
+let eqSmooth = [0.22, 0.22, 0.22];
+let eqLastSampleAt = 0;
+
+function updateMiniEqBars(now) {
+  if (now - eqLastSampleAt < 38) return; // ~26fps super-light GPU CSS var update
+  eqLastSampleAt = now;
+  const root = document.documentElement;
+  const data = audio.getSpectrumBytes?.();
+  let t1 = 0.2;
+  let t2 = 0.2;
+  let t3 = 0.2;
+
+  if (data && data.length >= 48) {
+    let b = 0, m = 0, h = 0;
+    for (let i = 1; i < 6; i++) b += data[i];
+    for (let i = 8; i < 20; i++) m += data[i];
+    for (let i = 24; i < 48; i++) h += data[i];
+    const rb = b / (5 * 255);
+    const rm = m / (12 * 255);
+    const rh = h / (24 * 255);
+    if (rb + rm + rh > 0.04) {
+      t1 = Math.max(0.22, Math.min(1, rb * 1.18));
+      t2 = Math.max(0.22, Math.min(1, rm * 1.48));
+      t3 = Math.max(0.22, Math.min(1, rh * 1.85));
+    } else {
+      const s = now * 0.0052;
+      t1 = 0.34 + 0.48 * Math.abs(Math.sin(s * 0.92));
+      t2 = 0.36 + 0.56 * Math.abs(Math.sin(s * 1.27 + 1.1));
+      t3 = 0.28 + 0.44 * Math.abs(Math.sin(s * 1.63 + 2.4));
+    }
+  } else {
+    const s = now * 0.0052;
+    t1 = 0.34 + 0.48 * Math.abs(Math.sin(s * 0.92));
+    t2 = 0.36 + 0.56 * Math.abs(Math.sin(s * 1.27 + 1.1));
+    t3 = 0.28 + 0.44 * Math.abs(Math.sin(s * 1.63 + 2.4));
+  }
+
+  const targets = [t1, t2, t3];
+  for (let i = 0; i < 3; i++) {
+    const rate = targets[i] > eqSmooth[i] ? 0.52 : 0.22;
+    eqSmooth[i] += (targets[i] - eqSmooth[i]) * rate;
+    root.style.setProperty(`--eq-${i + 1}`, eqSmooth[i].toFixed(3));
+  }
+}
+
 function ensureVisualLoop() {
   if (visualRafId !== null) return;
-  const tick = () => {
+  const tick = (now = performance.now()) => {
     const remotePlaying = Boolean(state.remotePeer && state.remoteSnapshot?.isPlaying);
+    const localPlaying = Boolean(audio.isPlaying || document.body.classList.contains("is-playing"));
     const localKaraoke = Boolean(
       state.lyricsOpen && audio.isPlaying && lyricsView.mode === "karaoke"
     );
     const railKaraoke = Boolean(
       isDesktopHome() && audio.isPlaying && nowPlayingRail?.isKaraokeActive()
     );
+
+    if (remotePlaying || localPlaying) {
+      updateMiniEqBars(now);
+    }
 
     if (remotePlaying) {
       const snap = state.remoteSnapshot;
@@ -2876,7 +2995,7 @@ function ensureVisualLoop() {
       if (railKaraoke) nowPlayingRail?.syncLyricsTime(audio.currentTime);
     }
 
-    if (remotePlaying || localKaraoke || railKaraoke) {
+    if (remotePlaying || localPlaying || localKaraoke || railKaraoke) {
       visualRafId = requestAnimationFrame(tick);
     } else {
       visualRafId = null;
@@ -3554,7 +3673,8 @@ function bindUIEvents() {
   // Playlist Detail controls
   dom.btnPlaylistBack.addEventListener("click", () => {
     if (!monochromeShell?.goBackHistory?.()) {
-      dom.playlistDetail.hidden = true;
+      closeDetailOverlay(dom.playlistDetail);
+      clearDetailHeaderTint();
     }
   });
   dom.btnPdPlay.addEventListener("click", () => {
@@ -3894,7 +4014,10 @@ function bindUIEvents() {
       if (!dom.spotifyModal.hidden) dom.spotifyModal.hidden = true;
       else if (monochromeShell?.isAlbumPeekOpen?.()) monochromeShell.closeAlbumPeek();
       else if (!dom.playlistDetail.hidden) {
-        if (!monochromeShell?.goBackHistory?.()) dom.playlistDetail.hidden = true;
+        if (!monochromeShell?.goBackHistory?.()) {
+          closeDetailOverlay(dom.playlistDetail);
+          clearDetailHeaderTint();
+        }
       } else if (monochromeShell?.isArtistDetailOpen?.()) {
         if (!monochromeShell?.goBackHistory?.()) monochromeShell.closeArtistDetail();
       } else if (state.queueOpen) setQueueOpen(false);
@@ -4021,7 +4144,10 @@ function handleBackAction() {
     return true;
   }
   if (!dom.playlistDetail.hidden) {
-    if (!monochromeShell?.goBackHistory?.()) dom.playlistDetail.hidden = true;
+    if (!monochromeShell?.goBackHistory?.()) {
+      closeDetailOverlay(dom.playlistDetail);
+      clearDetailHeaderTint();
+    }
     return true;
   }
   if (monochromeShell?.isArtistDetailOpen?.()) {
