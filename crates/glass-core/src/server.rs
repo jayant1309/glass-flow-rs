@@ -8,7 +8,10 @@ use crate::types::{
     RemoteCommand, SmartRadioRequest, TasteTrackSeed, TransferRequest,
 };
 use crate::updater::{check_for_update, install_macos_update, UpdateInstallRequest};
-use crate::youtube::{normalize_quality, validate_video_id, YouTubeService};
+use crate::youtube::{
+    mp4_moov_end_offset, normalize_quality, patch_fragmented_mp4_header, validate_video_id,
+    YouTubeService,
+};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
@@ -874,8 +877,121 @@ async fn api_stream(
         return (status, out_headers, Body::empty()).into_response();
     }
 
+    let is_mp4 = content_type.to_lowercase().contains("mp4")
+        || stream_info.mime_type.to_lowercase().contains("mp4");
+    let req_start = parsed_range.map(|(s, _)| s).unwrap_or(0);
+
+    // Fix YouTube fragmented MP4 (ftypdash/mvex) 2x duration bug on macOS AVFoundation:
+    // patch mvhd/tkhd/mdhd durations to 0 in-place with zero change to Content-Length.
+    if is_mp4 && req_start == 0 {
+        if let Some(patched_moov) = state.youtube.get_patched_moov(&video_id, quality).await {
+            let s = overlay_prefix_stream(upstream.bytes_stream(), 0, patched_moov);
+            return (status, out_headers, Body::from_stream(s)).into_response();
+        }
+
+        let mut upstream_stream = upstream.bytes_stream();
+        let mut head_buf: Vec<u8> = Vec::new();
+        let mut stream_err: Option<reqwest::Error> = None;
+
+        while head_buf.len() < 16384 {
+            match upstream_stream.next().await {
+                Some(Ok(chunk)) => {
+                    head_buf.extend_from_slice(&chunk);
+                    if let Some(moov_end) = mp4_moov_end_offset(&head_buf) {
+                        if head_buf.len() >= moov_end {
+                            break;
+                        }
+                    } else if head_buf.len() >= 16 {
+                        // Not a fragmented MP4 with leading moov; stop buffering early
+                        let first = head_buf.as_slice();
+                        if &first[4..8] != b"ftyp" {
+                            break;
+                        }
+                    }
+                }
+                Some(Err(e)) => {
+                    stream_err = Some(e);
+                    break;
+                }
+                None => break,
+            }
+        }
+
+        if let Some(moov_end) = patch_fragmented_mp4_header(&mut head_buf) {
+            state
+                .youtube
+                .put_patched_moov(
+                    &video_id,
+                    quality,
+                    Bytes::copy_from_slice(&head_buf[..moov_end]),
+                )
+                .await;
+        }
+
+        let head_item = if !head_buf.is_empty() {
+            Some(Ok::<Bytes, std::io::Error>(Bytes::from(head_buf)))
+        } else {
+            None
+        };
+        let err_item = stream_err.map(|e| Err::<Bytes, std::io::Error>(std::io::Error::other(e)));
+        let head_stream = stream::iter(head_item.into_iter().chain(err_item));
+        let tail_stream = upstream_stream.map(|res| res.map_err(std::io::Error::other));
+        return (status, out_headers, Body::from_stream(head_stream.chain(tail_stream)))
+            .into_response();
+    } else if is_mp4 && req_start > 0 && req_start < 16384 {
+        if let Some(patched_moov) = state
+            .youtube
+            .fetch_and_cache_patched_moov(&state.http, &stream_info)
+            .await
+        {
+            if (req_start as usize) < patched_moov.len() {
+                let s = overlay_prefix_stream(
+                    upstream.bytes_stream(),
+                    req_start as usize,
+                    patched_moov,
+                );
+                return (status, out_headers, Body::from_stream(s)).into_response();
+            }
+        }
+    }
+
     let body = Body::from_stream(upstream.bytes_stream());
     (status, out_headers, body).into_response()
+}
+
+fn overlay_prefix_stream<S, E>(
+    inner: S,
+    start_offset: usize,
+    prefix: Bytes,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>>
+where
+    S: Stream<Item = Result<Bytes, E>> + Unpin,
+    E: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    stream::unfold(
+        (inner, start_offset, prefix),
+        |(mut inner, mut offset, prefix)| async move {
+            let next = inner.next().await?;
+            match next {
+                Ok(chunk) => {
+                    let out = if offset < prefix.len() && !chunk.is_empty() {
+                        let mut patched = chunk.to_vec();
+                        let overlap = (prefix.len() - offset).min(patched.len());
+                        patched[..overlap].copy_from_slice(&prefix[offset..offset + overlap]);
+                        Bytes::from(patched)
+                    } else {
+                        chunk
+                    };
+                    offset = offset.saturating_add(out.len());
+                    Some((Ok(out), (inner, offset, prefix)))
+                }
+                Err(e) => Some((
+                    Err(std::io::Error::other(e)),
+                    (inner, offset, prefix),
+                )),
+            }
+        },
+    )
 }
 
 #[derive(Deserialize)]
@@ -1296,5 +1412,19 @@ mod tests {
         )
         .await;
         assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn overlay_prefix_stream_patches_across_splits_and_offsets() {
+        let chunks = vec![
+            Ok::<Bytes, std::io::Error>(Bytes::from_static(b"xxxx")),
+            Ok(Bytes::from_static(b"yyyy")),
+            Ok(Bytes::from_static(b"zzzz")),
+        ];
+        let s = overlay_prefix_stream(stream::iter(chunks), 2, Bytes::from_static(b"01234567"));
+        let collected: Vec<Bytes> = s.map(|r| r.unwrap()).collect().await;
+        let combined: Vec<u8> = collected.into_iter().flat_map(|b| b.to_vec()).collect();
+        // start_offset=2 means bytes [2..8] of prefix ("234567") overwrite first 6 bytes
+        assert_eq!(combined, b"234567yyzzzz");
     }
 }

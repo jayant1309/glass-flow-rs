@@ -841,6 +841,7 @@ impl WarmYtDlpPool {
 pub struct YouTubeService {
     stream_cache: RwLock<HashMap<(String, String), (Instant, StreamInfo)>>,
     head_cache: Mutex<LruCache<(String, String), AudioHeadEntry>>,
+    moov_cache: Mutex<LruCache<(String, String), Bytes>>,
     search_cache: Mutex<LruCache<(String, usize), (Instant, Vec<Track>)>>,
     video_locks: Mutex<HashMap<(String, String), Arc<Mutex<()>>>>,
     resolve_cache: Mutex<LruCache<(String, String), ResolveResponse>>,
@@ -859,6 +860,7 @@ impl YouTubeService {
         Self {
             stream_cache: RwLock::new(HashMap::new()),
             head_cache: Mutex::new(LruCache::new(NonZeroUsize::new(14).unwrap())),
+            moov_cache: Mutex::new(LruCache::new(NonZeroUsize::new(64).unwrap())),
             search_cache: Mutex::new(LruCache::new(NonZeroUsize::new(100).unwrap())),
             video_locks: Mutex::new(HashMap::new()),
             resolve_cache: Mutex::new(LruCache::new(NonZeroUsize::new(500).unwrap())),
@@ -1177,11 +1179,58 @@ impl YouTubeService {
         let key = (video_id.to_string(), quality.to_string());
         self.stream_cache.write().await.remove(&key);
         self.head_cache.lock().await.pop(&key);
+        self.moov_cache.lock().await.pop(&key);
     }
 
     pub async fn get_cached_head(&self, video_id: &str, quality: &str) -> Option<AudioHeadEntry> {
         let key = (video_id.to_string(), quality.to_string());
         self.head_cache.lock().await.get(&key).cloned()
+    }
+
+    pub async fn get_patched_moov(&self, video_id: &str, quality: &str) -> Option<Bytes> {
+        let key = (video_id.to_string(), quality.to_string());
+        self.moov_cache.lock().await.get(&key).cloned()
+    }
+
+    pub async fn put_patched_moov(&self, video_id: &str, quality: &str, moov_prefix: Bytes) {
+        let key = (video_id.to_string(), quality.to_string());
+        self.moov_cache.lock().await.put(key, moov_prefix);
+    }
+
+    pub async fn fetch_and_cache_patched_moov(
+        &self,
+        client: &Client,
+        info: &StreamInfo,
+    ) -> Option<Bytes> {
+        if let Some(cached) = self.get_patched_moov(&info.video_id, &info.quality).await {
+            return Some(cached);
+        }
+
+        let mut req = client.get(&info.url);
+        for (k, v) in &info.http_headers {
+            let kl = k.to_lowercase();
+            if kl == "host" || kl == "range" || kl == "accept-encoding" {
+                continue;
+            }
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let resp = req
+            .header("Accept-Encoding", "identity")
+            .header("Range", "bytes=0-4095")
+            .timeout(Duration::from_secs(6))
+            .send()
+            .await
+            .ok()?;
+        let status = resp.status().as_u16();
+        if status != 206 && status != 200 {
+            return None;
+        }
+        let mut buf = resp.bytes().await.ok()?.to_vec();
+        let moov_end = patch_fragmented_mp4_header(&mut buf)?;
+        let prefix = Bytes::copy_from_slice(&buf[..moov_end]);
+        self.put_patched_moov(&info.video_id, &info.quality, prefix.clone())
+            .await;
+        Some(prefix)
     }
 
     async fn lock_for_video(&self, video_id: &str, quality: &str) -> Arc<Mutex<()>> {
@@ -1336,7 +1385,21 @@ impl YouTubeService {
 
                 if let Ok(raw) = resp.bytes().await {
                     if !raw.is_empty() {
-                        let slice = if raw.len() > AUDIO_HEAD_BYTES {
+                        let is_mp4 = mime_type.to_lowercase().contains("mp4")
+                            || info.mime_type.to_lowercase().contains("mp4");
+                        let slice = if is_mp4 {
+                            let cap = raw.len().min(AUDIO_HEAD_BYTES);
+                            let mut data = raw[..cap].to_vec();
+                            if let Some(moov_end) = patch_fragmented_mp4_header(&mut data) {
+                                self.put_patched_moov(
+                                    &vid,
+                                    q,
+                                    Bytes::copy_from_slice(&data[..moov_end]),
+                                )
+                                .await;
+                            }
+                            Bytes::from(data)
+                        } else if raw.len() > AUDIO_HEAD_BYTES {
                             raw.slice(0..AUDIO_HEAD_BYTES)
                         } else {
                             raw
@@ -1372,6 +1435,151 @@ impl YouTubeService {
             cached_head_bytes: cached_len,
         })
     }
+}
+
+/// Returns the byte offset immediately after the top-level `moov` box when an MP4
+/// header begins with `ftyp` and reaches `moov` before media boxes (`mdat`/`moof`).
+pub fn mp4_moov_end_offset(buf: &[u8]) -> Option<usize> {
+    let mut pos = 0usize;
+    let mut saw_ftyp = false;
+    while pos + 8 <= buf.len() {
+        let size32 = u32::from_be_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]);
+        let btype = &buf[pos + 4..pos + 8];
+        let (size, hdr) = if size32 == 1 {
+            if pos + 16 > buf.len() {
+                return None;
+            }
+            let s64 = u64::from_be_bytes([
+                buf[pos + 8],
+                buf[pos + 9],
+                buf[pos + 10],
+                buf[pos + 11],
+                buf[pos + 12],
+                buf[pos + 13],
+                buf[pos + 14],
+                buf[pos + 15],
+            ]);
+            (usize::try_from(s64).ok()?, 16usize)
+        } else if size32 == 0 {
+            return None;
+        } else {
+            (size32 as usize, 8usize)
+        };
+        if size < hdr {
+            return None;
+        }
+        if btype == b"ftyp" {
+            saw_ftyp = true;
+        } else if !saw_ftyp {
+            return None;
+        } else if btype == b"moov" {
+            return pos.checked_add(size);
+        } else if btype == b"mdat" || btype == b"moof" {
+            return None;
+        }
+        pos = pos.checked_add(size)?;
+    }
+    None
+}
+
+fn mp4_box_range(buf: &[u8], pos: usize, end: usize) -> Option<(usize, usize, [u8; 4])> {
+    if pos + 8 > end {
+        return None;
+    }
+    let size32 = u32::from_be_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]);
+    let btype = [buf[pos + 4], buf[pos + 5], buf[pos + 6], buf[pos + 7]];
+    let (size, hdr) = if size32 == 1 {
+        if pos + 16 > end {
+            return None;
+        }
+        let s64 = u64::from_be_bytes([
+            buf[pos + 8],
+            buf[pos + 9],
+            buf[pos + 10],
+            buf[pos + 11],
+            buf[pos + 12],
+            buf[pos + 13],
+            buf[pos + 14],
+            buf[pos + 15],
+        ]);
+        (usize::try_from(s64).ok()?, 16usize)
+    } else if size32 == 0 {
+        (end - pos, 8usize)
+    } else {
+        (size32 as usize, 8usize)
+    };
+    let box_end = pos.checked_add(size)?;
+    if size < hdr || box_end > end {
+        return None;
+    }
+    Some((pos + hdr, box_end, btype))
+}
+
+fn zero_fragmented_moov_durations(buf: &mut [u8], start: usize, end: usize) {
+    let mut pos = start;
+    while let Some((payload_start, box_end, btype)) = mp4_box_range(buf, pos, end) {
+        let payload = &mut buf[payload_start..box_end];
+        match &btype {
+            b"mvhd" | b"mdhd" => {
+                if payload.len() >= 20 && payload[0] == 0 {
+                    payload[16..20].fill(0);
+                } else if payload.len() >= 32 && payload[0] == 1 {
+                    payload[24..32].fill(0);
+                }
+            }
+            b"tkhd" => {
+                if payload.len() >= 24 && payload[0] == 0 {
+                    payload[20..24].fill(0);
+                } else if payload.len() >= 36 && payload[0] == 1 {
+                    payload[28..36].fill(0);
+                }
+            }
+            b"trak" | b"mdia" => {
+                zero_fragmented_moov_durations(buf, payload_start, box_end);
+            }
+            _ => {}
+        }
+        pos = box_end;
+    }
+}
+
+/// YouTube fragmented MP4 (`ftypdash`, `moov` containing `mvex`) writes the full track
+/// duration into `mvhd`, `tkhd`, and `mdhd`, violating ISO/IEC 14496-12. Apple AVFoundation
+/// sums `moov` + all `moof` fragments and reports 2x the real duration (playing silence for
+/// the second half). Zeroing ONLY those 3 duration fields in-place preserves exact byte
+/// length, `elst` priming trim, `sidx`, and `Content-Length`.
+pub fn patch_fragmented_mp4_header(buf: &mut [u8]) -> Option<usize> {
+    let moov_end = mp4_moov_end_offset(buf)?;
+    if moov_end > buf.len() {
+        return None;
+    }
+
+    let mut pos = 0usize;
+    let mut moov_bounds = None;
+    while let Some((payload_start, box_end, btype)) = mp4_box_range(buf, pos, moov_end) {
+        if &btype == b"moov" {
+            moov_bounds = Some((payload_start, box_end));
+            break;
+        }
+        pos = box_end;
+    }
+    let (moov_start, moov_box_end) = moov_bounds?;
+
+    let mut child_pos = moov_start;
+    let mut has_mvex = false;
+    while let Some((_, child_end, child_type)) = mp4_box_range(buf, child_pos, moov_box_end) {
+        if &child_type == b"mvex" {
+            has_mvex = true;
+            break;
+        }
+        child_pos = child_end;
+    }
+    if !has_mvex {
+        return None;
+    }
+
+    zero_fragmented_moov_durations(buf, moov_start, moov_box_end);
+    Some(moov_end)
 }
 
 fn normalize_match_tokens(text: &str) -> Vec<String> {
@@ -1868,5 +2076,105 @@ mod tests {
             score_match(&studio, "Kesariya", "Arijit Singh", None)
                 > score_match(&long_vid, "Kesariya", "Arijit Singh", None) + 80.0
         );
+    }
+
+    fn make_box(btype: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let size = (8 + payload.len()) as u32;
+        let mut out = Vec::with_capacity(size as usize);
+        out.extend_from_slice(&size.to_be_bytes());
+        out.extend_from_slice(btype);
+        out.extend_from_slice(payload);
+        out
+    }
+
+    #[test]
+    fn patches_fragmented_mp4_v0_durations_preserving_size() {
+        let ftyp = make_box(b"ftyp", b"dash\0\0\0\0");
+        let mut mvhd = vec![0u8; 24];
+        mvhd[12..16].copy_from_slice(&44100u32.to_be_bytes());
+        mvhd[16..20].copy_from_slice(&8889384u32.to_be_bytes());
+        let mut tkhd = vec![0u8; 28];
+        tkhd[20..24].copy_from_slice(&8889384u32.to_be_bytes());
+        let mut mdhd = vec![0u8; 24];
+        mdhd[12..16].copy_from_slice(&44100u32.to_be_bytes());
+        mdhd[16..20].copy_from_slice(&8889384u32.to_be_bytes());
+        let elst_payload = vec![0u8, 0, 0, 0, 0, 0, 0, 1, 0, 0x87, 0xa4, 0x28, 0, 0, 0x06, 0x40, 0, 1, 0, 0];
+        let edts = make_box(b"edts", &make_box(b"elst", &elst_payload));
+        let mdia = make_box(b"mdia", &make_box(b"mdhd", &mdhd));
+        let mut trak_payload = make_box(b"tkhd", &tkhd);
+        trak_payload.extend_from_slice(&edts);
+        trak_payload.extend_from_slice(&mdia);
+        let trak = make_box(b"trak", &trak_payload);
+        let mvex = make_box(b"mvex", &make_box(b"trex", &[0u8; 24]));
+        let mut moov_payload = make_box(b"mvhd", &mvhd);
+        moov_payload.extend_from_slice(&mvex);
+        moov_payload.extend_from_slice(&trak);
+        let moov = make_box(b"moov", &moov_payload);
+        let sidx = make_box(b"sidx", b"SIDXDATA");
+
+        let mut file = ftyp.clone();
+        file.extend_from_slice(&moov);
+        let expected_moov_end = file.len();
+        file.extend_from_slice(&sidx);
+        let orig_len = file.len();
+
+        let patched = patch_fragmented_mp4_header(&mut file);
+        assert_eq!(patched, Some(expected_moov_end));
+        assert_eq!(file.len(), orig_len);
+        assert!(file.ends_with(&sidx));
+
+        // Verify elst is preserved untouched (only 1 copy of 8889384 remains — inside elst!)
+        assert!(file.windows(elst_payload.len()).any(|w| w == elst_payload.as_slice()));
+        assert_eq!(
+            file[..expected_moov_end]
+                .windows(4)
+                .filter(|w| *w == 8889384u32.to_be_bytes())
+                .count(),
+            1
+        );
+        assert_eq!(
+            file[..expected_moov_end]
+                .windows(4)
+                .filter(|w| *w == 44100u32.to_be_bytes())
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn patches_fragmented_mp4_v1_64bit_durations() {
+        let ftyp = make_box(b"ftyp", b"dash\0\0\0\0");
+        let mut mvhd = vec![0u8; 36];
+        mvhd[0] = 1;
+        mvhd[24..32].copy_from_slice(&9999999u64.to_be_bytes());
+        let mut tkhd = vec![0u8; 40];
+        tkhd[0] = 1;
+        tkhd[28..36].copy_from_slice(&9999999u64.to_be_bytes());
+        let mut mdhd = vec![0u8; 36];
+        mdhd[0] = 1;
+        mdhd[24..32].copy_from_slice(&9999999u64.to_be_bytes());
+        let mut trak_payload = make_box(b"tkhd", &tkhd);
+        trak_payload.extend_from_slice(&make_box(b"mdia", &make_box(b"mdhd", &mdhd)));
+        let mut moov_payload = make_box(b"mvhd", &mvhd);
+        moov_payload.extend_from_slice(&make_box(b"mvex", &[0u8; 16]));
+        moov_payload.extend_from_slice(&make_box(b"trak", &trak_payload));
+        let mut file = ftyp;
+        file.extend_from_slice(&make_box(b"moov", &moov_payload));
+
+        assert!(patch_fragmented_mp4_header(&mut file).is_some());
+        assert!(!file.windows(8).any(|w| w == 9999999u64.to_be_bytes()));
+    }
+
+    #[test]
+    fn leaves_non_fragmented_mp4_untouched() {
+        let ftyp = make_box(b"ftyp", b"isom\0\0\0\0");
+        let mut mvhd = vec![0u8; 24];
+        mvhd[16..20].copy_from_slice(&8889384u32.to_be_bytes());
+        let mut file = ftyp;
+        file.extend_from_slice(&make_box(b"moov", &make_box(b"mvhd", &mvhd)));
+        let orig = file.clone();
+
+        assert_eq!(patch_fragmented_mp4_header(&mut file), None);
+        assert_eq!(file, orig);
     }
 }
