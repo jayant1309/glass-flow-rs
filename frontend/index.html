@@ -43,12 +43,30 @@
       </div>
 
       <nav class="sidebar-nav" aria-label="Main sections">
-        <button class="sidebar-item is-active" type="button" data-page="home" aria-current="page">
+        <button class="sidebar-item is-active" type="button" data-page="home" data-home-shortcut="for-you" aria-current="page">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 10.5 12 3l9 7.5"></path>
             <path d="M5.5 9.5V20a1 1 0 0 0 1 1h4v-6h3v6h4a1 1 0 0 0 1-1V9.5"></path>
           </svg>
           <span class="sidebar-label">Home</span>
+        </button>
+
+        <button class="sidebar-item" type="button" data-page="new" data-home-shortcut="hot-new">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3.5" y="3.5" width="7" height="7" rx="1.8"></rect>
+            <rect x="13.5" y="3.5" width="7" height="7" rx="1.8"></rect>
+            <rect x="3.5" y="13.5" width="7" height="7" rx="1.8"></rect>
+            <rect x="13.5" y="13.5" width="7" height="7" rx="1.8"></rect>
+          </svg>
+          <span class="sidebar-label">New</span>
+        </button>
+
+        <button class="sidebar-item" type="button" data-page="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7.2"></circle>
+            <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+          </svg>
+          <span class="sidebar-label">Search</span>
         </button>
 
         <button class="sidebar-item" type="button" data-page="player">
@@ -59,29 +77,49 @@
           <span class="sidebar-label">Now Playing</span>
         </button>
 
-        <button class="sidebar-item" type="button" data-page="library">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 5v14"></path>
-            <path d="M9 5v14"></path>
-            <path d="m14 5 5 14"></path>
-          </svg>
-          <span class="sidebar-label">Library</span>
-        </button>
-
+        <div class="sidebar-group-label is-spaced">Library</div>
         <button class="sidebar-item" type="button" data-page="recent">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9"></circle>
             <polyline points="12 7 12 12 15.5 14"></polyline>
           </svg>
-          <span class="sidebar-label">Recent</span>
+          <span class="sidebar-label">Recently Played</span>
         </button>
 
-        <button class="sidebar-item" type="button" data-page="settings">
+        <button class="sidebar-item" type="button" data-page="library" data-lib-shortcut="artists">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="3"></circle>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+            <circle cx="12" cy="8" r="3.8"></circle>
+            <path d="M5 20a7 7 0 0 1 14 0"></path>
           </svg>
-          <span class="sidebar-label">Settings</span>
+          <span class="sidebar-label">Artists</span>
+        </button>
+
+        <button class="sidebar-item" type="button" data-page="library" data-lib-shortcut="albums">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16" rx="3"></rect>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+          <span class="sidebar-label">Albums</span>
+        </button>
+
+        <button class="sidebar-item" type="button" data-page="library" data-lib-shortcut="liked">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 18V5l12-2v13"></path>
+            <circle cx="6" cy="18" r="3"></circle>
+            <circle cx="18" cy="16" r="3"></circle>
+          </svg>
+          <span class="sidebar-label">Songs</span>
+        </button>
+
+        <button class="sidebar-item" type="button" data-page="library" data-lib-shortcut="playlists">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 6h12"></path>
+            <path d="M4 12h12"></path>
+            <path d="M4 18h8"></path>
+            <path d="M18 14v6"></path>
+            <circle cx="16.5" cy="20" r="1.5"></circle>
+          </svg>
+          <span class="sidebar-label">Playlists</span>
         </button>
       </nav>
 
@@ -100,6 +138,14 @@
       </div>
 
       <div class="sidebar-footer">
+        <button class="sidebar-foot-item sidebar-item-footer" type="button" data-page="settings" title="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+          </svg>
+          <span class="sidebar-label">Settings</span>
+        </button>
+
         <button id="btn-cmd-palette" class="sidebar-foot-item" type="button" title="Open Command Palette (⌘K)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3Z"></path>
@@ -152,7 +198,7 @@
           </div>
         </nav>
 
-        <!-- Wide Monochrome Search Pill -->
+        <!-- Unified Search Pill (Songs, Artists & Albums) -->
         <div id="search-wrapper" class="search-wrapper">
           <div id="search-pill" class="search-pill liquid-glass" role="search" tabindex="0">
             <div class="glass-sheen" aria-hidden="true"></div>
@@ -164,10 +210,10 @@
               <input
                 id="search-input"
                 type="text"
-                placeholder="Search for tracks, artists, albums..."
+                placeholder="Search songs, artists, albums..."
                 autocomplete="off"
                 spellcheck="false"
-                aria-label="Search songs or artists"
+                aria-label="Search songs, artists, or albums"
               />
               <button id="search-clear" class="icon-mini-btn" type="button" aria-label="Clear search" hidden>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
@@ -179,29 +225,20 @@
             </div>
           </div>
 
-          <!-- Scrollable 20+ Search Results Sheet -->
+          <!-- Grouped Search Results Sheet (Artists + Albums + Songs) -->
           <div id="search-results" class="search-results liquid-glass" hidden role="listbox" aria-label="Search results">
             <div class="glass-sheen" aria-hidden="true"></div>
             <div id="search-results-inner" class="search-results-inner glass-content"></div>
           </div>
         </div>
 
-        <!-- Header Right Quick Controls -->
+        <!-- Header Right Quick Controls (EQ / Sleep only; Spotify lives in sidebar footer & Settings) -->
         <div class="header-actions">
           <button id="btn-header-eq" class="header-chip-btn" type="button" hidden title="Equalizer active — click to open Audio Settings">
             <span>EQ</span>
           </button>
           <button id="btn-header-sleep" class="header-chip-btn" type="button" hidden title="Sleep Timer active">
             <span id="header-sleep-text">15:00</span>
-          </button>
-          <button id="btn-spotify-connect" class="spotify-pill liquid-glass" type="button" title="Connect Spotify for personal playlists & recommendations">
-            <div class="glass-sheen" aria-hidden="true"></div>
-            <span class="spotify-pill-inner glass-content">
-              <svg class="spotify-dot-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.15a.75.75 0 0 1-.33-1.46c4.58-1.05 8.5-.6 11.66 1.33a.75.75 0 0 1 .25 1.03Zm1.22-2.72a.94.94 0 0 1-1.29.31c-3.23-1.99-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.37-1.33 9.79-.68 13.5 1.6a.94.94 0 0 1 .31 1.29Zm.11-2.84C14.04 8.56 7.66 8.35 3.96 9.47a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.3-1.04 15.77 1.61a1.12 1.12 0 0 1-1.17 1.93Z"/>
-              </svg>
-              <span id="spotify-pill-label">Connect Spotify</span>
-            </span>
           </button>
         </div>
       </header>
@@ -213,40 +250,23 @@
         <div id="home-scroll" class="home-scroll">
           <div class="home-container">
 
-            <!-- PAGE 1: HOME (with Monochrome Underline Sub-Tabs: Home | Hot & New | Editor's Picks) -->
+            <!-- PAGE 1: HOME (Apple Music Liquid Glass Gallery Rhythm) -->
             <div id="page-home" class="browse-page is-active">
-              <div class="mono-subtabs" role="tablist" aria-label="Home sections">
-                <button class="mono-subtab is-active" type="button" role="tab" aria-selected="true" data-home-tab="for-you">Home</button>
-                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-home-tab="hot-new">Hot &amp; New</button>
-                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-home-tab="picks">Editor's Picks</button>
-              </div>
-
-              <!-- Sub-tab A: For You (Personalized Home) -->
+              <!-- Sub-tab A: Pure Home -->
               <div id="home-tab-for-you" class="home-subpanel">
-                <div class="home-hero">
-                  <div>
-                    <h1 id="home-greeting" class="home-greeting">Good evening</h1>
-                    <p class="home-subtitle">Spatial Liquid Glass audio — pure obsidian until the music begins.</p>
-                  </div>
-                  <div class="home-hero-actions">
-                    <button id="btn-hero-coverflow" class="mono-btn-outline" type="button">
+                <div class="am-page-header">
+                  <h1 id="home-greeting" class="am-page-title">Home</h1>
+                  <div class="am-page-actions">
+                    <button id="btn-taste-toggle" class="am-ghost-pill" type="button">Tune Taste</button>
+                    <button id="btn-refresh-recs" class="am-ghost-pill" type="button">Refresh</button>
+                    <button id="btn-hero-coverflow" class="am-icon-pill" type="button" title="Open Cover Flow (F)" aria-label="Open Cover Flow">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <circle cx="12" cy="12" r="9"></circle>
                         <circle cx="12" cy="12" r="2.5"></circle>
                       </svg>
-                      <span>Cover Flow</span>
                     </button>
                   </div>
                 </div>
-
-                <!-- Jump Back In (Recent Listening Strip) -->
-                <section id="home-jumpback-section" class="home-section" hidden>
-                  <div class="section-header">
-                    <h2>Jump Back In</h2>
-                    <button id="btn-jumpback-all" class="section-link-btn" type="button">See all recent</button>
-                  </div>
-                  <div id="home-jumpback-grid" class="jumpback-grid"></div>
-                </section>
 
                 <!-- Cold-Start / Anytime Taste Tuner -->
                 <section id="taste-tuner" class="taste-tuner liquid-glass" hidden aria-label="Tune your recommendations">
@@ -263,68 +283,123 @@
                   </div>
                 </section>
 
-                <!-- Made For You: Taste-Clustered Daily Mixes & Discover Weekly -->
-                <section id="home-mixes-section" class="home-section" hidden>
+                <!-- 1. Top Picks for You (Apple Music Liquid Glass Feature Cards) -->
+                <section id="home-picks-section" class="am-section" hidden aria-label="Top Picks for You">
                   <div class="section-header">
-                    <h2>Made For You</h2>
-                    <span id="home-mixes-meta" class="section-meta">Daily Mixes &amp; Discover Weekly</span>
+                    <h2>Top Picks for You</h2>
                   </div>
-                  <div id="home-mixes-shelf" class="playlist-shelf"></div>
+                  <div id="home-picks-shelf" class="am-picks-shelf"></div>
                 </section>
 
-                <!-- Because You Listened To [Artist] -->
-                <section id="home-because-section" class="home-section" hidden>
+                <!-- 2. Recently Played (Clean Square Covers Shelf) -->
+                <section id="home-jumpback-section" class="am-section" hidden>
                   <div class="section-header">
-                    <h2 id="home-because-title">Because You Listened</h2>
-                    <span id="home-because-sub" class="section-meta"></span>
+                    <h2>Recently Played</h2>
+                    <button id="btn-jumpback-all" class="am-chevron-link" type="button">See All ›</button>
                   </div>
-                  <div id="home-because-grid" class="track-grid"></div>
+                  <div id="home-jumpback-grid" class="am-cover-shelf"></div>
                 </section>
 
-                <!-- 28+ Scrollable Recommended Tracks -->
-                <section id="home-recommended-section" class="home-section">
+                <!-- 3. Quick Picks (Apple Music 2-column compact track grid) -->
+                <section id="home-recommended-section" class="am-section">
                   <div class="section-header">
                     <div>
-                      <h2>Recommended For You</h2>
+                      <h2>Quick Picks</h2>
                       <span id="home-rec-count" class="section-meta">Loading personalized picks...</span>
                     </div>
-                    <div class="section-actions">
-                      <button id="btn-taste-toggle" class="mini-glass-pill" type="button">Tune Taste</button>
-                      <button id="btn-refresh-recs" class="mini-glass-pill" type="button">Refresh Mix</button>
+                  </div>
+                  <div id="home-recommended-grid" class="am-track-grid"></div>
+                </section>
+
+                <!-- 4. New Releases (Large Crisp Album Covers Shelf) -->
+                <section id="home-albums-section" class="am-section" hidden>
+                  <div class="section-header">
+                    <h2>New Releases</h2>
+                    <button id="btn-home-albums-all" class="am-chevron-link" type="button">See All ›</button>
+                  </div>
+                  <div id="home-albums-shelf" class="am-cover-shelf"></div>
+                </section>
+
+                <!-- 5. Made For You (Daily Mixes & Discover Weekly) -->
+                <section id="home-mixes-section" class="am-section" hidden>
+                  <div class="section-header">
+                    <div>
+                      <h2>Made For You</h2>
+                      <span id="home-mixes-meta" class="section-meta">Daily Mixes &amp; Discover Weekly</span>
                     </div>
                   </div>
-                  <div id="home-recommended-grid" class="track-grid"></div>
+                  <div id="home-mixes-shelf" class="am-cover-shelf"></div>
+                </section>
+
+                <!-- 6. Artists for You (Circular Portraits Shelf) -->
+                <section id="home-artists-section" class="am-section" hidden>
+                  <div class="section-header">
+                    <h2>Artists for You</h2>
+                    <button id="btn-home-artists-search" class="am-chevron-link" type="button">Explore ›</button>
+                  </div>
+                  <div id="home-artists-grid" class="am-artist-shelf"></div>
+                </section>
+
+                <!-- 7. Because You Listened To [Artist] -->
+                <section id="home-because-section" class="am-section" hidden>
+                  <div class="section-header">
+                    <div>
+                      <h2 id="home-because-title">Because You Listened</h2>
+                      <span id="home-because-sub" class="section-meta"></span>
+                    </div>
+                  </div>
+                  <div id="home-because-grid" class="am-track-grid"></div>
                 </section>
               </div>
 
-              <!-- Sub-tab B: Hot & New (Monochrome 5-Column Album Card Grid + Trending Tracks) -->
+              <!-- Sub-tab B: New (Hot & New Releases + Trending Tracks) -->
               <div id="home-tab-hot-new" class="home-subpanel" hidden>
-                <section class="home-section">
+                <div class="am-page-header">
+                  <div class="am-page-title-group">
+                    <h1 class="am-page-title">New</h1>
+                    <div class="mono-subtabs am-inline-tabs" role="tablist" aria-label="New sections">
+                      <button class="mono-subtab is-active" type="button" role="tab" aria-selected="true" data-home-tab="hot-new">New Releases</button>
+                      <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-home-tab="picks">Curated Playlists</button>
+                    </div>
+                  </div>
+                  <button id="btn-hotnew-refresh" class="am-ghost-pill" type="button">Refresh</button>
+                </div>
+
+                <section class="am-section">
                   <div class="section-header">
                     <div>
-                      <h2 class="mono-page-heading">New &amp; Noteworthy</h2>
+                      <h2>New &amp; Noteworthy</h2>
                       <span id="hotnew-meta" class="section-meta">Fresh releases &amp; trending albums</span>
                     </div>
-                    <button id="btn-hotnew-refresh" class="mini-glass-pill" type="button">Refresh</button>
                   </div>
                   <div id="hotnew-albums-grid" class="mono-album-grid"></div>
                 </section>
 
-                <section class="home-section">
+                <section class="am-section">
                   <div class="section-header">
                     <h2>Trending Tracks</h2>
                     <span class="section-meta">Click any track to start Smart Radio</span>
                   </div>
-                  <div id="hotnew-tracks-grid" class="track-grid"></div>
+                  <div id="hotnew-tracks-grid" class="am-track-grid"></div>
                 </section>
               </div>
 
-              <!-- Sub-tab C: Editor's Picks & Spotify Playlists -->
+              <!-- Sub-tab C: Curated Playlists & Spotify Import -->
               <div id="home-tab-picks" class="home-subpanel" hidden>
+                <div class="am-page-header">
+                  <div class="am-page-title-group">
+                    <h1 class="am-page-title">New</h1>
+                    <div class="mono-subtabs am-inline-tabs" role="tablist" aria-label="New sections">
+                      <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-home-tab="hot-new">New Releases</button>
+                      <button class="mono-subtab is-active" type="button" role="tab" aria-selected="true" data-home-tab="picks">Curated Playlists</button>
+                    </div>
+                  </div>
+                </div>
+
                 <div class="picks-import-bar">
                   <div>
-                    <h2 class="mono-page-heading">Editor's Picks &amp; Playlists</h2>
-                    <p class="home-subtitle">Curated Spotify playlists, your library, or paste any public Spotify playlist URL.</p>
+                    <h2 class="mono-page-heading">Curated &amp; Spotify Playlists</h2>
+                    <p class="home-subtitle">Browse curated playlists, your library, or paste any public Spotify playlist URL.</p>
                   </div>
                   <form id="spotify-import-form" class="spotify-import-form liquid-glass">
                     <div class="glass-sheen" aria-hidden="true"></div>
@@ -344,31 +419,116 @@
 
                 <!-- Personal Spotify Section (Visible when OAuth connected) -->
                 <div id="home-personal-section" class="home-personal-section" hidden>
-                  <section class="home-section">
+                  <section class="am-section">
                     <div class="section-header">
                       <h2>Your Spotify Playlists</h2>
                       <span id="personal-playlists-count" class="section-meta"></span>
                     </div>
-                    <div id="home-personal-playlists" class="playlist-shelf"></div>
+                    <div id="home-personal-playlists" class="am-cover-shelf"></div>
                   </section>
 
-                  <section class="home-section">
+                  <section class="am-section">
                     <div class="section-header">
                       <h2>Made From Your Listening</h2>
                       <span class="section-meta">From your Spotify Top Tracks &amp; Liked Songs</span>
                     </div>
-                    <div id="home-personal-tracks" class="track-grid"></div>
+                    <div id="home-personal-tracks" class="am-track-grid"></div>
                   </section>
                 </div>
 
                 <!-- Curated & Imported Spotify Playlists -->
-                <section id="home-playlists-section" class="home-section">
+                <section id="home-playlists-section" class="am-section">
                   <div class="section-header">
                     <h2>Spotify Playlists</h2>
                     <span class="section-meta">Curated collections &amp; saved imports</span>
                   </div>
                   <div id="home-playlists-shelf" class="mono-album-grid"></div>
                 </section>
+              </div>
+            </div>
+
+            <!-- PAGE 1B: DEDICATED SEARCH PAGE (Apple Music Clean Browse + Results) -->
+            <div id="page-search" class="browse-page" hidden>
+              <div class="am-page-header">
+                <h1 class="am-page-title">Search</h1>
+              </div>
+
+              <div class="search-page-bar liquid-glass">
+                <div class="glass-content search-page-bar-inner">
+                  <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7.2"></circle>
+                    <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+                  </svg>
+                  <input id="search-page-input" type="text" placeholder="Artists, albums, songs, and more" autocomplete="off" spellcheck="false" aria-label="Search songs, albums, and artists" />
+                  <button id="search-page-clear" class="icon-mini-btn" type="button" aria-label="Clear search" hidden>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                      <line x1="17" y1="7" x2="7" y2="17"></line>
+                      <line x1="7" y1="7" x2="17" y2="17"></line>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div id="search-page-tabs" class="mono-subtabs" role="tablist" aria-label="Search filters" hidden>
+                <button class="mono-subtab is-active" type="button" role="tab" aria-selected="true" data-search-tab="all">All</button>
+                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-search-tab="songs">Songs</button>
+                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-search-tab="albums">Albums</button>
+                <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-search-tab="artists">Artists</button>
+              </div>
+
+              <div id="search-idle-view">
+                <section id="search-recent-section" class="am-section" hidden>
+                  <div class="section-header">
+                    <h2>Recent Searches</h2>
+                    <button id="btn-search-recent-clear" class="am-chevron-link" type="button">Clear</button>
+                  </div>
+                  <div id="search-recent-chips" class="recent-search-chips"></div>
+                </section>
+
+                <section class="am-section">
+                  <div class="section-header">
+                    <h2>Browse Categories</h2>
+                  </div>
+                  <div id="search-genres-grid" class="search-genres-grid"></div>
+                </section>
+              </div>
+
+              <div id="search-results-view" hidden>
+                <div id="search-page-loading" class="search-page-loading" hidden></div>
+                <div id="search-top-grid" class="search-top-grid">
+                  <section id="search-top-result-section" class="am-section" hidden>
+                    <div class="section-header"><h2>Top Result</h2></div>
+                    <div id="search-top-result"></div>
+                  </section>
+                  <section id="search-songs-section" class="am-section" hidden>
+                    <div class="section-header">
+                      <h2>Songs</h2>
+                      <span id="search-songs-count" class="section-meta"></span>
+                    </div>
+                    <div id="search-songs-list" class="am-track-grid"></div>
+                  </section>
+                </div>
+
+                <section id="search-artists-section" class="am-section" hidden>
+                  <div class="section-header">
+                    <h2>Artists</h2>
+                    <span id="search-artists-count" class="section-meta"></span>
+                  </div>
+                  <div id="search-artists-grid" class="am-artist-shelf"></div>
+                </section>
+
+                <section id="search-albums-section" class="am-section" hidden>
+                  <div class="section-header">
+                    <h2>Albums</h2>
+                    <span id="search-albums-count" class="section-meta"></span>
+                  </div>
+                  <div id="search-albums-grid" class="am-cover-shelf"></div>
+                </section>
+
+                <div id="search-page-empty" class="mono-empty-state" hidden>
+                  <h3>No results found</h3>
+                  <p>Try a different song title, artist name, or album.</p>
+                </div>
               </div>
             </div>
 
@@ -399,6 +559,7 @@
               <div class="lib-tabs-row">
                 <div class="mono-subtabs" role="tablist" aria-label="Library sections">
                   <button class="mono-subtab is-active" type="button" role="tab" aria-selected="true" data-lib-tab="liked">Liked Tracks</button>
+                  <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-lib-tab="albums">Albums</button>
                   <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-lib-tab="artists">Artists</button>
                   <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-lib-tab="hidden">Hidden</button>
                 </div>
@@ -719,6 +880,29 @@
 
               <!-- Settings Panel: Library & Data -->
               <div id="settings-tab-data" class="settings-panel" hidden>
+                <div class="settings-group" data-search="auto update version release github macos install">
+                  <div class="settings-group-label">SOFTWARE UPDATES (MACOS)</div>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Glass Flow <span id="update-current-version" class="update-version-pill">v0.1.0</span></div>
+                        <div class="settings-row-desc" id="update-status-text">Checks GitHub Releases for new macOS builds</div>
+                      </div>
+                      <div class="update-btn-row">
+                        <button id="btn-update-check" class="mono-btn-outline" type="button">Check for updates</button>
+                        <button id="btn-update-install" class="mono-btn-solid" type="button" hidden>Install &amp; Restart</button>
+                      </div>
+                    </div>
+                    <label class="settings-row settings-row-toggle">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Auto-check on launch</div>
+                        <div class="settings-row-desc">Quietly notify you when a newer macOS release is published</div>
+                      </div>
+                      <input id="setting-auto-update" type="checkbox" class="mono-switch" checked />
+                    </label>
+                  </div>
+                </div>
+
                 <div class="settings-group" data-search="spotify account oauth connect">
                   <div class="settings-group-label">INTEGRATIONS</div>
                   <div class="settings-card">
@@ -770,47 +954,144 @@
           </div>
         </div>
 
-        <!-- Playlist / Album Detail Sheet (slides cleanly inside workspace) -->
-        <div id="playlist-detail" class="playlist-detail" hidden aria-label="Playlist details">
-          <div class="playlist-detail-scroll" id="playlist-detail-scroll">
-            <div class="home-container">
-              <button id="btn-playlist-back" class="back-pill liquid-glass" type="button">
-                <span class="back-pill-inner glass-content">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="15 18 9 12 15 6"></polyline>
-                  </svg>
-                  Back
-                </span>
+        <!-- Apple Music Clean Album / Playlist Detail View -->
+        <div id="playlist-detail" class="playlist-detail detail-fullbleed" hidden aria-label="Playlist details">
+          <div class="playlist-detail-scroll detail-scroll-flush" id="playlist-detail-scroll">
+            <div class="am-album-hero">
+              <div id="pd-hero-backdrop" class="am-ambient-wash" aria-hidden="true"></div>
+              <button id="btn-playlist-back" class="am-back-btn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+                <span>Back</span>
               </button>
 
-              <div class="playlist-detail-hero">
+              <div class="home-container am-album-hero-inner">
                 <img id="pd-cover" class="pd-cover" alt="" referrerpolicy="no-referrer" />
                 <div class="pd-meta">
                   <span id="pd-kicker" class="pd-kicker">Playlist</span>
                   <h2 id="pd-title" class="pd-title"></h2>
                   <p id="pd-subtitle" class="pd-subtitle"></p>
                   <div class="pd-actions">
-                    <button id="btn-pd-play" class="pd-btn-primary" type="button">Play All</button>
-                    <button id="btn-pd-shuffle" class="pd-btn-secondary liquid-glass" type="button">
-                      <span class="glass-content">Shuffle</span>
+                    <button id="btn-pd-play" class="am-btn-primary" type="button">
+                      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 4.85c0-1.18 1.28-1.91 2.3-1.31l10.6 6.15c1.01.59 1.01 2.03 0 2.62L9.8 18.46c-1.02.6-2.3-.13-2.3-1.31V4.85Z"/></svg>
+                      <span>Play</span>
                     </button>
-                    <button id="btn-pd-export-m3u" class="pd-btn-secondary liquid-glass" type="button" hidden>
-                      <span class="glass-content">Export M3U</span>
+                    <button id="btn-pd-shuffle" class="am-btn-glass" type="button">Shuffle</button>
+                    <button id="btn-pd-save-album" class="am-btn-glass" type="button" hidden>
+                      <span>Save Album</span>
                     </button>
-                    <button id="btn-pd-rename" class="pd-btn-secondary liquid-glass" type="button" hidden>
-                      <span class="glass-content">Rename</span>
+                    <button id="btn-pd-queue-all" class="am-btn-glass" type="button">Add to Queue</button>
+                    <button id="btn-pd-export-m3u" class="am-btn-glass" type="button" hidden>Export M3U</button>
+                    <button id="btn-pd-rename" class="am-btn-glass" type="button" hidden>Rename</button>
+                    <button id="btn-pd-delete" class="am-btn-glass is-danger-glass" type="button" hidden>Delete</button>
+                    <button id="btn-pd-save" class="am-btn-glass" type="button" hidden>Remove Saved</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="home-container pd-body-wrap">
+              <div id="pd-tracks" class="am-album-tracks"></div>
+
+              <section id="pd-more-section" class="am-section pd-more-section" hidden>
+                <div class="section-header">
+                  <h2 id="pd-more-title">More by Artist</h2>
+                  <button id="btn-pd-more-artist" class="am-chevron-link" type="button">View Artist ›</button>
+                </div>
+                <div id="pd-more-grid" class="am-cover-shelf"></div>
+              </section>
+            </div>
+          </div>
+        </div>
+
+        <!-- Apple Music Clean Gallery Artist Profile -->
+        <div id="artist-detail" class="playlist-detail detail-fullbleed artist-detail" hidden aria-label="Artist profile">
+          <div class="playlist-detail-scroll detail-scroll-flush" id="artist-detail-scroll">
+            <div id="artist-hero" class="am-artist-hero">
+              <div id="artist-hero-backdrop" class="am-ambient-wash" aria-hidden="true"></div>
+
+              <button id="btn-artist-back" class="am-back-btn" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+                <span>Back</span>
+              </button>
+
+              <div class="home-container am-artist-hero-inner">
+                <div class="am-artist-portrait-wrap">
+                  <img id="artist-hero-portrait" class="am-artist-portrait" alt="" referrerpolicy="no-referrer" />
+                  <span id="artist-hero-initials" class="am-artist-initials" hidden aria-hidden="true"></span>
+                </div>
+                <div class="am-artist-info">
+                  <span class="artist-kicker">
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2 14.9 4.2l3.6-.1 1.2 3.4 2.9 2.2-1 3.5 1 3.5-2.9 2.2-1.2 3.4-3.6-.1L12 22l-2.9-2.2-3.6.1-1.2-3.4-2.9-2.2 1-3.5-1-3.5 2.9-2.2 1.2-3.4 3.6.1L12 2Zm-1.1 13.7 5.5-5.5-1.4-1.4-4.1 4.1-1.9-1.9-1.4 1.4 3.3 3.3Z"/></svg>
+                    Verified Artist
+                  </span>
+                  <h2 id="artist-name" class="am-artist-name"></h2>
+                  <p id="artist-stats" class="am-artist-stats"></p>
+                  <div class="artist-glass-actions">
+                    <button id="btn-artist-play" class="am-btn-primary" type="button">
+                      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 4.85c0-1.18 1.28-1.91 2.3-1.31l10.6 6.15c1.01.59 1.01 2.03 0 2.62L9.8 18.46c-1.02.6-2.3-.13-2.3-1.31V4.85Z"/></svg>
+                      <span>Play</span>
                     </button>
-                    <button id="btn-pd-delete" class="pd-btn-secondary liquid-glass" type="button" hidden>
-                      <span class="glass-content">Delete</span>
-                    </button>
-                    <button id="btn-pd-save" class="pd-btn-secondary liquid-glass" type="button" hidden>
-                      <span class="glass-content">Remove Saved</span>
+                    <button id="btn-artist-radio" class="am-btn-glass" type="button">Artist Radio</button>
+                    <button id="btn-artist-follow" class="am-btn-glass" type="button">
+                      <span>Follow</span>
                     </button>
                   </div>
                 </div>
               </div>
+            </div>
 
-              <div id="pd-tracks" class="pd-tracks"></div>
+            <div class="home-container artist-content-wrap">
+              <!-- Horizontal Latest Release Feature Card -->
+              <section id="artist-featured-album" class="am-latest-release" hidden aria-label="Latest release">
+                <img id="artist-feat-cover" class="am-latest-cover" alt="" referrerpolicy="no-referrer" />
+                <div class="am-latest-meta">
+                  <span class="am-latest-kicker">Latest Release</span>
+                  <h3 id="artist-feat-title" class="am-latest-title"></h3>
+                  <div id="artist-feat-meta" class="am-latest-sub"></div>
+                  <div class="am-latest-actions">
+                    <button id="btn-artist-feat-play" class="am-btn-primary" type="button">
+                      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 4.85c0-1.18 1.28-1.91 2.3-1.31l10.6 6.15c1.01.59 1.01 2.03 0 2.62L9.8 18.46c-1.02.6-2.3-.13-2.3-1.31V4.85Z"/></svg>
+                      <span>Play</span>
+                    </button>
+                    <button id="btn-artist-feat-open" class="am-btn-glass" type="button">Open Album</button>
+                    <button id="btn-artist-feat-save" class="am-btn-glass" type="button">Save</button>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Top Songs (Apple Music 2-column compact grid) -->
+              <section id="artist-popular-section" class="am-section">
+                <div class="section-header">
+                  <h2>Top Songs</h2>
+                  <button id="btn-artist-popular-toggle" class="am-chevron-link" type="button" hidden>See All</button>
+                </div>
+                <div id="artist-popular-list" class="am-track-grid"></div>
+              </section>
+
+              <!-- Discography -->
+              <section id="artist-discog-section" class="am-section">
+                <div class="section-header">
+                  <h2>Discography</h2>
+                  <div id="artist-discog-tabs" class="mono-subtabs am-inline-tabs" role="tablist" aria-label="Discography filter">
+                    <button class="mono-subtab is-active" type="button" role="tab" aria-selected="true" data-discog-tab="all">All</button>
+                    <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-discog-tab="album">Albums</button>
+                    <button class="mono-subtab" type="button" role="tab" aria-selected="false" data-discog-tab="single">Singles &amp; EPs</button>
+                  </div>
+                </div>
+                <div id="artist-discog-grid" class="mono-album-grid artist-discog-grid"></div>
+              </section>
+
+              <!-- Similar Artists -->
+              <section id="artist-related-section" class="am-section" hidden>
+                <div class="section-header">
+                  <h2>Similar Artists</h2>
+                </div>
+                <div id="artist-related-grid" class="am-artist-shelf"></div>
+              </section>
             </div>
           </div>
         </div>
@@ -820,6 +1101,8 @@
 
   <!-- NOW PLAYING STAGE: Full-Bleed Pure Square 3D Cover-Flow + Split Time-Synced Lyrics -->
   <main id="stage" class="stage" aria-label="Now Playing">
+
+
     <!-- Optional Live Audio Visualizer Canvas -->
     <canvas id="visualizer-canvas" class="visualizer-canvas" aria-hidden="true"></canvas>
 
@@ -903,6 +1186,52 @@
       </button>
     </div>
   </section>
+
+  <!-- Contextual Right Glass Album Peek Drawer (shares right rail slot with Lyrics & Queue) -->
+  <aside id="album-peek-drawer" class="queue-drawer album-peek-drawer liquid-glass" aria-label="Album quick peek" aria-hidden="true">
+    <div class="glass-sheen" aria-hidden="true"></div>
+    <div class="queue-drawer-inner glass-content">
+      <div class="queue-header">
+        <div>
+          <span class="peek-kicker">Album Peek</span>
+          <h2 id="peek-header-title">Loading...</h2>
+        </div>
+        <div class="queue-actions">
+          <button id="btn-peek-expand" class="queue-action-btn" type="button" title="Open full album page" aria-label="Open full album page">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+          </button>
+          <button id="btn-peek-close" class="queue-action-btn" type="button" aria-label="Close album peek">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="peek-hero">
+        <img id="peek-cover" class="peek-cover" alt="" referrerpolicy="no-referrer" />
+        <div class="peek-meta">
+          <div id="peek-title" class="peek-title"></div>
+          <button id="peek-artist-btn" type="button" class="artist-link peek-artist"></button>
+          <div id="peek-stats" class="peek-stats"></div>
+        </div>
+      </div>
+
+      <div class="peek-actions">
+        <button id="btn-peek-play" class="mono-btn-solid" type="button">Play</button>
+        <button id="btn-peek-shuffle" class="mono-btn-outline" type="button">Shuffle</button>
+        <button id="btn-peek-save" class="mono-btn-ghost" type="button">Save</button>
+      </div>
+
+      <div id="peek-tracks-list" class="queue-list peek-tracks-list" role="list"></div>
+    </div>
+  </aside>
 
   <!-- Floating Queue / Up Next Drawer -->
   <aside id="queue-drawer" class="queue-drawer liquid-glass" aria-label="Up Next queue" aria-hidden="true">
@@ -1071,12 +1400,16 @@
       <!-- Center Recessed Now Playing Island -->
       <div id="now-playing-island" class="now-playing-island">
         <div class="island-top" id="island-open-player">
-          <div class="dock-art-wrap">
-            <img id="dock-art" class="dock-art" alt="" referrerpolicy="no-referrer" hidden />
-            <div id="dock-art-placeholder" class="dock-art-placeholder" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6Z"/>
-              </svg>
+          <div id="dock-vinyl" class="dock-art-wrap dock-vinyl-wrap" aria-hidden="true">
+            <div class="vinyl-disc">
+              <img id="dock-art" class="dock-art vinyl-cover-art" alt="" referrerpolicy="no-referrer" hidden />
+              <div id="dock-art-placeholder" class="dock-art-placeholder" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6Z"/>
+                </svg>
+              </div>
+              <span class="vinyl-grooves" aria-hidden="true"></span>
+              <span class="vinyl-spindle" aria-hidden="true"></span>
             </div>
           </div>
 
@@ -1085,22 +1418,6 @@
             <div class="dock-subline">
               <div id="dock-artist" class="dock-artist">Pick a track from Home</div>
               <span id="dock-quality-badge" class="dock-quality-badge" hidden></span>
-            </div>
-          </div>
-
-          <!-- Spinning Vinyl Record Indicator (right of song title) -->
-          <div id="dock-vinyl" class="dock-vinyl" aria-hidden="true" title="Now Spinning">
-            <div class="vinyl-disc">
-              <svg class="vinyl-svg" viewBox="0 0 36 36" fill="none">
-                <circle cx="18" cy="18" r="17" fill="#0b0b0e" stroke="rgba(255,255,255,0.28)" stroke-width="1"/>
-                <path d="M18 1 A17 17 0 0 1 32.5 9.2 L18 18 Z" fill="rgba(255,255,255,0.16)"/>
-                <path d="M18 35 A17 17 0 0 1 3.5 26.8 L18 18 Z" fill="rgba(255,255,255,0.12)"/>
-                <circle cx="18" cy="18" r="13.8" stroke="rgba(255,255,255,0.16)" stroke-width="0.7" stroke-dasharray="10 4"/>
-                <circle cx="18" cy="18" r="10.8" stroke="rgba(255,255,255,0.2)" stroke-width="0.7" stroke-dasharray="7 3"/>
-                <circle cx="18" cy="18" r="8" stroke="rgba(255,255,255,0.22)" stroke-width="0.65"/>
-              </svg>
-              <img id="dock-vinyl-art" class="vinyl-label-art" alt="" referrerpolicy="no-referrer" hidden />
-              <span class="vinyl-spindle"></span>
             </div>
           </div>
 
@@ -1303,6 +1620,22 @@
 
   <!-- Hidden File Input for JSON / M3U8 Import -->
   <input id="file-import-input" type="file" accept=".json,.m3u,.m3u8,application/json,audio/x-mpegurl" hidden />
+
+  <!-- Reusable In-App Liquid Glass Prompt / Confirm Modal (WKWebView-safe) -->
+  <div id="glass-dialog-modal" class="modal-backdrop glass-dialog-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="glass-dialog-title">
+    <div class="modal-card glass-dialog-card liquid-glass">
+      <div class="glass-sheen" aria-hidden="true"></div>
+      <form id="glass-dialog-form" class="glass-dialog-inner glass-content">
+        <h2 id="glass-dialog-title" class="glass-dialog-title">Prompt</h2>
+        <p id="glass-dialog-message" class="glass-dialog-message" hidden></p>
+        <input id="glass-dialog-input" class="glass-dialog-input" type="text" autocomplete="off" spellcheck="false" />
+        <div class="glass-dialog-actions">
+          <button id="btn-glass-dialog-cancel" class="mono-btn-outline" type="button">Cancel</button>
+          <button id="btn-glass-dialog-confirm" class="mono-btn-solid" type="submit">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Toast Pill -->
   <div id="toast" class="toast liquid-glass" role="status" aria-live="polite" hidden>
