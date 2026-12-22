@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "scripts": {
     "tauri": "tauri",
-    "build:mac": "tauri build --bundles app"
+    "build:mac": "tauri build --bundles app && ( [ -f src-tauri/binaries/yt-dlp-macos ] && cp -p src-tauri/binaries/yt-dlp-macos \"target/release/bundle/macos/Glass Flow.app/Contents/MacOS/yt-dlp\" && chmod +x \"target/release/bundle/macos/Glass Flow.app/Contents/MacOS/yt-dlp\" || true )"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.2.0"

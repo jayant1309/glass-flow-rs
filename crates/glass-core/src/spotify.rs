@@ -349,6 +349,7 @@ impl SpotifyService {
                 art_hydrated,
                 source: "spotify".to_string(),
                 reason: None,
+                album: None,
             });
         }
         drop(cached_art_guard);
@@ -366,6 +367,9 @@ impl SpotifyService {
             track_count: tracks.len(),
             url: format!("https://open.spotify.com/playlist/{playlist_id}"),
             source: "spotify".to_string(),
+            artist: None,
+            artist_id: None,
+            year: None,
             tracks,
         };
 
@@ -438,6 +442,9 @@ impl SpotifyService {
                             track_count: total,
                             url: format!("https://open.spotify.com/playlist/{playlist_id}"),
                             source: "spotify-personal".to_string(),
+                            artist: None,
+                            artist_id: None,
+                            year: None,
                             tracks,
                         });
                     }
@@ -762,6 +769,7 @@ fn extract_webapi_track(val: Option<&Value>) -> Option<Track> {
         thumbnail_fallback: fallback,
         source: "spotify".to_string(),
         reason: None,
+        album: None,
     })
 }
 

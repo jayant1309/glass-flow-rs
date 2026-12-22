@@ -5,6 +5,9 @@
 
 const SETTINGS_KEY = "glass_settings_v1";
 const CUSTOM_PLAYLISTS_KEY = "glass_playlists_v1";
+const SAVED_ALBUMS_KEY = "glass_saved_albums_v1";
+const FOLLOWED_ARTISTS_KEY = "glass_followed_artists_v1";
+const RECENT_SEARCHES_KEY = "glass_recent_searches_v1";
 
 export const EQ_FREQUENCIES = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export const EQ_LABELS = ["32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
@@ -73,6 +76,8 @@ export const DEFAULT_SETTINGS = {
   showBecause: true,
   showPlaylists: true,
   showRecommended: true,
+
+  autoCheckUpdates: true,
 };
 
 let currentSettings = loadSettings();
@@ -251,6 +256,8 @@ export function buildLibraryExportJson(likedTracks, savedSpotifyIds) {
       likedTracks: likedTracks || [],
       customPlaylists,
       savedSpotifyPlaylists: savedSpotifyIds || [],
+      savedAlbums,
+      followedArtists,
     },
     null,
     2
@@ -286,6 +293,22 @@ export function importLibraryOrPlaylistText(text, filename = "Imported Playlist"
           addTrackToCustomPlaylist(created.id, tr);
         }
         importedCount += 1;
+      }
+      if (Array.isArray(data.savedAlbums)) {
+        for (const alb of data.savedAlbums) {
+          if (alb && alb.id && alb.title && !isAlbumSaved(alb.id)) {
+            savedAlbums.push(alb);
+          }
+        }
+        saveSavedAlbums();
+      }
+      if (Array.isArray(data.followedArtists)) {
+        for (const art of data.followedArtists) {
+          if (art && art.name && !isArtistFollowed(art.id || art.name)) {
+            followedArtists.push(art);
+          }
+        }
+        saveFollowedArtists();
       }
       return { playlistsAdded: importedCount, tracksAdded: 0 };
     }
@@ -366,4 +389,161 @@ export function importLibraryOrPlaylistText(text, filename = "Imported Playlist"
   }
 
   throw new Error("Unsupported file format (use .json or .m3u/.m3u8)");
+}
+
+/* ==========================================================================
+   Saved Albums, Followed Artists & Recent Searches
+   ========================================================================== */
+
+let savedAlbums = loadJsonArray(SAVED_ALBUMS_KEY);
+let followedArtists = loadJsonArray(FOLLOWED_ARTISTS_KEY);
+let recentSearches = loadJsonArray(RECENT_SEARCHES_KEY);
+
+function loadJsonArray(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSavedAlbums() {
+  try {
+    localStorage.setItem(SAVED_ALBUMS_KEY, JSON.stringify(savedAlbums));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function saveFollowedArtists() {
+  try {
+    localStorage.setItem(FOLLOWED_ARTISTS_KEY, JSON.stringify(followedArtists));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function saveRecentSearches() {
+  try {
+    localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(recentSearches));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function normAlbumId(albumId) {
+  return String(albumId || "")
+    .replace(/^dz-album-/, "")
+    .replace(/^it-album-/, "it-")
+    .trim();
+}
+
+export function getSavedAlbums() {
+  return savedAlbums.slice();
+}
+
+export function isAlbumSaved(albumId) {
+  const clean = normAlbumId(albumId);
+  if (!clean) return false;
+  return savedAlbums.some((a) => normAlbumId(a.id) === clean);
+}
+
+export function toggleSaveAlbum(album) {
+  if (!album || !album.title) return false;
+  const clean = normAlbumId(album.id);
+  if (!clean) return false;
+  const idx = savedAlbums.findIndex((a) => normAlbumId(a.id) === clean);
+  if (idx >= 0) {
+    savedAlbums.splice(idx, 1);
+    saveSavedAlbums();
+    return false;
+  }
+  savedAlbums.unshift({
+    id: clean,
+    title: album.title,
+    artist: album.artist || "Unknown Artist",
+    artistId: album.artistId || null,
+    cover: album.cover || "",
+    year: album.year || "",
+    trackCount: Number(album.trackCount) || 0,
+    recordType: album.recordType || "album",
+    savedAt: Date.now(),
+  });
+  if (savedAlbums.length > 100) savedAlbums.length = 100;
+  saveSavedAlbums();
+  return true;
+}
+
+function normArtistRef(idOrName) {
+  return String(idOrName || "").trim().toLowerCase();
+}
+
+export function getFollowedArtists() {
+  return followedArtists.slice();
+}
+
+export function isArtistFollowed(id, name = "") {
+  const idKey = normArtistRef(id);
+  const nameKey = normArtistRef(name);
+  return followedArtists.some((a) => {
+    if (idKey && normArtistRef(a.id) === idKey) return true;
+    if (nameKey && normArtistRef(a.name) === nameKey) return true;
+    if (idKey && normArtistRef(a.name) === idKey) return true;
+    return false;
+  });
+}
+
+export function toggleFollowArtist(artist) {
+  if (!artist || !artist.name) return false;
+  const idKey = normArtistRef(artist.id);
+  const nameKey = normArtistRef(artist.name);
+  const idx = followedArtists.findIndex(
+    (a) =>
+      (idKey && normArtistRef(a.id) === idKey) ||
+      (nameKey && normArtistRef(a.name) === nameKey)
+  );
+  if (idx >= 0) {
+    followedArtists.splice(idx, 1);
+    saveFollowedArtists();
+    return false;
+  }
+  followedArtists.unshift({
+    id: String(artist.id || `name:${artist.name}`),
+    name: artist.name,
+    picture: artist.picture || "",
+    fans: Number(artist.fans) || 0,
+    source: artist.source || "deezer",
+    followedAt: Date.now(),
+  });
+  if (followedArtists.length > 100) followedArtists.length = 100;
+  saveFollowedArtists();
+  return true;
+}
+
+export function getRecentSearches() {
+  return recentSearches.slice();
+}
+
+export function pushRecentSearch(query) {
+  const clean = String(query || "").trim();
+  if (clean.length < 2) return;
+  const lower = clean.toLowerCase();
+  recentSearches = recentSearches.filter((q) => String(q).toLowerCase() !== lower);
+  recentSearches.unshift(clean);
+  if (recentSearches.length > 10) recentSearches.length = 10;
+  saveRecentSearches();
+}
+
+export function removeRecentSearch(query) {
+  const lower = String(query || "").trim().toLowerCase();
+  recentSearches = recentSearches.filter((q) => String(q).toLowerCase() !== lower);
+  saveRecentSearches();
+}
+
+export function clearRecentSearches() {
+  recentSearches = [];
+  saveRecentSearches();
 }

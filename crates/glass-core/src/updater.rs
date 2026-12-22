@@ -1,0 +1,480 @@
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
+
+const DEFAULT_REPO: &str = "jayant1309/glass-flow-rs";
+const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResponse {
+    pub supported: bool,
+    pub platform: String,
+    pub repo: String,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub update_available: bool,
+    pub release_name: Option<String>,
+    pub notes: Option<String>,
+    pub published_at: Option<String>,
+    pub asset_name: Option<String>,
+    pub download_url: Option<String>,
+    pub html_url: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInstallRequest {
+    pub download_url: String,
+    #[serde(default)]
+    pub asset_name: String,
+}
+
+fn update_repo() -> String {
+    std::env::var("GLASS_UPDATE_REPO")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s.contains('/'))
+        .unwrap_or_else(|| DEFAULT_REPO.to_string())
+}
+
+fn parse_semver(raw: &str) -> Option<(u64, u64, u64)> {
+    let cleaned = raw.trim().trim_start_matches(['v', 'V']);
+    let core = cleaned.split(['-', '+']).next().unwrap_or(cleaned);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u64>().ok()?;
+    Some((major, minor, patch))
+}
+
+pub fn is_newer_version(current: &str, latest: &str) -> bool {
+    match (parse_semver(current), parse_semver(latest)) {
+        (Some(c), Some(l)) => l > c,
+        _ => false,
+    }
+}
+
+pub fn is_allowed_download_url(url: &str) -> bool {
+    let l = url.trim().to_lowercase();
+    l.starts_with("https://github.com/")
+        || l.starts_with("https://objects.githubusercontent.com/")
+        || l.starts_with("https://release-assets.githubusercontent.com/")
+}
+
+fn pick_macos_asset(assets: &[Value]) -> Option<(String, String)> {
+    let mut best: Option<(u8, String, String)> = None;
+    for asset in assets {
+        let name = asset.get("name").and_then(Value::as_str).unwrap_or("");
+        let url = asset
+            .get("browser_download_url")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if name.is_empty() || url.is_empty() {
+            continue;
+        }
+        let lower = name.to_lowercase();
+        let is_dmg = lower.ends_with(".dmg");
+        let is_mac_zip =
+            lower.ends_with(".zip") && (lower.contains("mac") || lower.contains("darwin") || lower.contains("app"));
+        if !is_dmg && !is_mac_zip {
+            continue;
+        }
+        // Prefer arm64/universal zip or dmg cleanly
+        let mut score: u8 = if is_dmg { 20 } else { 15 };
+        if lower.contains("aarch64") || lower.contains("arm64") {
+            score += 5;
+        } else if lower.contains("x86_64") || lower.contains("intel") {
+            score += if cfg!(target_arch = "x86_64") { 5 } else { 0 };
+        }
+        if best.as_ref().is_none_or(|b| score > b.0) {
+            best = Some((score, name.to_string(), url.to_string()));
+        }
+    }
+    best.map(|(_, n, u)| (n, u))
+}
+
+pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
+    let repo = update_repo();
+    let supported = cfg!(target_os = "macos");
+    let platform = std::env::consts::OS.to_string();
+
+    if !supported {
+        return UpdateCheckResponse {
+            supported: false,
+            platform,
+            repo,
+            current_version: CURRENT_VERSION.to_string(),
+            latest_version: None,
+            update_available: false,
+            release_name: None,
+            notes: None,
+            published_at: None,
+            asset_name: None,
+            download_url: None,
+            html_url: None,
+            message: "Auto-update is currently enabled for macOS only.".to_string(),
+        };
+    }
+
+    let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let resp = match client
+        .get(&api_url)
+        .header("User-Agent", format!("GlassFlow/{CURRENT_VERSION}"))
+        .header("Accept", "application/vnd.github+json")
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return UpdateCheckResponse {
+                supported: true,
+                platform,
+                repo,
+                current_version: CURRENT_VERSION.to_string(),
+                latest_version: None,
+                update_available: false,
+                release_name: None,
+                notes: None,
+                published_at: None,
+                asset_name: None,
+                download_url: None,
+                html_url: None,
+                message: format!("Could not reach GitHub Releases: {e}"),
+            };
+        }
+    };
+
+    if resp.status().as_u16() == 404 {
+        return UpdateCheckResponse {
+            supported: true,
+            platform,
+            repo: repo.clone(),
+            current_version: CURRENT_VERSION.to_string(),
+            latest_version: Some(CURRENT_VERSION.to_string()),
+            update_available: false,
+            release_name: None,
+            notes: None,
+            published_at: None,
+            asset_name: None,
+            download_url: None,
+            html_url: Some(format!("https://github.com/{repo}/releases")),
+            message: format!("You're on v{CURRENT_VERSION}. No published releases found yet."),
+        };
+    }
+
+    if !resp.status().is_success() {
+        return UpdateCheckResponse {
+            supported: true,
+            platform,
+            repo,
+            current_version: CURRENT_VERSION.to_string(),
+            latest_version: None,
+            update_available: false,
+            release_name: None,
+            notes: None,
+            published_at: None,
+            asset_name: None,
+            download_url: None,
+            html_url: None,
+            message: format!("GitHub returned HTTP {}", resp.status().as_u16()),
+        };
+    }
+
+    let val: Value = match resp.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            return UpdateCheckResponse {
+                supported: true,
+                platform,
+                repo,
+                current_version: CURRENT_VERSION.to_string(),
+                latest_version: None,
+                update_available: false,
+                release_name: None,
+                notes: None,
+                published_at: None,
+                asset_name: None,
+                download_url: None,
+                html_url: None,
+                message: format!("Invalid release metadata: {e}"),
+            };
+        }
+    };
+
+    let tag = val.get("tag_name").and_then(Value::as_str).unwrap_or("");
+    let latest_version = tag.trim().trim_start_matches(['v', 'V']).to_string();
+    let release_name = val.get("name").and_then(Value::as_str).map(ToString::to_string);
+    let notes = val
+        .get("body")
+        .and_then(Value::as_str)
+        .map(|s| s.chars().take(600).collect::<String>());
+    let published_at = val
+        .get("published_at")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+    let html_url = val
+        .get("html_url")
+        .and_then(Value::as_str)
+        .map(ToString::to_string);
+
+    let asset = val
+        .get("assets")
+        .and_then(Value::as_array)
+        .and_then(|a| pick_macos_asset(a));
+    let (asset_name, download_url) = match asset {
+        Some((n, u)) => (Some(n), Some(u)),
+        None => (None, None),
+    };
+
+    let newer = !latest_version.is_empty() && is_newer_version(CURRENT_VERSION, &latest_version);
+    let message = if newer {
+        if download_url.is_some() {
+            format!("Update v{latest_version} is ready to install.")
+        } else {
+            format!("Version v{latest_version} is out (no macOS installer asset attached).")
+        }
+    } else {
+        format!("Glass Flow is up to date (v{CURRENT_VERSION}).")
+    };
+
+    UpdateCheckResponse {
+        supported: true,
+        platform,
+        repo,
+        current_version: CURRENT_VERSION.to_string(),
+        latest_version: if latest_version.is_empty() {
+            None
+        } else {
+            Some(latest_version)
+        },
+        update_available: newer,
+        release_name,
+        notes,
+        published_at,
+        asset_name,
+        download_url,
+        html_url,
+        message,
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub async fn install_macos_update(
+    client: &Client,
+    req: &UpdateInstallRequest,
+) -> Result<String, String> {
+    use std::path::PathBuf;
+    use std::process::Command;
+    use tokio::io::AsyncWriteExt;
+
+    if !is_allowed_download_url(&req.download_url) {
+        return Err("Update download URL must come from GitHub Releases".to_string());
+    }
+
+    // Locate the currently running .app bundle
+    let exe_path = std::env::current_exe().map_err(|e| format!("Cannot locate running binary: {e}"))?;
+    let mut app_bundle: Option<PathBuf> = None;
+    for ancestor in exe_path.ancestors() {
+        if ancestor.extension().and_then(|s| s.to_str()) == Some("app") {
+            app_bundle = Some(ancestor.to_path_buf());
+            break;
+        }
+    }
+    let target_app = app_bundle.ok_or_else(|| {
+        "Auto-install requires running from Glass Flow.app bundle (not cargo run).".to_string()
+    })?;
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let work_dir = PathBuf::from(format!("/tmp/glass-flow-update-{stamp}"));
+    let extract_dir = work_dir.join("extracted");
+    let mnt_dir = work_dir.join("mnt");
+    std::fs::create_dir_all(&extract_dir)
+        .map_err(|e| format!("Failed to create temp update dir: {e}"))?;
+
+    let lower_name = req.asset_name.to_lowercase();
+    let is_dmg = lower_name.ends_with(".dmg") || req.download_url.to_lowercase().ends_with(".dmg");
+    let archive_path = work_dir.join(if is_dmg { "update.dmg" } else { "update.zip" });
+
+    let resp = client
+        .get(&req.download_url)
+        .header("User-Agent", format!("GlassFlow/{CURRENT_VERSION}"))
+        .timeout(Duration::from_secs(180))
+        .send()
+        .await
+        .map_err(|e| format!("Download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Download returned HTTP {}", resp.status().as_u16()));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading update download: {e}"))?;
+    if bytes.len() < 1024 * 100 {
+        return Err("Downloaded update file is unexpectedly small.".to_string());
+    }
+    let mut file = tokio::fs::File::create(&archive_path)
+        .await
+        .map_err(|e| format!("Failed to write update file: {e}"))?;
+    file.write_all(&bytes)
+        .await
+        .map_err(|e| format!("Failed to save update file: {e}"))?;
+    file.flush()
+        .await
+        .map_err(|e| format!("Failed to flush update file: {e}"))?;
+
+    let staged_app = work_dir.join("Glass Flow.app");
+    if is_dmg {
+        std::fs::create_dir_all(&mnt_dir)
+            .map_err(|e| format!("Failed to create mount dir: {e}"))?;
+        let attach = Command::new("hdiutil")
+            .args([
+                "attach",
+                "-nobrowse",
+                "-readonly",
+                "-mountpoint",
+                mnt_dir.to_str().unwrap_or(""),
+                archive_path.to_str().unwrap_or(""),
+            ])
+            .output()
+            .map_err(|e| format!("Failed to mount DMG: {e}"))?;
+        if !attach.status.success() {
+            return Err(format!(
+                "hdiutil attach failed: {}",
+                String::from_utf8_lossy(&attach.stderr).trim()
+            ));
+        }
+        let found = find_app_bundle(&mnt_dir);
+        let copy_res = match found {
+            Some(src) => Command::new("ditto")
+                .args([src.to_str().unwrap_or(""), staged_app.to_str().unwrap_or("")])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false),
+            None => false,
+        };
+        let _ = Command::new("hdiutil")
+            .args(["detach", "-force", mnt_dir.to_str().unwrap_or("")])
+            .status();
+        if !copy_res {
+            return Err("Could not locate Glass Flow.app inside the downloaded DMG.".to_string());
+        }
+    } else {
+        let unzip = Command::new("ditto")
+            .args([
+                "-x",
+                "-k",
+                archive_path.to_str().unwrap_or(""),
+                extract_dir.to_str().unwrap_or(""),
+            ])
+            .output()
+            .map_err(|e| format!("Failed to unzip update: {e}"))?;
+        if !unzip.status.success() {
+            return Err(format!(
+                "Unzip failed: {}",
+                String::from_utf8_lossy(&unzip.stderr).trim()
+            ));
+        }
+        let found = find_app_bundle(&extract_dir)
+            .ok_or_else(|| "Could not locate Glass Flow.app inside the downloaded archive.".to_string())?;
+        let copied = Command::new("ditto")
+            .args([found.to_str().unwrap_or(""), staged_app.to_str().unwrap_or("")])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !copied {
+            return Err("Failed to stage updated app bundle.".to_string());
+        }
+    }
+
+    // Preserve existing bundled yt-dlp if the new release archive omitted it
+    let old_ytdlp = target_app.join("Contents/MacOS/yt-dlp");
+    let new_ytdlp = staged_app.join("Contents/MacOS/yt-dlp");
+    if old_ytdlp.exists() && !new_ytdlp.exists() {
+        let _ = std::fs::copy(&old_ytdlp, &new_ytdlp);
+        let _ = Command::new("chmod").args(["+x", new_ytdlp.to_str().unwrap_or("")]).status();
+    }
+
+    let pid = std::process::id();
+    let script_path = work_dir.join("apply-update.sh");
+    let script = format!(
+        r#"#!/bin/sh
+set -e
+while kill -0 {pid} 2>/dev/null; do sleep 0.2; done
+rm -rf "{target}"
+ditto "{staged}" "{target}"
+open -n "{target}"
+rm -rf "{work}"
+"#,
+        pid = pid,
+        target = target_app.display(),
+        staged = staged_app.display(),
+        work = work_dir.display(),
+    );
+    std::fs::write(&script_path, script)
+        .map_err(|e| format!("Failed to create updater helper script: {e}"))?;
+    let _ = Command::new("chmod")
+        .args(["+x", script_path.to_str().unwrap_or("")])
+        .status();
+
+    // Launch detached helper script and schedule graceful exit shortly after HTTP response flushes
+    Command::new("/bin/sh")
+        .arg(&script_path)
+        .spawn()
+        .map_err(|e| format!("Failed to launch updater script: {e}"))?;
+
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        std::process::exit(0);
+    });
+
+    Ok(format!("Installing update into {} and restarting...", target_app.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn find_app_bundle(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() && p.extension().and_then(|s| s.to_str()) == Some("app") {
+            return Some(p);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "macos"))]
+pub async fn install_macos_update(
+    _client: &Client,
+    _req: &UpdateInstallRequest,
+) -> Result<String, String> {
+    Err("Auto-update install is currently supported on macOS only.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compares_semver_versions() {
+        assert!(is_newer_version("0.1.0", "0.1.1"));
+        assert!(is_newer_version("0.1.0", "v0.2.0"));
+        assert!(is_newer_version("0.9.9", "1.0.0"));
+        assert!(!is_newer_version("0.1.0", "0.1.0"));
+        assert!(!is_newer_version("0.2.0", "v0.1.9"));
+    }
+
+    #[test]
+    fn validates_github_download_urls() {
+        assert!(is_allowed_download_url("https://github.com/jayant1309/glass-flow-rs/releases/download/v0.2.0/Glass.dmg"));
+        assert!(is_allowed_download_url("https://objects.githubusercontent.com/some/asset.zip"));
+        assert!(!is_allowed_download_url("https://evil.example.com/update.dmg"));
+    }
+}

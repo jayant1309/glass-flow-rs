@@ -11,6 +11,7 @@ export class AudioEngine {
     this.preampNode = null;
     this.eqNodes = [];
     this.outputNode = null;
+    this.monoGains = null;
     this.freqData = null;
     this.sourceConnected = false;
     this.userUnlocked = false;
@@ -152,9 +153,31 @@ export class AudioEngine {
       });
       this.outputNode = this.audioCtx.createGain();
       this.analyser = this.audioCtx.createAnalyser();
-      this.analyser.fftSize = 256;
-      this.analyser.smoothingTimeConstant = 0.8;
+      this.analyser.fftSize = 512;
+      this.analyser.smoothingTimeConstant = 0.56;
+      this.analyser.minDecibels = -78;
+      this.analyser.maxDecibels = -18;
 
+      // WebKit-safe mono/stereo matrix (avoids mutating channelCount="explicit" on a live GainNode,
+      // which silences audio in macOS WKWebView).
+      const splitter = this.audioCtx.createChannelSplitter(2);
+      const merger = this.audioCtx.createChannelMerger(2);
+      const gLL = this.audioCtx.createGain();
+      const gRL = this.audioCtx.createGain();
+      const gLR = this.audioCtx.createGain();
+      const gRR = this.audioCtx.createGain();
+      this.monoGains = { gLL, gRL, gLR, gRR };
+
+      splitter.connect(gLL, 0);
+      splitter.connect(gRL, 1);
+      splitter.connect(gLR, 0);
+      splitter.connect(gRR, 1);
+      gLL.connect(merger, 0, 0);
+      gRL.connect(merger, 0, 0);
+      gLR.connect(merger, 0, 1);
+      gRR.connect(merger, 0, 1);
+
+      // Tap analyser BEFORE outputNode volume gain so FFT stays full-strength at any listening volume
       let tail = source;
       tail.connect(this.preampNode);
       tail = this.preampNode;
@@ -162,12 +185,14 @@ export class AudioEngine {
         tail.connect(node);
         tail = node;
       }
-      tail.connect(this.outputNode);
-      this.outputNode.connect(this.analyser);
-      this.analyser.connect(this.audioCtx.destination);
+      tail.connect(splitter);
+      merger.connect(this.analyser);
+      merger.connect(this.outputNode);
+      this.outputNode.connect(this.audioCtx.destination);
 
       this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
       this.sourceConnected = true;
+      this.setVolume(this.linearVolume);
       this._syncDspNodes();
       return true;
     } catch {
@@ -204,13 +229,21 @@ export class AudioEngine {
         else this.eqNodes[i].gain.value = g;
       }
     }
-    if (this.outputNode) {
-      try {
-        this.outputNode.channelCountMode = s.monoAudio ? "explicit" : "max";
-        this.outputNode.channelCount = s.monoAudio ? 1 : 2;
-        this.outputNode.channelInterpretation = "speakers";
-      } catch {
-        // Ignore
+    if (this.monoGains) {
+      const { gLL, gRL, gLR, gRR } = this.monoGains;
+      const mono = Boolean(s.monoAudio);
+      const keep = mono ? 0.5 : 1.0;
+      const cross = mono ? 0.5 : 0.0;
+      if (isRunning) {
+        gLL.gain.setTargetAtTime(keep, now, 0.015);
+        gRR.gain.setTargetAtTime(keep, now, 0.015);
+        gRL.gain.setTargetAtTime(cross, now, 0.015);
+        gLR.gain.setTargetAtTime(cross, now, 0.015);
+      } else {
+        gLL.gain.value = keep;
+        gRR.gain.value = keep;
+        gRL.gain.value = cross;
+        gLR.gain.value = cross;
       }
     }
   }
@@ -312,7 +345,18 @@ export class AudioEngine {
     const effective = this.dspSettings.exponentialVolume
       ? Math.pow(clamped, 1.85)
       : clamped;
-    this.el.volume = effective;
+    if (this.sourceConnected && this.outputNode && this.audioCtx) {
+      // Keep <audio> element at full gain so the pre-fader AnalyserNode sees crisp real audio peaks
+      this.el.volume = 1.0;
+      const now = this.audioCtx.currentTime;
+      if (this.audioCtx.state === "running") {
+        this.outputNode.gain.setTargetAtTime(clamped === 0 ? 0 : effective, now, 0.015);
+      } else {
+        this.outputNode.gain.value = clamped === 0 ? 0 : effective;
+      }
+    } else {
+      this.el.volume = effective;
+    }
     this.el.muted = clamped === 0;
   }
 

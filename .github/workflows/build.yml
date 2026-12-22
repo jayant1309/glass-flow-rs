@@ -21,6 +21,8 @@ jobs:
     name: macOS (.dmg & .app)
     if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +40,18 @@ jobs:
       - name: Build macOS bundle
         run: npx tauri build --bundles app,dmg
 
+      - name: Bundle yt-dlp into macOS app & zip for auto-updater
+        run: |
+          APP=$(ls -d target/release/bundle/macos/*.app src-tauri/target/release/bundle/macos/*.app 2>/dev/null | head -n1)
+          if [ -n "$APP" ]; then
+            curl -L --fail -o "$APP/Contents/MacOS/yt-dlp" "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+            chmod +x "$APP/Contents/MacOS/yt-dlp"
+            mkdir -p dist-release
+            ditto -c -k --sequesterRsrc --keepParent "$APP" "dist-release/Glass-Flow-macOS-arm64.zip"
+            DMG=$(ls target/release/bundle/dmg/*.dmg src-tauri/target/release/bundle/dmg/*.dmg 2>/dev/null | head -n1 || true)
+            if [ -n "$DMG" ]; then cp "$DMG" "dist-release/Glass-Flow-macOS.dmg"; fi
+          fi
+
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -47,6 +61,15 @@ jobs:
             target/release/bundle/macos/*.app
             src-tauri/target/release/bundle/dmg/*.dmg
             src-tauri/target/release/bundle/macos/*.app
+            dist-release/*
+
+      - name: Publish GitHub Release asset (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist-release/Glass-Flow-macOS.dmg
+            dist-release/Glass-Flow-macOS-arm64.zip
 
   build-windows:
     name: Windows (.exe & .msi)

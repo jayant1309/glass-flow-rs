@@ -13,13 +13,26 @@ export class LyricsView {
 
     this.manualScrollUntil = 0;
     this.isVisible = false;
+    this._scrollRafId = null;
+    this._scrollTargetTop = 0;
+    this._scrollVelocity = 0;
+    this._lastScrollTime = 0;
 
     this._bindEvents();
+  }
+
+  _cancelScrollAnim() {
+    if (this._scrollRafId !== null) {
+      cancelAnimationFrame(this._scrollRafId);
+      this._scrollRafId = null;
+    }
+    this._scrollVelocity = 0;
   }
 
   _bindEvents() {
     const markManualScroll = () => {
       if ((this.mode !== "synced" && this.mode !== "karaoke") || !this.isVisible) return;
+      this._cancelScrollAnim();
       this.manualScrollUntil = performance.now() + 3500;
       this.resyncBtn.hidden = false;
     };
@@ -44,6 +57,7 @@ export class LyricsView {
   }
 
   setIdle() {
+    this._cancelScrollAnim();
     this.mode = "idle";
     this.lines = [];
     this.lineEls = [];
@@ -152,6 +166,7 @@ export class LyricsView {
   }
 
   _renderTimedLines(isKaraoke) {
+    this._cancelScrollAnim();
     this.scrollEl.innerHTML = "";
     const frag = document.createDocumentFragment();
 
@@ -312,11 +327,45 @@ export class LyricsView {
   _scrollToActive(smooth = true) {
     if (this.activeIndex < 0 || !this.lineEls[this.activeIndex]) return;
     const activeEl = this.lineEls[this.activeIndex];
-    const targetTop =
-      activeEl.offsetTop - this.scrollEl.clientHeight * 0.36 + activeEl.offsetHeight * 0.5;
-    this.scrollEl.scrollTo({
-      top: Math.max(0, targetTop),
-      behavior: smooth ? "smooth" : "auto",
-    });
+    const maxScroll = Math.max(0, this.scrollEl.scrollHeight - this.scrollEl.clientHeight);
+    const rawTarget =
+      activeEl.offsetTop - this.scrollEl.clientHeight * 0.46 + activeEl.offsetHeight * 0.5;
+    const targetTop = Math.max(0, Math.min(maxScroll, rawTarget));
+
+    if (!smooth || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      this._cancelScrollAnim();
+      this.scrollEl.scrollTop = targetTop;
+      return;
+    }
+
+    // Critically-damped spring glide (smooth, zero WKWebView native scroll stutter)
+    this._scrollTargetTop = targetTop;
+    if (this._scrollRafId !== null) return;
+
+    let pos = this.scrollEl.scrollTop;
+    this._lastScrollTime = performance.now();
+    const stiffness = 62;
+    const damping = 15.8;
+
+    const tick = (now) => {
+      const dt = Math.min(0.032, Math.max(0.001, (now - this._lastScrollTime) / 1000));
+      this._lastScrollTime = now;
+      const disp = pos - this._scrollTargetTop;
+      const force = -stiffness * disp - damping * this._scrollVelocity;
+      this._scrollVelocity += force * dt;
+      pos += this._scrollVelocity * dt;
+
+      if (Math.abs(disp) < 0.45 && Math.abs(this._scrollVelocity) < 0.45) {
+        this.scrollEl.scrollTop = this._scrollTargetTop;
+        this._scrollVelocity = 0;
+        this._scrollRafId = null;
+        return;
+      }
+
+      this.scrollEl.scrollTop = pos;
+      this._scrollRafId = requestAnimationFrame(tick);
+    };
+
+    this._scrollRafId = requestAnimationFrame(tick);
   }
 }

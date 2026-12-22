@@ -1,8 +1,10 @@
+use crate::artwork::ArtworkService;
 use crate::metadata::clean_track_metadata;
 use crate::spotify::SpotifyService;
 use crate::types::{
-    BecauseYouListenedShelf, ExploreAlbum, ExploreResponse, PersonalizedHomeResponse,
-    PlaylistDetail, RecommendHomeRequest, SmartRadioRequest, TasteArtistSeed, Track,
+    ArtistDetail, ArtistSummary, BecauseYouListenedShelf, ExploreAlbum, ExploreResponse,
+    PersonalizedHomeResponse, PlaylistDetail, RecommendHomeRequest, SmartRadioRequest,
+    TasteArtistSeed, Track, UnifiedSearchResponse,
 };
 use crate::youtube::{parse_duration_text, validate_video_id, YouTubeService};
 use futures_util::future::join_all;
@@ -160,6 +162,15 @@ fn seed_allows_modifiers(title: &str) -> bool {
         .any(|kw| l.contains(kw))
 }
 
+fn clean_deezer_image(url: &str) -> String {
+    let u = url.trim();
+    if u.is_empty() || u.contains("/artist//") || u.contains("/cover//") {
+        String::new()
+    } else {
+        u.to_string()
+    }
+}
+
 fn is_hd_square_art(url: &str) -> bool {
     url.contains("cdn-images.dzcdn.net")
         || url.contains("e-cdns-images.dzcdn.net")
@@ -296,6 +307,7 @@ pub fn parse_ytm_next_response(data: &Value) -> Vec<Track> {
             art_hydrated: true,
             source: "ytmusic".to_string(),
             reason: None,
+            album: None,
         });
     }
 
@@ -327,21 +339,29 @@ pub fn parse_deezer_tracks(val: &Value, reason: Option<&str>) -> Vec<Track> {
             .trim()
             .to_string();
         let duration = item.get("duration").and_then(Value::as_u64).unwrap_or(0);
+        let album_title = item
+            .pointer("/album/title")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let cover_xl = item
             .pointer("/album/cover_xl")
             .and_then(Value::as_str)
+            .map(clean_deezer_image)
             .filter(|s| !s.is_empty());
         let cover_big = item
             .pointer("/album/cover_big")
             .and_then(Value::as_str)
+            .map(clean_deezer_image)
             .filter(|s| !s.is_empty());
         let cover_med = item
             .pointer("/album/cover_medium")
             .and_then(Value::as_str)
+            .map(clean_deezer_image)
             .filter(|s| !s.is_empty());
 
-        let thumb = cover_xl.or(cover_big).or(cover_med).unwrap_or("").to_string();
-        let fallback = cover_big.or(cover_med).unwrap_or(&thumb).to_string();
+        let thumb = cover_xl.or(cover_big.clone()).or(cover_med.clone()).unwrap_or_default();
+        let fallback = cover_big.or(cover_med).unwrap_or_else(|| thumb.clone());
 
         out.push(Track {
             id: None,
@@ -355,6 +375,7 @@ pub fn parse_deezer_tracks(val: &Value, reason: Option<&str>) -> Vec<Track> {
             art_hydrated: true,
             source: "deezer".to_string(),
             reason: reason.map(ToString::to_string),
+            album: album_title,
         });
     }
     out
@@ -640,6 +661,7 @@ pub struct RecommendService {
     ytm_radio_cache: Mutex<LruCache<String, (Instant, Vec<Track>)>>,
     explore_cache: Mutex<Option<(Instant, ExploreResponse)>>,
     deezer_album_cache: Mutex<LruCache<String, (Instant, PlaylistDetail)>>,
+    artist_detail_cache: Mutex<LruCache<String, (Instant, ArtistDetail)>>,
     deezer_sem: Arc<Semaphore>,
 }
 
@@ -658,12 +680,13 @@ impl RecommendService {
             ytm_radio_cache: Mutex::new(LruCache::new(NonZeroUsize::new(200).unwrap())),
             explore_cache: Mutex::new(None),
             deezer_album_cache: Mutex::new(LruCache::new(NonZeroUsize::new(80).unwrap())),
+            artist_detail_cache: Mutex::new(LruCache::new(NonZeroUsize::new(80).unwrap())),
             deezer_sem: Arc::new(Semaphore::new(4)),
         }
     }
 
-    pub async fn fetch_explore(&self, client: &Client) -> ExploreResponse {
-        {
+    pub async fn fetch_explore(&self, client: &Client, force_refresh: bool) -> ExploreResponse {
+        if !force_refresh {
             let guard = self.explore_cache.lock().await;
             if let Some((ts, cached)) = guard.as_ref() {
                 if ts.elapsed() < DEEZER_GRAPH_TTL {
@@ -706,7 +729,25 @@ impl RecommendService {
             }
         };
 
-        let (mut hot_albums, mut hot_tracks) = tokio::join!(albums_fut, tracks_fut);
+        let artists_fut = async {
+            let resp = client
+                .get("https://api.deezer.com/chart/0/artists?limit=16")
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await;
+            match resp {
+                Ok(r) if r.status().is_success() => r
+                    .json::<Value>()
+                    .await
+                    .map(|v| parse_deezer_chart_artists(&v))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        };
+
+        let (mut hot_albums, mut hot_tracks, mut hot_artists) =
+            tokio::join!(albums_fut, tracks_fut, artists_fut);
 
         // Fallback to Apple Music / iTunes public RSS charts when Deezer charts are geo-restricted
         if hot_albums.is_empty() || hot_tracks.is_empty() {
@@ -757,15 +798,508 @@ impl RecommendService {
             }
         }
 
+        if hot_artists.is_empty() && !hot_albums.is_empty() {
+            let mut seen = HashSet::new();
+            for alb in &hot_albums {
+                let norm = normalize_artist(&alb.artist);
+                if norm.is_empty() || norm == "various artists" || !seen.insert(norm) {
+                    continue;
+                }
+                let id = alb
+                    .artist_id
+                    .clone()
+                    .unwrap_or_else(|| format!("name:{}", alb.artist));
+                hot_artists.push(ArtistSummary {
+                    id,
+                    name: alb.artist.clone(),
+                    picture: alb.cover.clone(),
+                    fans: 0,
+                    source: if alb.id.starts_with("it-") {
+                        "itunes".to_string()
+                    } else {
+                        "deezer".to_string()
+                    },
+                });
+                if hot_artists.len() >= 12 {
+                    break;
+                }
+            }
+        }
+
         let result = ExploreResponse {
             hot_albums,
             hot_tracks,
+            hot_artists,
         };
 
         if !result.hot_albums.is_empty() || !result.hot_tracks.is_empty() {
             *self.explore_cache.lock().await = Some((Instant::now(), result.clone()));
         }
         result
+    }
+
+    pub async fn fetch_artist_detail(
+        &self,
+        client: &Client,
+        id_or_name: &str,
+        name_hint: Option<&str>,
+    ) -> Result<ArtistDetail, String> {
+        let raw_key = id_or_name.trim();
+        let cache_key = if raw_key.is_empty() {
+            name_hint.unwrap_or("").trim().to_lowercase()
+        } else {
+            raw_key.to_lowercase()
+        };
+        if cache_key.is_empty() {
+            return Err("Artist id or name is required".to_string());
+        }
+
+        {
+            let mut guard = self.artist_detail_cache.lock().await;
+            if let Some((ts, cached)) = guard.get(&cache_key) {
+                if ts.elapsed() < DEEZER_GRAPH_TTL {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+
+        let detail = if !raw_key.is_empty() && raw_key.chars().all(|c| c.is_ascii_digit()) {
+            self.fetch_deezer_artist_detail_by_id(client, raw_key).await
+        } else if let Some(digits) = raw_key.strip_prefix("it-") {
+            if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                Err("Invalid iTunes artist id".to_string())
+            } else {
+                self.fetch_itunes_artist_detail_by_id(client, digits).await
+            }
+        } else {
+            let query_name = raw_key
+                .strip_prefix("name:")
+                .or(name_hint)
+                .unwrap_or(raw_key)
+                .trim();
+            if query_name.is_empty() {
+                return Err("Artist name is required".to_string());
+            }
+            if let Some(dz) = self.lookup_deezer_artist(client, query_name).await {
+                match self
+                    .fetch_deezer_artist_detail_by_id(client, &dz.id.to_string())
+                    .await
+                {
+                    Ok(d) => Ok(d),
+                    Err(_) => self.fetch_itunes_artist_by_name(client, query_name).await,
+                }
+            } else {
+                self.fetch_itunes_artist_by_name(client, query_name).await
+            }
+        }?;
+
+        self.artist_detail_cache
+            .lock()
+            .await
+            .put(cache_key, (Instant::now(), detail.clone()));
+        Ok(detail)
+    }
+
+    async fn fetch_deezer_artist_detail_by_id(
+        &self,
+        client: &Client,
+        artist_id: &str,
+    ) -> Result<ArtistDetail, String> {
+        let info_fut = async {
+            let _permit = self.deezer_sem.acquire().await.ok()?;
+            let resp = client
+                .get(format!("https://api.deezer.com/artist/{artist_id}"))
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<Value>().await.ok()
+        };
+
+        let top_fut = async {
+            let Ok(_permit) = self.deezer_sem.acquire().await else {
+                return Vec::new();
+            };
+            let Ok(resp) = client
+                .get(format!("https://api.deezer.com/artist/{artist_id}/top"))
+                .query(&[("limit", "15")])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+            else {
+                return Vec::new();
+            };
+            if !resp.status().is_success() {
+                return Vec::new();
+            }
+            resp.json::<Value>()
+                .await
+                .map(|v| parse_deezer_tracks(&v, None))
+                .unwrap_or_default()
+        };
+
+        let albums_fut = async {
+            let Ok(_permit) = self.deezer_sem.acquire().await else {
+                return Value::Null;
+            };
+            let Ok(resp) = client
+                .get(format!("https://api.deezer.com/artist/{artist_id}/albums"))
+                .query(&[("limit", "30")])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+            else {
+                return Value::Null;
+            };
+            if !resp.status().is_success() {
+                return Value::Null;
+            }
+            resp.json::<Value>().await.unwrap_or(Value::Null)
+        };
+
+        let related_fut = async {
+            let Ok(_permit) = self.deezer_sem.acquire().await else {
+                return Vec::new();
+            };
+            let Ok(resp) = client
+                .get(format!("https://api.deezer.com/artist/{artist_id}/related"))
+                .query(&[("limit", "12")])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+            else {
+                return Vec::new();
+            };
+            if !resp.status().is_success() {
+                return Vec::new();
+            }
+            resp.json::<Value>()
+                .await
+                .map(|v| parse_deezer_chart_artists(&v))
+                .unwrap_or_default()
+        };
+
+        let (info_opt, top_tracks, albums_val, related_artists) =
+            tokio::join!(info_fut, top_fut, albums_fut, related_fut);
+
+        let info = info_opt.ok_or_else(|| "Artist not found on Deezer".to_string())?;
+        if info.get("error").is_some() {
+            return Err("Artist not found on Deezer".to_string());
+        }
+        let name = info
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            return Err("Artist missing name".to_string());
+        }
+        let picture = info
+            .get("picture_xl")
+            .or_else(|| info.get("picture_big"))
+            .or_else(|| info.get("picture_medium"))
+            .and_then(Value::as_str)
+            .map(clean_deezer_image)
+            .unwrap_or_default();
+        let fans = info.get("nb_fan").and_then(Value::as_u64).unwrap_or(0);
+        let album_count = info.get("nb_album").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let albums = dedupe_and_sort_albums(parse_deezer_artist_albums(&albums_val, &name, artist_id));
+        let banner = if !picture.is_empty() {
+            picture.clone()
+        } else {
+            albums.first().map(|a| a.cover.clone()).unwrap_or_default()
+        };
+
+        Ok(ArtistDetail {
+            id: artist_id.to_string(),
+            name,
+            picture,
+            banner,
+            fans,
+            album_count: album_count.max(albums.len()),
+            source: "deezer".to_string(),
+            top_tracks,
+            albums,
+            related_artists,
+        })
+    }
+
+    async fn fetch_itunes_artist_by_name(
+        &self,
+        client: &Client,
+        name: &str,
+    ) -> Result<ArtistDetail, String> {
+        let resp = client
+            .get("https://itunes.apple.com/search")
+            .query(&[
+                ("term", name),
+                ("entity", "musicArtist"),
+                ("limit", "5"),
+            ])
+            .header("User-Agent", BROWSER_UA)
+            .timeout(Duration::from_secs(8))
+            .send()
+            .await
+            .map_err(|e| format!("Could not reach iTunes artist search: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("iTunes returned HTTP {}", resp.status().as_u16()));
+        }
+        let val: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid iTunes artist JSON: {e}"))?;
+        let norm_target = normalize_artist(name);
+        let results = val
+            .get("results")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("Artist \"{name}\" not found"))?;
+        let chosen = results
+            .iter()
+            .find(|r| {
+                r.get("artistName")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| normalize_artist(n) == norm_target)
+            })
+            .or_else(|| results.first())
+            .ok_or_else(|| format!("Artist \"{name}\" not found"))?;
+        let artist_id = chosen
+            .get("artistId")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("Artist \"{name}\" missing id"))?;
+        self.fetch_itunes_artist_detail_by_id(client, &artist_id.to_string())
+            .await
+    }
+
+    async fn fetch_itunes_artist_detail_by_id(
+        &self,
+        client: &Client,
+        digits: &str,
+    ) -> Result<ArtistDetail, String> {
+        let albums_fut = async {
+            let resp = client
+                .get("https://itunes.apple.com/lookup")
+                .query(&[("id", digits), ("entity", "album"), ("limit", "25")])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<Value>().await.ok()
+        };
+        let songs_fut = async {
+            let resp = client
+                .get("https://itunes.apple.com/lookup")
+                .query(&[("id", digits), ("entity", "song"), ("limit", "15")])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<Value>().await.ok()
+        };
+
+        let (albums_opt, songs_opt) = tokio::join!(albums_fut, songs_fut);
+        let albums_val = albums_opt.unwrap_or(Value::Null);
+        let songs_val = songs_opt.unwrap_or(Value::Null);
+        parse_itunes_artist_detail(&albums_val, &songs_val)
+            .ok_or_else(|| "Artist not found on iTunes".to_string())
+    }
+
+    pub async fn search_catalog(
+        &self,
+        client: &Client,
+        youtube: &YouTubeService,
+        artwork: &ArtworkService,
+        spotify: &SpotifyService,
+        query: &str,
+        limit: usize,
+    ) -> UnifiedSearchResponse {
+        let q = query.trim();
+        let track_limit = limit.clamp(1, 24);
+
+        let tracks_fut = async {
+            let mut tracks = youtube
+                .search_tracks(client, q, track_limit)
+                .await
+                .unwrap_or_default();
+            if !tracks.is_empty() {
+                artwork
+                    .hydrate_tracks(client, spotify, &mut tracks, 12)
+                    .await;
+                return tracks;
+            }
+            // Fallback to Deezer tracks when YouTube search returns empty
+            let _permit = self.deezer_sem.acquire().await.ok();
+            let resp = client
+                .get("https://api.deezer.com/search/track")
+                .query(&[("q", q), ("limit", "16")])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await;
+            match resp {
+                Ok(r) if r.status().is_success() => r
+                    .json::<Value>()
+                    .await
+                    .map(|v| parse_deezer_tracks(&v, None))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        };
+
+        let albums_fut = async {
+            let dz_albums = {
+                let _permit = self.deezer_sem.acquire().await.ok();
+                match client
+                    .get("https://api.deezer.com/search/album")
+                    .query(&[("q", q), ("limit", "14")])
+                    .header("User-Agent", BROWSER_UA)
+                    .timeout(Duration::from_secs(8))
+                    .send()
+                    .await
+                {
+                    Ok(r) if r.status().is_success() => r
+                        .json::<Value>()
+                        .await
+                        .map(|v| parse_deezer_chart_albums(&v))
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                }
+            };
+            if !dz_albums.is_empty() {
+                return dz_albums;
+            }
+            match client
+                .get("https://itunes.apple.com/search")
+                .query(&[("term", q), ("entity", "album"), ("limit", "14")])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r
+                    .json::<Value>()
+                    .await
+                    .map(|v| parse_itunes_search_albums(&v))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        };
+
+        let artists_fut = async {
+            let dz_artists = {
+                let _permit = self.deezer_sem.acquire().await.ok();
+                match client
+                    .get("https://api.deezer.com/search/artist")
+                    .query(&[("q", q), ("limit", "12")])
+                    .header("User-Agent", BROWSER_UA)
+                    .timeout(Duration::from_secs(8))
+                    .send()
+                    .await
+                {
+                    Ok(r) if r.status().is_success() => r
+                        .json::<Value>()
+                        .await
+                        .map(|v| parse_deezer_chart_artists(&v))
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                }
+            };
+            if !dz_artists.is_empty() {
+                return dz_artists;
+            }
+            match client
+                .get("https://itunes.apple.com/search")
+                .query(&[("term", q), ("entity", "musicArtist"), ("limit", "10")])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r
+                    .json::<Value>()
+                    .await
+                    .map(|v| parse_itunes_search_artists(&v))
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            }
+        };
+
+        let (tracks, mut albums, mut artists) = tokio::join!(tracks_fut, albums_fut, artists_fut);
+
+        let q_norm = normalize_artist(q);
+        albums.sort_by_key(|a| {
+            let t = normalize_artist(&a.title);
+            let ar = normalize_artist(&a.artist);
+            if t == q_norm {
+                0
+            } else if t.starts_with(&q_norm) {
+                1
+            } else if ar == q_norm {
+                2
+            } else if t.contains(&q_norm) || ar.contains(&q_norm) {
+                3
+            } else {
+                4
+            }
+        });
+        artists.sort_by(|a, b| {
+            let score = |x: &ArtistSummary| {
+                let n = normalize_artist(&x.name);
+                let tier = if n == q_norm {
+                    0
+                } else if n.starts_with(&q_norm) {
+                    1
+                } else if n.contains(&q_norm) {
+                    2
+                } else {
+                    3
+                };
+                (tier, std::cmp::Reverse(x.fans))
+            };
+            score(a).cmp(&score(b))
+        });
+
+        // Enrich missing or placeholder artist pictures from matching albums/tracks
+        for artist in &mut artists {
+            artist.picture = clean_deezer_image(&artist.picture);
+            if !artist.picture.is_empty() {
+                continue;
+            }
+            let norm = normalize_artist(&artist.name);
+            if let Some(alb) = albums
+                .iter()
+                .find(|a| !a.cover.is_empty() && normalize_artist(&a.artist) == norm)
+            {
+                artist.picture = alb.cover.clone();
+            } else if let Some(tr) = tracks
+                .iter()
+                .find(|t| !t.thumbnail.is_empty() && normalize_artist(&t.artist) == norm)
+            {
+                artist.picture = tr.thumbnail.clone();
+            }
+        }
+
+        UnifiedSearchResponse {
+            query: q.to_string(),
+            tracks,
+            albums,
+            artists,
+        }
     }
 
     pub async fn fetch_deezer_album(
@@ -1211,11 +1745,19 @@ impl RecommendService {
         graphs.extend(extra_graphs);
 
         if graphs.is_empty() && local_ytm_tracks.iter().all(|(_, v)| v.is_empty()) {
+            let mut rec_tracks = spotify_feed.recommended_tracks;
+            if req.refresh_seed > 0 {
+                rec_tracks.sort_by(|a, b| {
+                    let ja = hash_jitter(&normalize_track_key(&a.title, &a.artist), req.refresh_seed);
+                    let jb = hash_jitter(&normalize_track_key(&b.title, &b.artist), req.refresh_seed);
+                    jb.partial_cmp(&ja).unwrap_or(std::cmp::Ordering::Equal)
+                });
+            }
             return PersonalizedHomeResponse {
                 mode: "discovery".to_string(),
                 daily_mixes: Vec::new(),
                 because_you_listened: None,
-                recommended_tracks: spotify_feed.recommended_tracks,
+                recommended_tracks: rec_tracks,
                 playlists: spotify_feed.playlists,
                 saved_playlists: spotify_feed.saved_playlists,
                 personal: spotify_feed.personal,
@@ -1422,6 +1964,9 @@ impl RecommendService {
                     track_count: mix_tracks.len(),
                     url: String::new(),
                     source: "daily-mix".to_string(),
+                    artist: None,
+                    artist_id: None,
+                    year: None,
                     tracks: mix_tracks,
                 });
             }
@@ -1462,6 +2007,9 @@ impl RecommendService {
                 track_count: discover_tracks.len(),
                 url: String::new(),
                 source: "discover-weekly".to_string(),
+                artist: None,
+                artist_id: None,
+                year: None,
                 tracks: discover_tracks,
             });
         }
@@ -1713,6 +2261,7 @@ mod tests {
             art_hydrated: true,
             source: src.to_string(),
             reason: None,
+            album: None,
         }
     }
 
@@ -1828,6 +2377,7 @@ mod tests {
                 "duration": 201,
                 "artist": { "id": 1, "name": "SZA" },
                 "album": {
+                    "title": "SOS",
                     "cover_xl": "https://cdn-images.dzcdn.net/images/cover/abc/1000x1000.jpg",
                     "cover_big": "https://cdn-images.dzcdn.net/images/cover/abc/500x500.jpg"
                 }
@@ -1837,7 +2387,9 @@ mod tests {
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].title, "Snooze");
         assert_eq!(tracks[0].artist, "SZA");
+        assert_eq!(tracks[0].album.as_deref(), Some("SOS"));
         assert_eq!(tracks[0].reason.as_deref(), Some("Similar to Frank Ocean"));
+        assert_eq!(clean_deezer_image("https://e-cdns-images.dzcdn.net/images/artist//500x500.jpg"), "");
 
         let err = json!({ "error": { "type": "Exception", "message": "Quota limit exceeded", "code": 4 } });
         assert!(parse_deezer_tracks(&err, None).is_empty());
@@ -1969,10 +2521,170 @@ mod tests {
         let detail = parse_deezer_album_detail(&detail_json).unwrap();
         assert_eq!(detail.name, "After Hours");
         assert_eq!(detail.source, "deezer");
+        assert_eq!(detail.artist.as_deref(), Some("The Weeknd"));
+        assert_eq!(detail.year.as_deref(), Some("2020"));
         assert_eq!(detail.tracks.len(), 1);
         assert_eq!(detail.tracks[0].title, "Blinding Lights");
+        assert_eq!(detail.tracks[0].album.as_deref(), Some("After Hours"));
         assert_eq!(detail.tracks[0].duration, 200);
     }
+
+    #[test]
+    fn parses_artists_and_dedupes_discography() {
+        let artists_val = json!({
+            "data": [{
+                "id": 4050205,
+                "name": "The Weeknd",
+                "picture_xl": "https://cdn-images.dzcdn.net/images/artist/abc/1000x1000.jpg",
+                "nb_fan": 12345678
+            }]
+        });
+        let artists = parse_deezer_chart_artists(&artists_val);
+        assert_eq!(artists.len(), 1);
+        assert_eq!(artists[0].id, "4050205");
+        assert_eq!(artists[0].fans, 12345678);
+        assert_eq!(artists[0].source, "deezer");
+
+        let albums_val = json!({
+            "data": [
+                {
+                    "id": 1,
+                    "title": "After Hours",
+                    "cover_xl": "https://cdn-images.dzcdn.net/a.jpg",
+                    "release_date": "2020-03-20",
+                    "nb_tracks": 14,
+                    "record_type": "album"
+                },
+                {
+                    "id": 2,
+                    "title": "After Hours",
+                    "cover_xl": "https://cdn-images.dzcdn.net/b.jpg",
+                    "release_date": "2020-03-20",
+                    "nb_tracks": 17,
+                    "record_type": "album"
+                },
+                {
+                    "id": 3,
+                    "title": "Dawn FM",
+                    "cover_xl": "https://cdn-images.dzcdn.net/c.jpg",
+                    "release_date": "2022-01-07",
+                    "nb_tracks": 16,
+                    "record_type": "album"
+                }
+            ]
+        });
+        let discog = dedupe_and_sort_albums(parse_deezer_artist_albums(&albums_val, "The Weeknd", "4050205"));
+        assert_eq!(discog.len(), 2);
+        assert_eq!(discog[0].title, "Dawn FM");
+        assert_eq!(discog[1].title, "After Hours");
+        assert_eq!(discog[1].track_count, 17);
+        assert_eq!(discog[1].artist_id.as_deref(), Some("4050205"));
+    }
+
+    #[test]
+    fn parses_itunes_search_and_artist_detail() {
+        let search_albums = json!({
+            "results": [{
+                "collectionId": 1440857781,
+                "collectionName": "Starboy",
+                "artistName": "The Weeknd",
+                "artistId": 479756766,
+                "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+                "releaseDate": "2016-11-25T08:00:00Z",
+                "trackCount": 18
+            }]
+        });
+        let parsed_albs = parse_itunes_search_albums(&search_albums);
+        assert_eq!(parsed_albs.len(), 1);
+        assert_eq!(parsed_albs[0].id, "it-1440857781");
+        assert_eq!(parsed_albs[0].artist_id.as_deref(), Some("it-479756766"));
+        assert!(parsed_albs[0].cover.contains("600x600bb.jpg"));
+
+        let search_artists = json!({
+            "results": [{
+                "artistId": 479756766,
+                "artistName": "The Weeknd"
+            }]
+        });
+        let parsed_arts = parse_itunes_search_artists(&search_artists);
+        assert_eq!(parsed_arts.len(), 1);
+        assert_eq!(parsed_arts[0].id, "it-479756766");
+        assert_eq!(parsed_arts[0].source, "itunes");
+
+        let lookup_albums = json!({
+            "results": [
+                { "wrapperType": "artist", "artistId": 479756766, "artistName": "The Weeknd" },
+                {
+                    "wrapperType": "collection",
+                    "collectionId": 1440857781,
+                    "collectionName": "Starboy",
+                    "artistName": "The Weeknd",
+                    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg",
+                    "releaseDate": "2016-11-25T08:00:00Z",
+                    "trackCount": 18
+                }
+            ]
+        });
+        let lookup_songs = json!({
+            "results": [
+                { "wrapperType": "artist", "artistId": 479756766, "artistName": "The Weeknd" },
+                {
+                    "wrapperType": "track",
+                    "trackName": "Starboy",
+                    "artistName": "The Weeknd",
+                    "trackTimeMillis": 230453,
+                    "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg"
+                }
+            ]
+        });
+        let detail = parse_itunes_artist_detail(&lookup_albums, &lookup_songs).unwrap();
+        assert_eq!(detail.name, "The Weeknd");
+        assert_eq!(detail.id, "it-479756766");
+        assert_eq!(detail.albums.len(), 1);
+        assert_eq!(detail.top_tracks.len(), 1);
+        assert_eq!(detail.top_tracks[0].duration, 230);
+    }
+}
+
+pub fn parse_deezer_chart_artists(val: &Value) -> Vec<ArtistSummary> {
+    if val.get("error").is_some() {
+        return Vec::new();
+    }
+    let Some(arr) = val.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_u64().map(|n| n.to_string()).or_else(|| v.as_str().map(ToString::to_string)))
+            .unwrap_or_default();
+        let name = item
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if id.is_empty() || name.is_empty() {
+            continue;
+        }
+        let picture = item
+            .get("picture_xl")
+            .or_else(|| item.get("picture_big"))
+            .or_else(|| item.get("picture_medium"))
+            .and_then(Value::as_str)
+            .map(clean_deezer_image)
+            .unwrap_or_default();
+        let fans = item.get("nb_fan").and_then(Value::as_u64).unwrap_or(0);
+        out.push(ArtistSummary {
+            id,
+            name,
+            picture,
+            fans,
+            source: "deezer".to_string(),
+        });
+    }
+    out
 }
 
 pub fn parse_deezer_chart_albums(val: &Value) -> Vec<ExploreAlbum> {
@@ -2003,30 +2715,131 @@ pub fn parse_deezer_chart_albums(val: &Value) -> Vec<ExploreAlbum> {
             .unwrap_or("Various Artists")
             .trim()
             .to_string();
+        let artist_id = item.pointer("/artist/id").and_then(|v| {
+            v.as_u64()
+                .map(|n| n.to_string())
+                .or_else(|| v.as_str().map(ToString::to_string))
+        });
         let cover = item
             .get("cover_xl")
             .or_else(|| item.get("cover_big"))
             .or_else(|| item.get("cover_medium"))
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+            .map(clean_deezer_image)
+            .unwrap_or_default();
         let year = item
             .get("release_date")
             .and_then(Value::as_str)
             .and_then(|d| d.split('-').next())
             .filter(|y| y.len() == 4)
-            .unwrap_or("New")
+            .unwrap_or("")
             .to_string();
         let track_count = item.get("nb_tracks").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let record_type = item
+            .get("record_type")
+            .and_then(Value::as_str)
+            .map(ToString::to_string)
+            .or_else(|| Some("album".to_string()));
         out.push(ExploreAlbum {
             id,
             title,
             artist,
+            artist_id,
             cover,
             year,
             track_count,
+            record_type,
         });
     }
+    out
+}
+
+pub fn parse_deezer_artist_albums(
+    val: &Value,
+    fallback_artist: &str,
+    artist_id: &str,
+) -> Vec<ExploreAlbum> {
+    if val.get("error").is_some() {
+        return Vec::new();
+    }
+    let Some(arr) = val.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let id = item
+            .get("id")
+            .and_then(|v| v.as_u64().map(|n| n.to_string()).or_else(|| v.as_str().map(ToString::to_string)))
+            .unwrap_or_default();
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if id.is_empty() || title.is_empty() {
+            continue;
+        }
+        let cover = item
+            .get("cover_xl")
+            .or_else(|| item.get("cover_big"))
+            .or_else(|| item.get("cover_medium"))
+            .and_then(Value::as_str)
+            .map(clean_deezer_image)
+            .unwrap_or_default();
+        let year = item
+            .get("release_date")
+            .and_then(Value::as_str)
+            .and_then(|d| d.split('-').next())
+            .filter(|y| y.len() == 4)
+            .unwrap_or("")
+            .to_string();
+        let track_count = item.get("nb_tracks").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let record_type = item
+            .get("record_type")
+            .and_then(Value::as_str)
+            .map(ToString::to_string)
+            .or_else(|| Some("album".to_string()));
+        out.push(ExploreAlbum {
+            id,
+            title,
+            artist: fallback_artist.to_string(),
+            artist_id: Some(artist_id.to_string()),
+            cover,
+            year,
+            track_count,
+            record_type,
+        });
+    }
+    out
+}
+
+pub fn dedupe_and_sort_albums(albums: Vec<ExploreAlbum>) -> Vec<ExploreAlbum> {
+    let mut map: HashMap<String, ExploreAlbum> = HashMap::new();
+    for alb in albums {
+        let key = NON_ALNUM_RE
+            .replace_all(&alb.title.to_lowercase(), " ")
+            .trim()
+            .to_string();
+        let key = if key.is_empty() {
+            alb.id.clone()
+        } else {
+            key
+        };
+        if let Some(existing) = map.get_mut(&key) {
+            if alb.track_count > existing.track_count {
+                *existing = alb;
+            }
+        } else {
+            map.insert(key, alb);
+        }
+    }
+    let mut out: Vec<ExploreAlbum> = map.into_values().collect();
+    out.sort_by(|a, b| {
+        let ya = a.year.parse::<u32>().unwrap_or(0);
+        let yb = b.year.parse::<u32>().unwrap_or(0);
+        yb.cmp(&ya).then_with(|| b.track_count.cmp(&a.track_count))
+    });
     out
 }
 
@@ -2044,19 +2857,25 @@ pub fn parse_deezer_album_detail(val: &Value) -> Option<PlaylistDetail> {
         .unwrap_or("Various Artists")
         .trim()
         .to_string();
+    let album_artist_id = val.pointer("/artist/id").and_then(|v| {
+        v.as_u64()
+            .map(|n| n.to_string())
+            .or_else(|| v.as_str().map(ToString::to_string))
+    });
     let cover = val
         .get("cover_xl")
         .or_else(|| val.get("cover_big"))
         .or_else(|| val.get("cover_medium"))
         .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+        .map(clean_deezer_image)
+        .unwrap_or_default();
     let cover_fallback = val
         .get("cover_big")
         .or_else(|| val.get("cover_medium"))
         .and_then(Value::as_str)
-        .unwrap_or(&cover)
-        .to_string();
+        .map(clean_deezer_image)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| cover.clone());
     let year = val
         .get("release_date")
         .and_then(Value::as_str)
@@ -2093,6 +2912,7 @@ pub fn parse_deezer_album_detail(val: &Value) -> Option<PlaylistDetail> {
             art_hydrated: true,
             source: "deezer".to_string(),
             reason: None,
+            album: Some(name.clone()),
         });
     }
     if tracks.is_empty() {
@@ -2100,7 +2920,7 @@ pub fn parse_deezer_album_detail(val: &Value) -> Option<PlaylistDetail> {
     }
 
     let subtitle = if year.is_empty() {
-        album_artist
+        album_artist.clone()
     } else {
         format!("{album_artist} · {year}")
     };
@@ -2113,6 +2933,13 @@ pub fn parse_deezer_album_detail(val: &Value) -> Option<PlaylistDetail> {
         track_count: tracks.len(),
         url: format!("https://www.deezer.com/album/{id}"),
         source: "deezer".to_string(),
+        artist: Some(album_artist),
+        artist_id: album_artist_id,
+        year: if year.is_empty() {
+            None
+        } else {
+            Some(year.to_string())
+        },
         tracks,
     })
 }
@@ -2180,12 +3007,256 @@ pub fn parse_itunes_chart_albums(val: &Value) -> Vec<ExploreAlbum> {
             id: format!("it-{raw_id}"),
             title,
             artist,
+            artist_id: None,
             cover,
             year,
             track_count,
+            record_type: Some("album".to_string()),
         });
     }
     out
+}
+
+pub fn parse_itunes_search_albums(val: &Value) -> Vec<ExploreAlbum> {
+    let Some(results) = val.get("results").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(results.len());
+    for item in results {
+        let Some(col_id) = item.get("collectionId").and_then(Value::as_u64) else {
+            continue;
+        };
+        let title = item
+            .get("collectionName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if title.is_empty() {
+            continue;
+        }
+        let artist = item
+            .get("artistName")
+            .and_then(Value::as_str)
+            .unwrap_or("Various Artists")
+            .trim()
+            .to_string();
+        let artist_id = item
+            .get("artistId")
+            .and_then(Value::as_u64)
+            .map(|id| format!("it-{id}"));
+        let raw_art = item
+            .get("artworkUrl100")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let cover = if raw_art.is_empty() {
+            String::new()
+        } else {
+            upgrade_itunes_art(raw_art)
+        };
+        let year = item
+            .get("releaseDate")
+            .and_then(Value::as_str)
+            .and_then(|d| d.split('-').next())
+            .filter(|y| y.len() == 4)
+            .unwrap_or("")
+            .to_string();
+        let track_count = item.get("trackCount").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let record_type = if track_count > 0 && track_count <= 3 {
+            "single"
+        } else if track_count > 3 && track_count <= 6 {
+            "ep"
+        } else {
+            "album"
+        };
+        out.push(ExploreAlbum {
+            id: format!("it-{col_id}"),
+            title,
+            artist,
+            artist_id,
+            cover,
+            year,
+            track_count,
+            record_type: Some(record_type.to_string()),
+        });
+    }
+    out
+}
+
+pub fn parse_itunes_search_artists(val: &Value) -> Vec<ArtistSummary> {
+    let Some(results) = val.get("results").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(results.len());
+    for item in results {
+        let Some(aid) = item.get("artistId").and_then(Value::as_u64) else {
+            continue;
+        };
+        let name = item
+            .get("artistName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        out.push(ArtistSummary {
+            id: format!("it-{aid}"),
+            name,
+            picture: String::new(),
+            fans: 0,
+            source: "itunes".to_string(),
+        });
+    }
+    out
+}
+
+pub fn parse_itunes_artist_detail(albums_val: &Value, songs_val: &Value) -> Option<ArtistDetail> {
+    let album_results = albums_val.get("results").and_then(Value::as_array);
+    let song_results = songs_val.get("results").and_then(Value::as_array);
+    let artist_obj = album_results
+        .and_then(|a| a.first())
+        .or_else(|| song_results.and_then(|a| a.first()))?;
+    let aid = artist_obj.get("artistId").and_then(Value::as_u64)?;
+    let name = artist_obj
+        .get("artistName")
+        .and_then(Value::as_str)?
+        .trim()
+        .to_string();
+
+    let mut albums = Vec::new();
+    if let Some(arr) = album_results {
+        for item in arr.iter().skip(1) {
+            if item.get("wrapperType").and_then(Value::as_str) != Some("collection") {
+                continue;
+            }
+            let Some(col_id) = item.get("collectionId").and_then(Value::as_u64) else {
+                continue;
+            };
+            let title = item
+                .get("collectionName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let raw_art = item
+                .get("artworkUrl100")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let cover = if raw_art.is_empty() {
+                String::new()
+            } else {
+                upgrade_itunes_art(raw_art)
+            };
+            let year = item
+                .get("releaseDate")
+                .and_then(Value::as_str)
+                .and_then(|d| d.split('-').next())
+                .filter(|y| y.len() == 4)
+                .unwrap_or("")
+                .to_string();
+            let track_count = item.get("trackCount").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let record_type = if track_count > 0 && track_count <= 3 {
+                "single"
+            } else if track_count > 3 && track_count <= 6 {
+                "ep"
+            } else {
+                "album"
+            };
+            albums.push(ExploreAlbum {
+                id: format!("it-{col_id}"),
+                title,
+                artist: name.clone(),
+                artist_id: Some(format!("it-{aid}")),
+                cover,
+                year,
+                track_count,
+                record_type: Some(record_type.to_string()),
+            });
+        }
+    }
+    let albums = dedupe_and_sort_albums(albums);
+
+    let mut top_tracks = Vec::new();
+    let mut seen_tracks = HashSet::new();
+    if let Some(arr) = song_results {
+        for item in arr.iter().skip(1) {
+            if item.get("wrapperType").and_then(Value::as_str) != Some("track") {
+                continue;
+            }
+            let title = item
+                .get("trackName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let artist = item
+                .get("artistName")
+                .and_then(Value::as_str)
+                .unwrap_or(&name)
+                .trim()
+                .to_string();
+            let key = normalize_track_key(&title, &artist);
+            if !seen_tracks.insert(key) {
+                continue;
+            }
+            let raw_art = item
+                .get("artworkUrl100")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let cover = if raw_art.is_empty() {
+                String::new()
+            } else {
+                upgrade_itunes_art(raw_art)
+            };
+            let dur_ms = item.get("trackTimeMillis").and_then(Value::as_u64).unwrap_or(0);
+            let album_title = item
+                .get("collectionName")
+                .and_then(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            top_tracks.push(Track {
+                id: None,
+                spotify_id: None,
+                title,
+                artist,
+                raw_title: None,
+                duration: dur_ms / 1000,
+                thumbnail: cover,
+                thumbnail_fallback: raw_art.to_string(),
+                art_hydrated: true,
+                source: "itunes".to_string(),
+                reason: None,
+                album: album_title,
+            });
+        }
+    }
+
+    let picture = albums
+        .first()
+        .map(|a| a.cover.clone())
+        .or_else(|| top_tracks.first().map(|t| t.thumbnail.clone()))
+        .unwrap_or_default();
+
+    Some(ArtistDetail {
+        id: format!("it-{aid}"),
+        name,
+        banner: picture.clone(),
+        picture,
+        fans: 0,
+        album_count: albums.len(),
+        source: "itunes".to_string(),
+        top_tracks,
+        albums,
+        related_artists: Vec::new(),
+    })
 }
 
 pub fn parse_itunes_chart_tracks(val: &Value) -> Vec<Track> {
@@ -2233,6 +3304,7 @@ pub fn parse_itunes_chart_tracks(val: &Value) -> Vec<Track> {
             art_hydrated: true,
             source: "itunes".to_string(),
             reason: Some("Hot & New".to_string()),
+            album: None,
         });
     }
     out
@@ -2256,6 +3328,10 @@ pub fn parse_itunes_album_detail(val: &Value) -> Option<PlaylistDetail> {
         .unwrap_or("Various Artists")
         .trim()
         .to_string();
+    let album_artist_id = album
+        .get("artistId")
+        .and_then(Value::as_u64)
+        .map(|id| format!("it-{id}"));
     let raw_art = album
         .get("artworkUrl100")
         .and_then(Value::as_str)
@@ -2303,6 +3379,7 @@ pub fn parse_itunes_album_detail(val: &Value) -> Option<PlaylistDetail> {
             art_hydrated: true,
             source: "itunes".to_string(),
             reason: None,
+            album: Some(name.clone()),
         });
     }
     if tracks.is_empty() {
@@ -2310,7 +3387,7 @@ pub fn parse_itunes_album_detail(val: &Value) -> Option<PlaylistDetail> {
     }
 
     let subtitle = if year.is_empty() {
-        album_artist
+        album_artist.clone()
     } else {
         format!("{album_artist} · {year}")
     };
@@ -2323,6 +3400,13 @@ pub fn parse_itunes_album_detail(val: &Value) -> Option<PlaylistDetail> {
         track_count: tracks.len(),
         url: format!("https://music.apple.com/us/album/{col_id}"),
         source: "itunes".to_string(),
+        artist: Some(album_artist),
+        artist_id: album_artist_id,
+        year: if year.is_empty() {
+            None
+        } else {
+            Some(year.to_string())
+        },
         tracks,
     })
 }

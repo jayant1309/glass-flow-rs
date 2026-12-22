@@ -26,6 +26,9 @@ pub fn run() {
                             win.start_dragging().map_err(|e| e.to_string())?;
                             Ok(false)
                         }
+                        glass_core::server::WindowAction::IsFullscreen => {
+                            win.is_fullscreen().map_err(|e| e.to_string())
+                        }
                     }
                 }))
             };

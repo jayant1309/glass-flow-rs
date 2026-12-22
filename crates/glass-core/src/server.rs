@@ -1,3 +1,4 @@
+use crate::artwork::{is_square_studio_art, ArtworkHydrateItem, ArtworkHydrateResult, ArtworkService};
 use crate::connect::{ConnectEvent, ConnectService};
 use crate::lyrics::LyricsService;
 use crate::recommend::RecommendService;
@@ -6,6 +7,7 @@ use crate::types::{
     DeviceIdentityUpdate, DeviceInfo, ManualPeerRequest, PlaybackSnapshot, RecommendHomeRequest,
     RemoteCommand, SmartRadioRequest, TasteTrackSeed, TransferRequest,
 };
+use crate::updater::{check_for_update, install_macos_update, UpdateInstallRequest};
 use crate::youtube::{normalize_quality, validate_video_id, YouTubeService};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
@@ -37,6 +39,7 @@ pub struct FrontendAssets;
 pub enum WindowAction {
     ToggleFullscreen,
     StartDrag,
+    IsFullscreen,
 }
 
 pub type WindowActionHandler =
@@ -47,6 +50,7 @@ pub struct AppState {
     pub spotify: SpotifyService,
     pub lyrics: LyricsService,
     pub youtube: YouTubeService,
+    pub artwork: ArtworkService,
     pub recommend: RecommendService,
     pub connect: Arc<ConnectService>,
     pub window_ctl: Option<WindowActionHandler>,
@@ -69,6 +73,7 @@ impl AppState {
             spotify: SpotifyService::new(),
             lyrics: LyricsService::new(),
             youtube: YouTubeService::new(),
+            artwork: ArtworkService::new(),
             recommend: RecommendService::new(),
             connect: Arc::new(ConnectService::new()),
             window_ctl,
@@ -82,11 +87,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/home", get(api_home))
         .route("/api/explore", get(api_explore))
         .route("/api/deezer/album", get(api_deezer_album))
+        .route("/api/artist", get(api_artist))
         .route("/api/recommend/home", post(api_recommend_home))
         .route("/api/recommend/radio", post(api_recommend_radio))
         .route("/api/spotify/playlist", get(api_spotify_playlist))
         .route("/api/spotify/track-art", get(api_spotify_track_art))
+        .route("/api/artwork/hydrate", post(api_artwork_hydrate))
         .route("/api/search", get(api_search))
+        .route("/api/search/all", get(api_search_all))
         .route("/api/resolve", get(api_resolve))
         .route("/api/prepare", get(api_prepare))
         .route("/api/radio", get(api_radio))
@@ -111,6 +119,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/connect/commands", get(api_connect_commands))
         .route("/api/platform/insets", get(api_platform_insets))
         .route("/api/window/action", post(api_window_action))
+        .route("/api/update/check", get(api_update_check))
+        .route("/api/update/install", post(api_update_install))
         .route(
             "/api/connect/remote/{peer_id}/state",
             get(api_connect_remote_state),
@@ -193,9 +203,51 @@ async fn api_home(
     Json(feed)
 }
 
-async fn api_explore(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let data = state.recommend.fetch_explore(&state.http).await;
+#[derive(Deserialize)]
+struct ExploreParams {
+    #[serde(default)]
+    refresh: Option<String>,
+}
+
+async fn api_explore(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ExploreParams>,
+) -> impl IntoResponse {
+    let force_refresh = params
+        .refresh
+        .as_deref()
+        .is_some_and(|s| matches!(s, "1" | "true" | "yes"));
+    let data = state.recommend.fetch_explore(&state.http, force_refresh).await;
     Json(data)
+}
+
+#[derive(Deserialize)]
+struct ArtistParams {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+}
+
+async fn api_artist(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ArtistParams>,
+) -> Response {
+    let id = params.id.trim();
+    let name = params.name.trim();
+    if id.is_empty() && name.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "detail": "Artist id or name is required" })),
+        )
+            .into_response();
+    }
+    let target = if !id.is_empty() { id } else { name };
+    let hint = if !name.is_empty() { Some(name) } else { None };
+    match state.recommend.fetch_artist_detail(&state.http, target, hint).await {
+        Ok(detail) => Json(detail).into_response(),
+        Err(msg) => (StatusCode::NOT_FOUND, Json(json!({ "detail": msg }))).into_response(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -329,9 +381,59 @@ async fn api_search(
     }
     let limit = params.limit.unwrap_or(20).clamp(1, 30);
     match state.youtube.search_tracks(&state.http, q, limit).await {
-        Ok(results) => Json(json!({ "results": results })).into_response(),
+        Ok(mut results) => {
+            // Upgrade any remaining 16:9 YouTube thumbnails to crisp 1:1 studio album art
+            state
+                .artwork
+                .hydrate_tracks(&state.http, &state.spotify, &mut results, 12)
+                .await;
+            Json(json!({ "results": results })).into_response()
+        }
         Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
     }
+}
+
+async fn api_search_all(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<SearchParams>,
+) -> Response {
+    let q = params.q.trim();
+    if q.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "detail": "Search query cannot be empty" })),
+        )
+            .into_response();
+    }
+    let limit = params.limit.unwrap_or(16).clamp(1, 24);
+    let data = state
+        .recommend
+        .search_catalog(
+            &state.http,
+            &state.youtube,
+            &state.artwork,
+            &state.spotify,
+            q,
+            limit,
+        )
+        .await;
+    Json(data).into_response()
+}
+
+#[derive(Deserialize)]
+struct ArtworkHydrateRequest {
+    items: Vec<ArtworkHydrateItem>,
+}
+
+async fn api_artwork_hydrate(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ArtworkHydrateRequest>,
+) -> impl IntoResponse {
+    let art = state
+        .artwork
+        .hydrate_batch(&state.http, &state.spotify, req.items)
+        .await;
+    Json(ArtworkHydrateResult { art })
 }
 
 #[derive(Deserialize)]
@@ -358,7 +460,21 @@ async fn api_resolve(
         .resolve_youtube_match(&state.http, &params.title, &params.artist, params.duration)
         .await
     {
-        Ok(res) => Json(res).into_response(),
+        Ok(mut res) => {
+            if !is_square_studio_art(&res.thumbnail) {
+                if let Some(pair) = state
+                    .artwork
+                    .lookup_studio_art(&state.http, &state.spotify, &params.title, &params.artist, None)
+                    .await
+                {
+                    if res.thumbnail_fallback.is_empty() {
+                        res.thumbnail_fallback = res.thumbnail.clone();
+                    }
+                    res.thumbnail = pair.thumbnail;
+                }
+            }
+            Json(res).into_response()
+        }
         Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
     }
 }
@@ -1027,6 +1143,33 @@ async fn api_window_action(
     }
 }
 
+async fn api_update_check(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let info = check_for_update(&state.http).await;
+    Json(info)
+}
+
+async fn api_update_install(
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<UpdateInstallRequest>,
+) -> Response {
+    if !peer_addr.ip().is_loopback() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "detail": "Update install is loopback-only" })),
+        )
+            .into_response();
+    }
+    match install_macos_update(&state.http, &req).await {
+        Ok(msg) => Json(json!({ "ok": true, "restarting": true, "message": msg })).into_response(),
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "detail": msg })),
+        )
+            .into_response(),
+    }
+}
+
 async fn static_handler(uri: Uri) -> Response {
     let raw_path = uri.path().trim_start_matches('/');
     let path = if raw_path.is_empty() {
@@ -1122,6 +1265,7 @@ mod tests {
         let handler: WindowActionHandler = Arc::new(|action| match action {
             WindowAction::ToggleFullscreen => Ok(true),
             WindowAction::StartDrag => Ok(false),
+            WindowAction::IsFullscreen => Ok(true),
         });
         let state = AppState::with_window_ctl(Some(handler));
 

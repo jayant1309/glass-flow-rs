@@ -1,12 +1,23 @@
 import { applyThumbWithFallback } from "./api.js";
 
-// Slower, lusher, critically-damped fluid spring physics (~680ms smooth glide)
-const STIFFNESS = 92;
-const DAMPING = 19;
-const SPLIT_STIFFNESS = 95;
-const SPLIT_DAMPING = 20;
-const PAUSE_STIFFNESS = 105;
-const PAUSE_DAMPING = 20;
+// Critically-damped fluid spring physics (locked 60/120Hz, zero bounce, zero jitter)
+const STIFFNESS = 240;
+const DAMPING = 31;
+const SPLIT_STIFFNESS = 96;
+const SPLIT_DAMPING = 19.6;
+const PAUSE_STIFFNESS = 98;
+const PAUSE_DAMPING = 19.8;
+const IDLE_STIFFNESS = 76;
+const IDLE_DAMPING = 17.5;
+const IDLE_WAKE_STIFFNESS = 190;
+const IDLE_WAKE_DAMPING = 27.6;
+const MAX_PHYSICS_STEP = 0.008;
+const WHEEL_PX_PER_CARD = 120;
+const WHEEL_COMMIT_PX = 52;
+const WHEEL_END_SNAP_PX = 24;
+const WHEEL_END_DELAY_MS = 85;
+const WHEEL_INERTIA_GRACE_MS = 120;
+const WHEEL_GAP_RESET_MS = 110;
 const VISIBLE_RADIUS = 4;
 
 function trackIdentity(track) {
@@ -28,6 +39,8 @@ export class CoverFlowCarousel {
     this.velocity = 0;
     this.targetIndex = 0;
 
+    this.splitLyricsOpen = false;
+    this.splitQueueOpen = false;
     this.splitTarget = 0;
     this.splitProgress = 0;
     this.splitVelocity = 0;
@@ -36,7 +49,12 @@ export class CoverFlowCarousel {
     this.pauseProgress = 1;
     this.pauseVelocity = 0;
 
+    this.idleTarget = 0;
+    this.idleProgress = 0;
+    this.idleVelocity = 0;
+
     this.isDragging = false;
+    this.pointerDownCard = null;
     this.dragStartX = 0;
     this.dragStartPos = 0;
     this.lastDragX = 0;
@@ -46,7 +64,20 @@ export class CoverFlowCarousel {
 
     this.rafId = null;
     this.lastFrameTime = 0;
-    this.wheelSnapTimer = null;
+    this.isWheeling = false;
+    this.wheelEndTimer = null;
+    this.wheelAnchorIndex = 0;
+    this.wheelAccum = 0;
+    this.wheelEventCount = 0;
+    this.wheelAxis = null; // "x" | "y" | null
+    this.wheelLastTime = 0;
+    this.wheelVelocity = 0; // cards/sec, EMA smoothed
+
+    this.wheelLocked = false;
+    this.wheelLockDir = 0;
+    this.wheelLockTime = 0;
+    this.wheelLockPeakAbs = 0;
+    this.wheelLockMinAbs = 0;
     this.cachedCardWidth = 280;
 
     this._measure();
@@ -57,9 +88,83 @@ export class CoverFlowCarousel {
     });
   }
 
+  get isInteracting() {
+    return this.isDragging || this.isWheeling;
+  }
+
+  _resetWheelState(clearLock = true) {
+    clearTimeout(this.wheelEndTimer);
+    this.wheelEndTimer = null;
+    this.isWheeling = false;
+    this.wheelAccum = 0;
+    this.wheelEventCount = 0;
+    this.wheelVelocity = 0;
+    if (clearLock) {
+      this.wheelLocked = false;
+      this.wheelLockDir = 0;
+      this.wheelAxis = null;
+    }
+  }
+
+  _commitWheelStep(nextIdx, now, absDelta, dir) {
+    this.isWheeling = false;
+    clearTimeout(this.wheelEndTimer);
+    this.wheelEndTimer = null;
+
+    const changed = nextIdx !== this.targetIndex;
+    this.targetIndex = nextIdx;
+
+    // Preserve smooth forward momentum into the critically-damped spring with zero overshoot
+    // Critically-damped overshoot threshold is v0 > sqrt(STIFFNESS) * |disp|
+    const disp = nextIdx - this.position;
+    const maxSafeVel = Math.sqrt(STIFFNESS) * Math.abs(disp) * 0.72;
+    const desiredVel = Math.abs(this.wheelVelocity) > 0.5 ? Math.abs(this.wheelVelocity) : 4.2;
+    this.velocity = Math.sign(disp) * Math.min(desiredVel, maxSafeVel);
+
+    this.wheelLocked = true;
+    this.wheelLockDir = dir;
+    this.wheelLockTime = now;
+    this.wheelLockPeakAbs = absDelta;
+    this.wheelLockMinAbs = absDelta;
+    this.wheelAccum = 0;
+    this.wheelEventCount = 0;
+
+    if (changed) {
+      this.callbacks.onSelectTrack?.(nextIdx);
+    }
+    this._ensureAnimating();
+  }
+
   _measure() {
     const w = this.stageEl.offsetWidth;
     if (w > 40) this.cachedCardWidth = w;
+    this._updateSplitLayoutVars();
+  }
+
+  _updateSplitLayoutVars() {
+    if (window.innerWidth <= 760 || document.body.classList.contains("is-tv")) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const cardW = this.cachedCardWidth || 280;
+    const safeAvailH = Math.max(200, vh - 196);
+    const safeHalfW = Math.max(240, vw * 0.44 - 36);
+    const maxSplitBoost = Math.max(
+      0.16,
+      Math.min(0.36, Math.min(safeAvailH, safeHalfW) / Math.max(120, cardW) - 1.0)
+    );
+    const renderedCoverW = cardW * (1 + maxSplitBoost);
+    const targetLyricsW = Math.min(vw * 0.42, 580);
+    // Equal horizontal margins: left screen->cover === cover->lyrics === lyrics->right screen
+    const gap = Math.max(36, (vw - renderedCoverW - targetLyricsW) / 3);
+    const lyricsW = Math.max(280, Math.min(targetLyricsW, vw - renderedCoverW - gap * 3));
+    const coverCenterX = gap + renderedCoverW / 2;
+    const coverTx = coverCenterX - vw / 2;
+    const lyricsLeft = gap * 2 + renderedCoverW;
+
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty("--split-cover-tx", `${coverTx.toFixed(1)}px`);
+    rootStyle.setProperty("--split-lyrics-left", `${lyricsLeft.toFixed(1)}px`);
+    rootStyle.setProperty("--split-lyrics-w", `${lyricsW.toFixed(1)}px`);
   }
 
   _createCardNode() {
@@ -94,6 +199,7 @@ export class CoverFlowCarousel {
     const clamped = Math.max(0, Math.min(activeIndex, Math.max(0, this.tracks.length - 1)));
     this.targetIndex = clamped;
     if (immediate) {
+      this._resetWheelState(true);
       this.position = clamped;
       this.velocity = 0;
     }
@@ -108,8 +214,14 @@ export class CoverFlowCarousel {
    */
   syncTracksInPlace(tracks, activeIndex = this.targetIndex) {
     this.tracks = tracks.slice();
-    const clamped = Math.max(0, Math.min(activeIndex, Math.max(0, this.tracks.length - 1)));
-    this.targetIndex = clamped;
+    const maxIdx = Math.max(0, this.tracks.length - 1);
+    const clamped = Math.max(0, Math.min(activeIndex, maxIdx));
+    this.wheelAnchorIndex = Math.max(0, Math.min(this.wheelAnchorIndex, maxIdx));
+    if (this.isDragging || this.isWheeling) {
+      this.targetIndex = Math.max(0, Math.min(this.targetIndex, maxIdx));
+    } else {
+      this.targetIndex = clamped;
+    }
 
     // Refresh any mounted card whose underlying track identity changed
     for (const [idx, cardObj] of this.mounted.entries()) {
@@ -132,6 +244,9 @@ export class CoverFlowCarousel {
   setActiveIndex(index, immediate = false) {
     if (!this.tracks.length) return;
     const clamped = Math.max(0, Math.min(index, this.tracks.length - 1));
+    if (immediate || clamped !== this.targetIndex) {
+      this._resetWheelState(immediate);
+    }
     this.targetIndex = clamped;
     if (immediate) {
       this.position = clamped;
@@ -141,15 +256,69 @@ export class CoverFlowCarousel {
   }
 
   setSplitLyrics(enabled) {
-    this.splitTarget = enabled ? 1 : 0;
+    this.splitLyricsOpen = Boolean(enabled);
+    if (this.splitLyricsOpen) this._measure();
+    const nextTarget = this.splitLyricsOpen || this.splitQueueOpen ? 1 : 0;
+    if (
+      this.splitTarget === nextTarget &&
+      Math.abs(this.splitProgress - nextTarget) <= 0.0006 &&
+      Math.abs(this.splitVelocity) <= 0.0006
+    ) {
+      return;
+    }
+    this.splitTarget = nextTarget;
+    this._ensureAnimating();
+  }
+
+  setSplitQueue(enabled) {
+    this.splitQueueOpen = Boolean(enabled);
+    const nextTarget = this.splitLyricsOpen || this.splitQueueOpen ? 1 : 0;
+    if (
+      this.splitTarget === nextTarget &&
+      Math.abs(this.splitProgress - nextTarget) <= 0.0006 &&
+      Math.abs(this.splitVelocity) <= 0.0006
+    ) {
+      return;
+    }
+    this.splitTarget = nextTarget;
     this._ensureAnimating();
   }
 
   setPaused(paused, immediate = false) {
-    this.pauseTarget = paused ? 1 : 0;
+    const nextTarget = paused ? 1 : 0;
+    if (
+      !immediate &&
+      this.pauseTarget === nextTarget &&
+      Math.abs(this.pauseProgress - nextTarget) <= 0.0006 &&
+      Math.abs(this.pauseVelocity) <= 0.0006
+    ) {
+      return;
+    }
+    this.pauseTarget = nextTarget;
     if (immediate) {
       this.pauseProgress = this.pauseTarget;
       this.pauseVelocity = 0;
+      this.renderFrame();
+      return;
+    }
+    this._ensureAnimating();
+  }
+
+  setIdleFocus(enabled, immediate = false) {
+    const nextTarget = enabled ? 1 : 0;
+    document.body.classList.toggle("is-idle-focus", Boolean(enabled));
+    if (
+      !immediate &&
+      this.idleTarget === nextTarget &&
+      Math.abs(this.idleProgress - nextTarget) <= 0.0006 &&
+      Math.abs(this.idleVelocity) <= 0.0006
+    ) {
+      return;
+    }
+    this.idleTarget = nextTarget;
+    if (immediate) {
+      this.idleProgress = this.idleTarget;
+      this.idleVelocity = 0;
       this.renderFrame();
       return;
     }
@@ -166,8 +335,11 @@ export class CoverFlowCarousel {
   _bindInteractions() {
     this.viewportEl.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !this.tracks.length || this.splitTarget > 0.5) return;
+      this._resetWheelState(true);
       this._measure();
       this.isDragging = true;
+      // Capture clicked card BEFORE setPointerCapture redirects pointerup's e.target to viewportEl!
+      this.pointerDownCard = e.target.closest?.(".cf-card") || null;
       this.dragStartX = e.clientX;
       this.dragStartPos = this.position;
       this.lastDragX = e.clientX;
@@ -198,7 +370,9 @@ export class CoverFlowCarousel {
       else if (nextPos > maxIdx) nextPos = maxIdx + (nextPos - maxIdx) * 0.35;
 
       const stepDx = e.clientX - this.lastDragX;
-      this.dragVelocity = -(stepDx / dragScale) / dt;
+      const instVel = -(stepDx / dragScale) / dt;
+      this.dragVelocity =
+        this.movedDistance < 4 ? instVel : this.dragVelocity * 0.45 + instVel * 0.55;
       this.lastDragX = e.clientX;
       this.lastDragTime = now;
 
@@ -216,9 +390,13 @@ export class CoverFlowCarousel {
         // Ignore
       }
 
-      if (this.movedDistance < 8) {
-        const cardEl = e.target.closest?.(".cf-card");
-        if (cardEl) {
+      if (this.movedDistance < 10) {
+        const cardEl =
+          this.pointerDownCard ||
+          e.target.closest?.(".cf-card") ||
+          document.elementFromPoint(e.clientX, e.clientY)?.closest?.(".cf-card");
+        this.pointerDownCard = null;
+        if (cardEl && !cardEl.classList.contains("is-split-hidden")) {
           const clickedIdx = Number(cardEl.dataset.index);
           if (Number.isInteger(clickedIdx)) {
             if (clickedIdx === this.targetIndex) {
@@ -234,11 +412,21 @@ export class CoverFlowCarousel {
       }
 
       const maxIdx = Math.max(0, this.tracks.length - 1);
+      this.pointerDownCard = null;
+      if (performance.now() - this.lastDragTime > 80) {
+        this.dragVelocity = 0;
+      }
       const projected = this.position + Math.max(-1.8, Math.min(1.8, this.dragVelocity * 0.16));
       const snapped = Math.max(0, Math.min(maxIdx, Math.round(projected)));
       const changed = snapped !== this.targetIndex;
       this.targetIndex = snapped;
-      this.velocity = this.dragVelocity * 0.38;
+      const disp = snapped - this.position;
+      const maxSafeVel = Math.sqrt(STIFFNESS) * Math.abs(disp) * 0.72;
+      const rawVel = this.dragVelocity * 0.35;
+      this.velocity =
+        disp === 0 || Math.sign(disp) !== Math.sign(rawVel)
+          ? 0
+          : Math.sign(rawVel) * Math.min(Math.abs(rawVel), maxSafeVel);
       if (changed) {
         this.callbacks.onSelectTrack?.(snapped);
       }
@@ -259,29 +447,161 @@ export class CoverFlowCarousel {
     this.viewportEl.addEventListener(
       "wheel",
       (e) => {
-        if (!this.tracks.length || this.splitTarget > 0.5) return;
-        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-        if (Math.abs(delta) < 1) return;
+        if (!this.tracks.length || this.splitTarget > 0.5 || this.isDragging) return;
+
+        const now = performance.now();
+        const dtMs = this.wheelLastTime ? now - this.wheelLastTime : 999;
+
+        const absX = Math.abs(e.deltaX);
+        const absY = Math.abs(e.deltaY);
+        if (dtMs > 120) {
+          this.wheelAxis = null;
+        }
+        if (!this.wheelAxis) {
+          this.wheelAxis = absX > absY ? "x" : "y";
+        } else if (this.wheelAxis === "x" && absY >= 8 && absY > absX * 2.5) {
+          this.wheelAxis = "y";
+        } else if (this.wheelAxis === "y" && absX >= 8 && absX > absY * 2.5) {
+          this.wheelAxis = "x";
+        }
+
+        const rawDelta = this.wheelAxis === "x" ? e.deltaX : e.deltaY;
+        const modeScale = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 240 : 1;
+        const delta = rawDelta * modeScale;
+        const absDelta = Math.abs(delta);
+
+        if (absDelta < 0.5) {
+          if (this.isWheeling || this.wheelLocked) {
+            e.preventDefault();
+          }
+          return;
+        }
+
         e.preventDefault();
+        this.wheelLastTime = now;
 
         const maxIdx = Math.max(0, this.tracks.length - 1);
-        this.position = Math.max(
-          -0.35,
-          Math.min(maxIdx + 0.35, this.position + delta * 0.0021)
+
+        if (this.wheelLocked) {
+          const sinceLock = now - this.wheelLockTime;
+          const sign = Math.sign(delta);
+          const isNewGap = dtMs > WHEEL_GAP_RESET_MS;
+          const isReversal = sign !== this.wheelLockDir;
+          const isDiscreteTick = e.deltaMode !== 0 || (dtMs >= 45 && absDelta >= 12);
+          const isAccelSpike =
+            sinceLock >= WHEEL_INERTIA_GRACE_MS &&
+            absDelta > this.wheelLockMinAbs * 1.55 + 4 &&
+            absDelta >= 8;
+          const isSustainedPush =
+            sinceLock >= 220 &&
+            absDelta >= this.wheelLockPeakAbs * 0.88 &&
+            absDelta >= 10;
+
+          if (isNewGap || isReversal || isDiscreteTick || isAccelSpike || isSustainedPush) {
+            this.wheelLocked = false;
+          } else {
+            if (sinceLock < WHEEL_INERTIA_GRACE_MS) {
+              this.wheelLockPeakAbs = Math.max(this.wheelLockPeakAbs, absDelta);
+              this.wheelLockMinAbs = absDelta;
+            } else {
+              this.wheelLockMinAbs = Math.min(this.wheelLockMinAbs, absDelta);
+            }
+            return;
+          }
+        }
+
+        if (!this.isWheeling) {
+          this.isWheeling = true;
+          this.wheelAnchorIndex = this.targetIndex;
+          this.wheelAccum = 0;
+          this.wheelEventCount = 0;
+          this.wheelVelocity = 0;
+        }
+
+        this.wheelAccum += delta;
+        this.wheelEventCount += 1;
+
+        const stepCards = delta / WHEEL_PX_PER_CARD;
+        const instVel =
+          dtMs < 80
+            ? stepCards / Math.max(0.008, dtMs / 1000)
+            : Math.sign(delta) * 4.0;
+        this.wheelVelocity =
+          this.wheelEventCount === 1
+            ? instVel
+            : this.wheelVelocity * 0.5 + instVel * 0.5;
+
+        // Cap per-event visual jump so discrete wheel clicks glide instead of teleporting
+        const visualStep = Math.max(-0.26, Math.min(0.26, stepCards));
+        let nextPos = this.position + visualStep;
+        if (nextPos < 0) {
+          nextPos = Math.max(
+            -0.24,
+            this.position < 0 ? this.position + visualStep * 0.3 : nextPos * 0.3
+          );
+        } else if (nextPos > maxIdx) {
+          nextPos = Math.min(
+            maxIdx + 0.24,
+            this.position > maxIdx
+              ? this.position + visualStep * 0.3
+              : maxIdx + (nextPos - maxIdx) * 0.3
+          );
+        }
+        nextPos = Math.max(
+          this.wheelAnchorIndex - 0.65,
+          Math.min(this.wheelAnchorIndex + 0.65, nextPos)
         );
+        this.position = nextPos;
         this.velocity = 0;
         this.renderFrame();
 
-        clearTimeout(this.wheelSnapTimer);
-        this.wheelSnapTimer = setTimeout(() => {
-          const snapped = Math.max(0, Math.min(maxIdx, Math.round(this.position)));
+        const dir = Math.sign(this.wheelAccum);
+        const atEdge =
+          (this.wheelAnchorIndex <= 0 && dir < 0) ||
+          (this.wheelAnchorIndex >= maxIdx && dir > 0);
+        if (!atEdge && Math.abs(this.wheelAccum) >= WHEEL_COMMIT_PX) {
+          const nextIdx = Math.max(0, Math.min(maxIdx, this.wheelAnchorIndex + dir));
+          this._commitWheelStep(nextIdx, now, absDelta, dir);
+          return;
+        }
+
+        clearTimeout(this.wheelEndTimer);
+        this.wheelEndTimer = setTimeout(() => {
+          this.wheelEndTimer = null;
+          if (!this.isWheeling) return;
+          this.isWheeling = false;
+
+          const endDir = Math.sign(this.wheelAccum);
+          const dispFromAnchor = this.position - this.wheelAnchorIndex;
+          const isIsolatedMouseTick =
+            this.wheelEventCount <= 2 && Math.abs(this.wheelAccum) >= 14;
+          const isGentleSwipe =
+            Math.abs(this.wheelAccum) >= WHEEL_END_SNAP_PX &&
+            Math.sign(dispFromAnchor) === endDir &&
+            Math.abs(dispFromAnchor) >= 0.16;
+
+          let snapped = this.wheelAnchorIndex;
+          if (endDir !== 0 && (isIsolatedMouseTick || isGentleSwipe)) {
+            snapped = Math.max(0, Math.min(maxIdx, this.wheelAnchorIndex + endDir));
+          }
+
           const changed = snapped !== this.targetIndex;
           this.targetIndex = snapped;
+          if (changed) {
+            const disp = snapped - this.position;
+            const maxSafeVel = Math.sqrt(STIFFNESS) * Math.abs(disp) * 0.72;
+            const desiredVel =
+              Math.abs(this.wheelVelocity) > 0.5 ? Math.abs(this.wheelVelocity) : 4.2;
+            this.velocity = Math.sign(disp) * Math.min(desiredVel, maxSafeVel);
+          }
+          this.wheelAccum = 0;
+          this.wheelEventCount = 0;
+          this.wheelVelocity = 0;
           if (changed) {
             this.callbacks.onSelectTrack?.(snapped);
           }
           this._ensureAnimating();
-        }, 140);
+        }, WHEEL_END_DELAY_MS);
       },
       { passive: false }
     );
@@ -291,47 +611,68 @@ export class CoverFlowCarousel {
     if (this.rafId !== null) return;
     this.lastFrameTime = performance.now();
     const tick = (now) => {
-      const dt = Math.min(0.032, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+      const rawDt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
       this.lastFrameTime = now;
+      const steps = Math.ceil(rawDt / MAX_PHYSICS_STEP);
+      const dt = rawDt / steps;
 
-      let keepRunning = false;
+      let keepRunning = this.isDragging || this.isWheeling;
 
-      if (!this.isDragging) {
-        const disp = this.position - this.targetIndex;
-        const force = -STIFFNESS * disp - DAMPING * this.velocity;
-        this.velocity += force * dt;
-        this.position += this.velocity * dt;
+      for (let s = 0; s < steps; s++) {
+        if (!this.isDragging && !this.isWheeling) {
+          const disp = this.position - this.targetIndex;
+          const force = -STIFFNESS * disp - DAMPING * this.velocity;
+          this.velocity += force * dt;
+          this.position += this.velocity * dt;
 
-        if (Math.abs(disp) > 0.0005 || Math.abs(this.velocity) > 0.0005) {
-          keepRunning = true;
-        } else {
-          this.position = this.targetIndex;
-          this.velocity = 0;
+          if (Math.abs(disp) <= 0.0005 && Math.abs(this.velocity) <= 0.0005) {
+            this.position = this.targetIndex;
+            this.velocity = 0;
+          }
         }
-      } else {
-        keepRunning = true;
+
+        const sDisp = this.splitProgress - this.splitTarget;
+        const sForce = -SPLIT_STIFFNESS * sDisp - SPLIT_DAMPING * this.splitVelocity;
+        this.splitVelocity += sForce * dt;
+        this.splitProgress += this.splitVelocity * dt;
+        if (Math.abs(sDisp) <= 0.0006 && Math.abs(this.splitVelocity) <= 0.0006) {
+          this.splitProgress = this.splitTarget;
+          this.splitVelocity = 0;
+        }
+
+        const pDisp = this.pauseProgress - this.pauseTarget;
+        const pForce = -PAUSE_STIFFNESS * pDisp - PAUSE_DAMPING * this.pauseVelocity;
+        this.pauseVelocity += pForce * dt;
+        this.pauseProgress += this.pauseVelocity * dt;
+        if (Math.abs(pDisp) <= 0.0006 && Math.abs(this.pauseVelocity) <= 0.0006) {
+          this.pauseProgress = this.pauseTarget;
+          this.pauseVelocity = 0;
+        }
+
+        const iDisp = this.idleProgress - this.idleTarget;
+        const iK = this.idleTarget === 0 ? IDLE_WAKE_STIFFNESS : IDLE_STIFFNESS;
+        const iD = this.idleTarget === 0 ? IDLE_WAKE_DAMPING : IDLE_DAMPING;
+        const iForce = -iK * iDisp - iD * this.idleVelocity;
+        this.idleVelocity += iForce * dt;
+        this.idleProgress += this.idleVelocity * dt;
+        if (Math.abs(iDisp) <= 0.0006 && Math.abs(this.idleVelocity) <= 0.0006) {
+          this.idleProgress = this.idleTarget;
+          this.idleVelocity = 0;
+        }
       }
 
-      const sDisp = this.splitProgress - this.splitTarget;
-      const sForce = -SPLIT_STIFFNESS * sDisp - SPLIT_DAMPING * this.splitVelocity;
-      this.splitVelocity += sForce * dt;
-      this.splitProgress += this.splitVelocity * dt;
-      if (Math.abs(sDisp) > 0.0006 || Math.abs(this.splitVelocity) > 0.0006) {
+      if (
+        (!this.isDragging &&
+          !this.isWheeling &&
+          (Math.abs(this.position - this.targetIndex) > 0.0005 || Math.abs(this.velocity) > 0.0005)) ||
+        Math.abs(this.splitProgress - this.splitTarget) > 0.0006 ||
+        Math.abs(this.splitVelocity) > 0.0006 ||
+        Math.abs(this.pauseProgress - this.pauseTarget) > 0.0006 ||
+        Math.abs(this.pauseVelocity) > 0.0006 ||
+        Math.abs(this.idleProgress - this.idleTarget) > 0.0006 ||
+        Math.abs(this.idleVelocity) > 0.0006
+      ) {
         keepRunning = true;
-      } else {
-        this.splitProgress = this.splitTarget;
-        this.splitVelocity = 0;
-      }
-
-      const pDisp = this.pauseProgress - this.pauseTarget;
-      const pForce = -PAUSE_STIFFNESS * pDisp - PAUSE_DAMPING * this.pauseVelocity;
-      this.pauseVelocity += pForce * dt;
-      this.pauseProgress += this.pauseVelocity * dt;
-      if (Math.abs(pDisp) > 0.0006 || Math.abs(this.pauseVelocity) > 0.0006) {
-        keepRunning = true;
-      } else {
-        this.pauseProgress = this.pauseTarget;
-        this.pauseVelocity = 0;
       }
 
       this.renderFrame();
@@ -368,6 +709,15 @@ export class CoverFlowCarousel {
     const cardWidth = this.cachedCardWidth;
     const sp = Math.max(0, Math.min(1, this.splitProgress));
     const pp = Math.max(0, Math.min(1, this.pauseProgress));
+    const ip = Math.max(0, Math.min(1, this.idleProgress)) * (1 - sp);
+    // Compute safe maximum zoom so enlarged cover fills generously without clipping bars or right panel
+    const safeAvailH = Math.max(200, window.innerHeight - 196);
+    const maxIdleBoost = Math.max(0.08, Math.min(0.32, safeAvailH / Math.max(120, cardWidth) - 1.0));
+    const safeHalfW = Math.max(240, window.innerWidth * 0.44 - 36);
+    const maxSplitBoost = Math.max(
+      0.16,
+      Math.min(0.36, Math.min(safeAvailH, safeHalfW) / Math.max(120, cardWidth) - 1.0)
+    );
 
     for (let idx = minIdx; idx <= maxIdx; idx++) {
       let cardObj = this.mounted.get(idx);
@@ -388,45 +738,53 @@ export class CoverFlowCarousel {
       }
       cardObj.el.style.display = "";
 
-      // Convex 5-card pure-square fan (compositor-only transform + opacity)
+      // Strictly non-intersecting convex arc (prevents rotated planes slicing/ghosting in WebKit)
       let tx =
         sign *
         cardWidth *
-        (0.64 * Math.min(abs, 1) +
-          0.44 * Math.max(0, Math.min(abs - 1, 1)) +
+        (0.76 * Math.min(abs, 1) +
+          0.48 * Math.max(0, Math.min(abs - 1, 1)) +
           0.28 * Math.max(0, abs - 2));
-      let tz = -96 * Math.pow(abs, 1.15);
-      const rotY =
-        sign * (20 * Math.min(abs, 1) + 14 * Math.max(0, Math.min(abs - 1, 1.5)));
-      let scale = Math.max(0.54, 1 - 0.145 * abs);
+      let tz = -135 * Math.pow(abs, 1.3);
+      const rotY = sign * 14 * Math.tanh(abs * 1.1);
+      let scale = Math.max(0.56, 1 - 0.15 * abs);
       let opacity = abs <= 2.15 ? 1 : Math.max(0, 1 - (abs - 2.15) / 0.85);
-      const dimOpacity = Math.min(abs * 0.13 + pp * 0.12 * Math.min(abs, 1), 0.46);
+      const dimOpacity = Math.min(abs * 0.15 + pp * 0.1 * Math.min(abs, 1), 0.48);
 
-      // Apple Music-style pause zoom-out & gentle depth recession on active album cover
+      // Pure scale recession on pause (no negative Z push that could push center behind neighbors)
       if (pp > 0.001) {
         const centerWeight = Math.max(0, 1 - abs);
-        scale *= 1 - 0.135 * pp * centerWeight;
-        tz -= 42 * pp * centerWeight;
+        scale *= 1 - 0.115 * pp * centerWeight;
       }
 
+      const tBlend = Math.max(0, Math.min(1, abs / 0.75));
+      const sideBlend = tBlend * tBlend * (3 - 2 * tBlend);
+      const centerBlend = 1 - sideBlend;
+
       if (sp > 0.001) {
-        const isCenter = abs < 0.35;
-        if (isCenter) {
-          scale = scale * (1 + 0.025 * sp);
-        } else {
-          tx += sign * 58 * sp;
-          tz -= 84 * sp;
-          scale *= 1 - 0.08 * sp;
-          opacity *= Math.max(0, 1 - sp * 1.3);
-        }
+        scale *= 1 + (maxSplitBoost * centerBlend - 0.1 * sideBlend) * sp;
+        tx += sign * 68 * sideBlend * sp;
+        tz -= 105 * sideBlend * sp;
+        opacity *= 1 - sideBlend * Math.min(1, sp * 1.45);
+      }
+
+      // Idle Focus Mode (Lyrics closed + 6s stillness): hide prev/next covers & enlarge active album
+      if (ip > 0.001) {
+        scale *= 1 + (maxIdleBoost * centerBlend - 0.1 * sideBlend) * ip;
+        tx += sign * 74 * sideBlend * ip;
+        tz -= 120 * sideBlend * ip;
+        opacity *= 1 - sideBlend * Math.min(1, ip * 1.35);
       }
 
       const isActive = idx === this.targetIndex;
       cardObj.el.classList.toggle("is-active", isActive);
-      cardObj.el.classList.toggle("is-split-hidden", sp > 0.4 && abs >= 0.35);
-      cardObj.el.style.zIndex = String(100 - Math.round(abs * 10));
+      cardObj.el.classList.toggle(
+        "is-split-hidden",
+        (sp > 0.4 && abs >= 0.35) || (ip > 0.55 && abs >= 0.35)
+      );
+      cardObj.el.style.zIndex = String(Math.round(1000 - abs * 100));
       cardObj.el.style.opacity = opacity.toFixed(3);
-      cardObj.el.style.transform = `translate3d(${tx.toFixed(1)}px, 0px, ${tz.toFixed(1)}px) rotateY(${rotY.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
+      cardObj.el.style.transform = `translate3d(${tx.toFixed(2)}px, 0px, ${tz.toFixed(2)}px) rotateY(${rotY.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
       cardObj.dimEl.style.opacity = dimOpacity.toFixed(3);
     }
   }

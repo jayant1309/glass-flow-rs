@@ -12,12 +12,51 @@ export async function searchTracks(query, limit = 20, signal = undefined) {
   return data.results || [];
 }
 
-export async function fetchExplore() {
-  const res = await fetch("/api/explore");
+export async function fetchExplore(forceRefresh = false) {
+  const res = await fetch(forceRefresh ? "/api/explore?refresh=1" : "/api/explore");
   if (!res.ok) {
     throw new Error(`Failed to load Hot & New (${res.status})`);
   }
   return res.json();
+}
+
+export async function searchAll(query, limit = 16, signal = undefined) {
+  const params = new URLSearchParams({
+    q: query,
+    limit: String(limit),
+  });
+  const res = await fetch(`/api/search/all?${params.toString()}`, { signal });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(detail || `Search failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export async function fetchArtistDetail({ id = "", name = "" }, signal = undefined) {
+  const params = new URLSearchParams();
+  if (id) params.set("id", String(id));
+  if (name) params.set("name", String(name));
+  const res = await fetch(`/api/artist?${params.toString()}`, { signal });
+  if (!res.ok) {
+    let msg = `Failed to load artist (${res.status})`;
+    try {
+      const err = await res.json();
+      if (err.detail) msg = err.detail;
+    } catch {
+      // Ignore
+    }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+export function formatFans(count) {
+  const n = Number(count) || 0;
+  if (n <= 0) return "";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M fans`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}K fans`;
+  return `${n} fans`;
 }
 
 export async function fetchDeezerAlbum(albumId) {
@@ -52,7 +91,7 @@ export async function fetchHomeFeed(savedPlaylistIds = [], spotifyToken = null) 
   return res.json();
 }
 
-export async function fetchPersonalizedHome(payload, spotifyToken = null) {
+export async function fetchPersonalizedHome(payload, spotifyToken = null, signal = undefined) {
   const headers = { "Content-Type": "application/json" };
   if (spotifyToken) headers["X-Spotify-Token"] = spotifyToken;
 
@@ -60,6 +99,7 @@ export async function fetchPersonalizedHome(payload, spotifyToken = null) {
     method: "POST",
     headers,
     body: JSON.stringify(payload || {}),
+    signal,
   });
   if (!res.ok) {
     throw new Error(`Failed to load personalized Home (${res.status})`);
@@ -107,6 +147,59 @@ export async function fetchSpotifyTrackArt(ids = []) {
   if (!res.ok) return {};
   const data = await res.json();
   return data.art || {};
+}
+
+const studioArtClientCache = new Map();
+
+export function needsStudioArt(url) {
+  if (!url) return true;
+  const l = String(url).toLowerCase();
+  return l.includes("i.ytimg.com") || l.includes("img.youtube.com") || l.includes("ytimg.com/vi");
+}
+
+export async function hydrateStudioArtwork(items = []) {
+  const result = {};
+  const pending = [];
+
+  for (const item of items) {
+    if (!item || !item.key || !item.title) continue;
+    const cached = studioArtClientCache.get(item.key);
+    if (cached) {
+      result[item.key] = cached;
+      continue;
+    }
+    if (!needsStudioArt(item.thumbnail)) continue;
+    pending.push({
+      key: item.key,
+      title: item.title,
+      artist: item.artist || "",
+      spotifyId: item.spotifyId || null,
+      thumbnail: item.thumbnail || "",
+    });
+  }
+
+  for (let i = 0; i < pending.length; i += 20) {
+    const batch = pending.slice(i, i + 20);
+    try {
+      const res = await fetch("/api/artwork/hydrate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: batch }),
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      const map = data.art || {};
+      for (const [k, pair] of Object.entries(map)) {
+        if (pair && pair.thumbnail) {
+          studioArtClientCache.set(k, pair);
+          result[k] = pair;
+        }
+      }
+    } catch {
+      // Non-fatal artwork upgrade miss
+    }
+  }
+  return result;
 }
 
 export async function resolveYouTubeMatch(title, artist = "", duration = 0, signal = undefined) {

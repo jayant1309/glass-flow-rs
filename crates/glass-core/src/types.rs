@@ -49,6 +49,8 @@ pub struct Track {
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub album: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +75,12 @@ pub struct PlaylistDetail {
     pub track_count: usize,
     pub url: String,
     pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub artist: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub artist_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub year: Option<String>,
     pub tracks: Vec<Track>,
 }
 
@@ -234,9 +242,44 @@ pub struct ExploreAlbum {
     pub id: String,
     pub title: String,
     pub artist: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub artist_id: Option<String>,
     pub cover: String,
     pub year: String,
     pub track_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub record_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistSummary {
+    pub id: String,
+    pub name: String,
+    pub picture: String,
+    #[serde(default)]
+    pub fans: u64,
+    #[serde(default)]
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtistDetail {
+    pub id: String,
+    pub name: String,
+    pub picture: String,
+    #[serde(default)]
+    pub banner: String,
+    #[serde(default)]
+    pub fans: u64,
+    #[serde(default)]
+    pub album_count: usize,
+    #[serde(default)]
+    pub source: String,
+    pub top_tracks: Vec<Track>,
+    pub albums: Vec<ExploreAlbum>,
+    pub related_artists: Vec<ArtistSummary>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -244,6 +287,17 @@ pub struct ExploreAlbum {
 pub struct ExploreResponse {
     pub hot_albums: Vec<ExploreAlbum>,
     pub hot_tracks: Vec<Track>,
+    #[serde(default)]
+    pub hot_artists: Vec<ArtistSummary>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnifiedSearchResponse {
+    pub query: String,
+    pub tracks: Vec<Track>,
+    pub albums: Vec<ExploreAlbum>,
+    pub artists: Vec<ArtistSummary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
