@@ -47,6 +47,22 @@ class MediaPlaybackService : Service() {
         @Volatile
         private var pendingState: PlaybackData? = null
 
+        private const val MAX_ART_CACHE = 6
+        private val artLock = Any()
+        private val artCache = object : LinkedHashMap<String, Bitmap>(MAX_ART_CACHE + 1, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
+                return size > MAX_ART_CACHE
+            }
+        }
+
+        private fun getCachedArt(url: String): Bitmap? = synchronized(artLock) {
+            artCache[url]
+        }
+
+        private fun putCachedArt(url: String, bmp: Bitmap) = synchronized(artLock) {
+            artCache[url] = bmp
+        }
+
         private val bgExec = Executors.newCachedThreadPool()
         private val httpClient = OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -104,9 +120,7 @@ class MediaPlaybackService : Service() {
     private lateinit var mediaSession: MediaSessionCompat
     private var wakeLock: PowerManager.WakeLock? = null
     private var currentData: PlaybackData? = null
-    private var cachedArtUrl: String = ""
-    @Volatile
-    private var cachedArtBitmap: Bitmap? = null
+    private var loadingArtUrl: String = ""
     private var isInForeground: Boolean = false
 
     override fun onCreate() {
@@ -239,25 +253,29 @@ class MediaPlaybackService : Service() {
                 .build()
         )
 
-        val art = if (data.artworkUrl == cachedArtUrl) cachedArtBitmap else null
-        updateMetadataAndNotification(data, art, forceForegroundStart)
+        val cached = if (data.artworkUrl.isNotEmpty()) getCachedArt(data.artworkUrl) else null
+        updateMetadataAndNotification(data, cached, forceForegroundStart)
 
-        if (data.artworkUrl.isNotEmpty() && data.artworkUrl != cachedArtUrl) {
+        if (data.artworkUrl.isNotEmpty() && cached == null && loadingArtUrl != data.artworkUrl) {
             val targetUrl = data.artworkUrl
-            cachedArtUrl = targetUrl
-            cachedArtBitmap = null
+            loadingArtUrl = targetUrl
             bgExec.execute {
                 val bmp = fetchBitmap(targetUrl)
                 if (bmp != null) {
+                    putCachedArt(targetUrl, bmp)
                     mainHandler.post {
-                        if (cachedArtUrl == targetUrl && activeInstance === this) {
-                            cachedArtBitmap = bmp
+                        if (loadingArtUrl == targetUrl) loadingArtUrl = ""
+                        if (activeInstance === this) {
                             currentData?.let { latest ->
                                 if (latest.artworkUrl == targetUrl) {
                                     updateMetadataAndNotification(latest, bmp, forceForegroundStart = false)
                                 }
                             }
                         }
+                    }
+                } else {
+                    mainHandler.post {
+                        if (loadingArtUrl == targetUrl) loadingArtUrl = ""
                     }
                 }
             }
@@ -384,7 +402,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun sendLocalCommand(jsonBody: String) {
-        val port = currentData?.httpPort ?: pendingState?.httpPort ?: 17420
+        val port = currentData?.httpPort ?: pendingState?.httpPort ?: NewPipeBridge.serverPort
         bgExec.execute {
             try {
                 val mediaType = "application/json; charset=utf-8".toMediaType()

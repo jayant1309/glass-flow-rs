@@ -301,7 +301,9 @@ pub fn parse_ttml_karaoke(ttml: &str) -> Vec<LyricsLine> {
         let mut words: Vec<KaraokeWord> = Vec::new();
 
         for (i, cap) in span_matches.iter().enumerate() {
-            let full_m = cap.get(0).unwrap();
+            let Some(full_m) = cap.get(0) else {
+                continue;
+            };
             let attrs = cap.get(1).map(|m| m.as_str()).unwrap_or("");
             let raw_text = cap.get(2).map(|m| m.as_str()).unwrap_or("");
 
@@ -328,11 +330,15 @@ pub fn parse_ttml_karaoke(ttml: &str) -> Vec<LyricsLine> {
             // words like <span>e</span><span>nough</span> stay seamlessly joined!
             let trailing_space_inside = decoded.ends_with(char::is_whitespace);
             let gap_has_space = if let Some(next_cap) = span_matches.get(i + 1) {
-                let next_start = next_cap.get(0).unwrap().start();
-                if next_start >= full_m.end() {
-                    p_inner[full_m.end()..next_start]
-                        .chars()
-                        .any(char::is_whitespace)
+                if let Some(next_m) = next_cap.get(0) {
+                    let next_start = next_m.start();
+                    if next_start >= full_m.end() {
+                        p_inner[full_m.end()..next_start]
+                            .chars()
+                            .any(char::is_whitespace)
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 }

@@ -812,13 +812,13 @@ export function initMonochromeShell(ctx) {
       }
 
       // Inspo 2: Grid | Crate Stack view toggle (defaults to Crate on mobile for tactile vinyl deck)
-      const viewKey = "glass_album_view_mode";
-      let viewMode = "grid";
-      try {
-        viewMode = localStorage.getItem(viewKey) || (document.body.classList.contains("is-mobile") ? "crate" : "grid");
-      } catch {
-        // Ignore
-      }
+      const storedMode = getSettings().albumViewMode;
+      const viewMode =
+        storedMode === "grid" || storedMode === "crate"
+          ? storedMode
+          : document.body.classList.contains("is-mobile")
+            ? "crate"
+            : "grid";
       const bar = document.createElement("div");
       bar.className = "lib-tab-action-bar";
       bar.innerHTML = `
@@ -830,11 +830,7 @@ export function initMonochromeShell(ctx) {
       `;
       bar.querySelectorAll("[data-view]").forEach((btn) => {
         btn.addEventListener("click", () => {
-          try {
-            localStorage.setItem(viewKey, btn.dataset.view);
-          } catch {
-            // Ignore
-          }
+          updateSettings({ albumViewMode: btn.dataset.view });
           renderLibraryTabContent();
         });
       });

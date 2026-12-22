@@ -3,7 +3,15 @@ import { EQ_FREQUENCIES } from "./settings.js";
 
 export class AudioEngine {
   constructor(audioEl, callbacks = {}) {
-    this.el = audioEl;
+    const spareEl = document.createElement("audio");
+    spareEl.id = "audio-el-b";
+    spareEl.preload = "auto";
+    spareEl.hidden = true;
+    audioEl.parentNode?.insertBefore(spareEl, audioEl.nextSibling);
+
+    this.decks = [audioEl, spareEl];
+    this.activeDeck = 0;
+    this.deckGains = [null, null];
     this.callbacks = callbacks;
 
     this.audioCtx = null;
@@ -28,15 +36,31 @@ export class AudioEngine {
     };
     this.linearVolume = 0.85;
     this._fadeRaf = null;
+    this._crossfadeTimer = null;
     this._pendingFadeInMs = 0;
 
     this.currentTrack = null;
     this.currentQuality = "high";
-    this.fallbackAttempted = false;
+    this.refreshAttempted = false;
+    this.mediumFallbackAttempted = false;
+    this.lowFallbackAttempted = false;
     this.pendingSeekTime = 0;
+    this._preloadedKey = "";
 
     this._installGestureUnlock();
     this._bindEvents();
+  }
+
+  get el() {
+    return this.decks[this.activeDeck];
+  }
+
+  get _spareDeckIndex() {
+    return this.activeDeck === 0 ? 1 : 0;
+  }
+
+  get _spareEl() {
+    return this.decks[this._spareDeckIndex];
   }
 
   _installGestureUnlock() {
@@ -64,45 +88,86 @@ export class AudioEngine {
       }
     };
 
-    this.el.addEventListener("loadedmetadata", () => {
-      if (this.pendingSeekTime > 0) {
-        const target = this.pendingSeekTime;
-        this.pendingSeekTime = 0;
-        this.seek(target);
-      }
-    });
+    this.decks.forEach((deck, deckIdx) => {
+      deck.addEventListener("loadedmetadata", () => {
+        if (deckIdx !== this.activeDeck) return;
+        if (this.pendingSeekTime > 0) {
+          const target = this.pendingSeekTime;
+          this.pendingSeekTime = 0;
+          this.seek(target);
+        }
+      });
 
-    this.el.addEventListener("play", () => {
-      if (this.userUnlocked) this.ensureAnalyser(true);
-      emit("onPlayState", true);
-      emit("onVisualWake");
-    });
-    this.el.addEventListener("pause", () => {
-      emit("onPlayState", false);
-      emit("onVisualWake");
-    });
-    this.el.addEventListener("ended", () => emit("onEnded"));
-    this.el.addEventListener("waiting", () => emit("onLoading", true));
-    this.el.addEventListener("loadstart", () => emit("onLoading", true));
-    this.el.addEventListener("canplay", () => emit("onLoading", false));
-    this.el.addEventListener("playing", () => {
-      if (this.userUnlocked) this.ensureAnalyser(true);
-      emit("onLoading", false);
-      emit("onVisualWake");
-    });
-    this.el.addEventListener("timeupdate", () => emit("onTimeUpdate", this.getTimeInfo()));
-    this.el.addEventListener("durationchange", () => emit("onTimeUpdate", this.getTimeInfo()));
-    this.el.addEventListener("progress", () => emit("onProgress", this.getBufferedFraction()));
-    this.el.addEventListener("error", () => {
-      // Transparent WebKit fallback if high-tier Opus/WebM ever fails to decode
-      if (this.currentQuality === "high" && !this.fallbackAttempted && this.currentTrack?.id) {
-        this.fallbackAttempted = true;
-        const resume = this.currentTime;
-        this.loadAndPlay(this.currentTrack, true, "medium", resume);
-        return;
-      }
-      emit("onLoading", false);
-      emit("onError", "Could not stream this track. Skipping or retrying may help.");
+      deck.addEventListener("play", () => {
+        if (deckIdx !== this.activeDeck) return;
+        if (this.userUnlocked) this.ensureAnalyser(true);
+        emit("onPlayState", true);
+        emit("onVisualWake");
+      });
+      deck.addEventListener("pause", () => {
+        if (deckIdx !== this.activeDeck) return;
+        emit("onPlayState", false);
+        emit("onVisualWake");
+      });
+      deck.addEventListener("ended", () => {
+        if (deckIdx !== this.activeDeck) return;
+        emit("onEnded");
+      });
+      deck.addEventListener("waiting", () => {
+        if (deckIdx !== this.activeDeck) return;
+        emit("onLoading", true);
+      });
+      deck.addEventListener("loadstart", () => {
+        if (deckIdx !== this.activeDeck) return;
+        emit("onLoading", true);
+      });
+      deck.addEventListener("canplay", () => {
+        if (deckIdx !== this.activeDeck) return;
+        emit("onLoading", false);
+      });
+      deck.addEventListener("playing", () => {
+        if (deckIdx !== this.activeDeck) return;
+        if (this.userUnlocked) this.ensureAnalyser(true);
+        emit("onLoading", false);
+        emit("onVisualWake");
+      });
+      deck.addEventListener("timeupdate", () => {
+        if (deckIdx !== this.activeDeck) return;
+        emit("onTimeUpdate", this.getTimeInfo());
+      });
+      deck.addEventListener("durationchange", () => {
+        if (deckIdx !== this.activeDeck) return;
+        emit("onTimeUpdate", this.getTimeInfo());
+      });
+      deck.addEventListener("progress", () => {
+        if (deckIdx !== this.activeDeck) return;
+        emit("onProgress", this.getBufferedFraction());
+      });
+      deck.addEventListener("error", () => {
+        if (deckIdx !== this.activeDeck) return;
+        if (!deck.getAttribute("src")) return;
+        const track = this.currentTrack;
+        if (track?.id) {
+          const resume = this.currentTime;
+          if (!this.refreshAttempted) {
+            this.refreshAttempted = true;
+            this.loadAndPlay(track, true, this.currentQuality, resume, { refresh: true, preserveRetryState: true });
+            return;
+          }
+          if (this.currentQuality === "high" && !this.mediumFallbackAttempted) {
+            this.mediumFallbackAttempted = true;
+            this.loadAndPlay(track, true, "medium", resume, { refresh: true, preserveRetryState: true });
+            return;
+          }
+          if (this.currentQuality === "medium" && !this.lowFallbackAttempted) {
+            this.lowFallbackAttempted = true;
+            this.loadAndPlay(track, true, "low", resume, { refresh: true, preserveRetryState: true });
+            return;
+          }
+        }
+        emit("onLoading", false);
+        emit("onError", "Could not stream this track. Skipping or retrying may help.");
+      });
     });
   }
 
@@ -136,9 +201,17 @@ export class AudioEngine {
       if (this.audioCtx.state !== "running" && this.audioCtx.state !== "closed") {
         this.audioCtx.resume().catch(() => {});
       }
-      const source = this.audioCtx.createMediaElementSource(this.el);
 
       this.preampNode = this.audioCtx.createGain();
+      this.deckGains = this.decks.map((deck, idx) => {
+        const source = this.audioCtx.createMediaElementSource(deck);
+        const gain = this.audioCtx.createGain();
+        gain.gain.value = idx === this.activeDeck ? 1.0 : 0.0;
+        source.connect(gain);
+        gain.connect(this.preampNode);
+        return gain;
+      });
+
       this.eqNodes = EQ_FREQUENCIES.map((freq, idx) => {
         const f = this.audioCtx.createBiquadFilter();
         if (idx === 0) {
@@ -180,9 +253,7 @@ export class AudioEngine {
       gRR.connect(merger, 0, 1);
 
       // Tap analyser BEFORE outputNode volume gain so FFT stays full-strength at any listening volume
-      let tail = source;
-      tail.connect(this.preampNode);
-      tail = this.preampNode;
+      let tail = this.preampNode;
       for (const node of this.eqNodes) {
         tail.connect(node);
         tail = node;
@@ -205,14 +276,18 @@ export class AudioEngine {
 
   _syncDspNodes() {
     const s = this.dspSettings;
-    try {
-      this.el.preservesPitch = s.preservePitch !== false;
-      if ("webkitPreservesPitch" in this.el) {
-        this.el.webkitPreservesPitch = s.preservePitch !== false;
+    const rate = Math.max(0.5, Math.min(2.0, Number(s.playbackSpeed) || 1.0));
+    const preserve = s.preservePitch !== false;
+    for (const deck of this.decks) {
+      try {
+        deck.preservesPitch = preserve;
+        if ("webkitPreservesPitch" in deck) {
+          deck.webkitPreservesPitch = preserve;
+        }
+        deck.playbackRate = rate;
+      } catch {
+        // Ignore unsupported rate/pitch props
       }
-      this.el.playbackRate = Math.max(0.5, Math.min(2.0, Number(s.playbackSpeed) || 1.0));
-    } catch {
-      // Ignore unsupported rate/pitch props
     }
 
     if (!this.sourceConnected || !this.audioCtx) return;
@@ -292,7 +367,9 @@ export class AudioEngine {
   _applyInstantGain(gainVal) {
     const g = Math.max(0, Math.min(1, gainVal));
     if (this.sourceConnected && this.outputNode && this.audioCtx) {
-      this.el.volume = 1.0;
+      this.decks.forEach((d) => {
+        d.volume = 1.0;
+      });
       const now = this.audioCtx.currentTime;
       try {
         this.outputNode.gain.cancelScheduledValues(now);
@@ -300,8 +377,27 @@ export class AudioEngine {
       } catch {
         this.outputNode.gain.value = g;
       }
+      this.deckGains.forEach((dg, idx) => {
+        if (!dg) return;
+        try {
+          dg.gain.cancelScheduledValues(now);
+          dg.gain.setValueAtTime(idx === this.activeDeck ? 1.0 : 0.0, now);
+        } catch {
+          dg.gain.value = idx === this.activeDeck ? 1.0 : 0.0;
+        }
+      });
     } else {
       this.el.volume = g;
+    }
+  }
+
+  _resetDeck(deck) {
+    try {
+      deck.pause();
+      deck.removeAttribute("src");
+      deck.load();
+    } catch {
+      // Ignore cleanup errors
     }
   }
 
@@ -310,7 +406,15 @@ export class AudioEngine {
       cancelAnimationFrame(this._fadeRaf);
       this._fadeRaf = null;
     }
+    if (this._crossfadeTimer !== null) {
+      clearTimeout(this._crossfadeTimer);
+      this._crossfadeTimer = null;
+    }
     this._pendingFadeInMs = 0;
+    const spare = this._spareEl;
+    if (spare && !spare.paused) {
+      spare.pause();
+    }
   }
 
   fadeTo(targetGain, durationMs = 1000) {
@@ -327,7 +431,12 @@ export class AudioEngine {
       } catch {
         this.outputNode.gain.value = to;
       }
-      return new Promise((resolve) => setTimeout(resolve, dur));
+      return new Promise((resolve) => {
+        this._crossfadeTimer = setTimeout(() => {
+          this._crossfadeTimer = null;
+          resolve();
+        }, dur);
+      });
     }
 
     // Fallback smooth rAF volume ramp when WebAudio context isn't unlocked yet
@@ -359,17 +468,139 @@ export class AudioEngine {
     return this.fadeTo(target, durationMs);
   }
 
-  loadAndPlay(track, autoplay = true, quality = "high", resumeTime = 0, { fadeInMs = 0 } = {}) {
+  preloadNext(track, quality = "high") {
+    if (!track || !track.id) return;
+    const key = `${track.id}|${quality}`;
+    if (this._preloadedKey === key) return;
+    const spare = this._spareEl;
+    if (!spare.paused) return;
+    this._preloadedKey = key;
+    spare.src = getStreamUrl(track.id, quality);
+    spare.load();
+  }
+
+  crossfadeTo(nextTrack, quality = "high", fadeMs = 2000, autoplay = true) {
+    if (!nextTrack || !nextTrack.id) return;
+    if (!autoplay || fadeMs <= 0 || this.el.paused || !this.el.getAttribute("src")) {
+      this.loadAndPlay(nextTrack, autoplay, quality, 0);
+      return;
+    }
+
+    this.cancelFade();
+    const outIdx = this.activeDeck;
+    const inIdx = this._spareDeckIndex;
+    const outDeck = this.decks[outIdx];
+    const inDeck = this.decks[inIdx];
+    const key = `${nextTrack.id}|${quality}`;
+
+    this.activeDeck = inIdx;
+    this.currentTrack = nextTrack;
+    this.currentQuality = quality;
+    this.refreshAttempted = false;
+    this.mediumFallbackAttempted = false;
+    this.lowFallbackAttempted = false;
+    this.pendingSeekTime = 0;
+
+    if (this._preloadedKey !== key || !inDeck.getAttribute("src")) {
+      inDeck.src = getStreamUrl(nextTrack.id, quality);
+      inDeck.load();
+    }
+    this._preloadedKey = "";
+    this.updateMediaSession(nextTrack);
+    this.ensureAnalyser();
+
+    const dur = Math.max(120, Number(fadeMs) || 1200);
+    const useWebAudio =
+      this.sourceConnected &&
+      this.audioCtx &&
+      this.audioCtx.state === "running" &&
+      this.deckGains[inIdx] &&
+      this.deckGains[outIdx];
+
+    if (useWebAudio) {
+      const now = this.audioCtx.currentTime;
+      const inGain = this.deckGains[inIdx].gain;
+      const outGain = this.deckGains[outIdx].gain;
+      const targetMaster = this._effectiveTargetGain();
+      this.outputNode.gain.cancelScheduledValues(now);
+      this.outputNode.gain.setValueAtTime(targetMaster, now);
+      inDeck.volume = 1.0;
+      outDeck.volume = 1.0;
+      inGain.cancelScheduledValues(now);
+      outGain.cancelScheduledValues(now);
+      inGain.setValueAtTime(0.001, now);
+      outGain.setValueAtTime(Math.max(0.001, outGain.value), now);
+      inGain.linearRampToValueAtTime(1.0, now + dur / 1000);
+      outGain.linearRampToValueAtTime(0.0, now + dur / 1000);
+    } else {
+      inDeck.volume = 0.01;
+    }
+
+    const p = inDeck.play();
+    if (p && typeof p.then === "function") {
+      p.catch(() => {
+        if (useWebAudio) {
+          this._applyInstantGain(this._effectiveTargetGain());
+        } else {
+          inDeck.volume = this._effectiveTargetGain();
+        }
+        if (typeof this.callbacks.onPlayState === "function") {
+          this.callbacks.onPlayState(false);
+        }
+      });
+    }
+
+    if (useWebAudio) {
+      this._crossfadeTimer = setTimeout(() => {
+        this._crossfadeTimer = null;
+        this._resetDeck(outDeck);
+      }, dur + 80);
+    } else {
+      const startOutVol = outDeck.volume;
+      const targetVol = this._effectiveTargetGain();
+      const startAt = performance.now();
+      const step = (now) => {
+        const t = Math.min(1, (now - startAt) / dur);
+        const ease = t * (2 - t);
+        inDeck.volume = Math.max(0, Math.min(1, targetVol * ease));
+        outDeck.volume = Math.max(0, Math.min(1, startOutVol * (1 - ease)));
+        if (t < 1) {
+          this._fadeRaf = requestAnimationFrame(step);
+        } else {
+          this._fadeRaf = null;
+          this._resetDeck(outDeck);
+          inDeck.volume = targetVol;
+        }
+      };
+      this._fadeRaf = requestAnimationFrame(step);
+    }
+  }
+
+  loadAndPlay(
+    track,
+    autoplay = true,
+    quality = "high",
+    resumeTime = 0,
+    { fadeInMs = 0, refresh = false, preserveRetryState = false } = {}
+  ) {
     if (!track || !track.id) return;
     this.cancelFade();
+    const spare = this._spareEl;
+    if (spare && spare.getAttribute("src") && this._preloadedKey !== `${track.id}|${quality}`) {
+      this._resetDeck(spare);
+      this._preloadedKey = "";
+    }
+
     this.currentTrack = track;
     this.currentQuality = quality;
-    if (quality === "high") {
-      this.fallbackAttempted = false;
+    if (!preserveRetryState) {
+      this.refreshAttempted = false;
+      this.mediumFallbackAttempted = quality === "medium" || quality === "low";
+      this.lowFallbackAttempted = quality === "low";
     }
     this.pendingSeekTime = resumeTime > 0 ? resumeTime : 0;
 
-    this.el.src = getStreamUrl(track.id, quality);
+    this.el.src = getStreamUrl(track.id, quality, refresh);
     this.el.load();
     this.updateMediaSession(track);
 
@@ -419,7 +650,7 @@ export class AudioEngine {
   }
 
   pause() {
-    this.el.pause();
+    this.decks.forEach((d) => d.pause());
   }
 
   seek(seconds) {
@@ -438,8 +669,11 @@ export class AudioEngine {
     this.linearVolume = clamped;
     const effective = this._effectiveTargetGain();
     if (this.sourceConnected && this.outputNode && this.audioCtx) {
-      // Keep <audio> element at full gain so the pre-fader AnalyserNode sees crisp real audio peaks
-      this.el.volume = 1.0;
+      // Keep <audio> elements at full gain so the pre-fader AnalyserNode sees crisp real audio peaks
+      this.decks.forEach((d) => {
+        d.volume = 1.0;
+        d.muted = clamped === 0;
+      });
       const now = this.audioCtx.currentTime;
       if (this.audioCtx.state === "running") {
         this.outputNode.gain.cancelScheduledValues(now);
@@ -449,8 +683,8 @@ export class AudioEngine {
       }
     } else {
       this.el.volume = effective;
+      this.el.muted = clamped === 0;
     }
-    this.el.muted = clamped === 0;
   }
 
   get currentTime() {

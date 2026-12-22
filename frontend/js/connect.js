@@ -52,14 +52,54 @@ export async function scanLanDevices() {
   return res.json();
 }
 
-export async function addManualPeer(host, port = 17420) {
+export async function addManualPeer(host, port = 17420, pin = "") {
+  const body = { host, port };
+  if (pin && String(pin).trim()) body.pin = String(pin).trim();
   const res = await fetch("/api/connect/peers/manual", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ host, port }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) {
     let msg = `Could not connect (${res.status})`;
+    try {
+      const err = await res.json();
+      if (err.detail) msg = err.detail;
+    } catch {
+      // Ignore
+    }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+export async function fetchPairingStatus() {
+  const res = await fetch("/api/connect/pairing", { cache: "no-store" });
+  if (!res.ok) throw new Error(`Pairing fetch failed (${res.status})`);
+  return res.json();
+}
+
+export async function updatePairingConfig({ enabled = undefined, regenerate = false } = {}) {
+  const body = {};
+  if (enabled !== undefined) body.enabled = Boolean(enabled);
+  if (regenerate) body.regenerate = true;
+  const res = await fetch("/api/connect/pairing", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Pairing update failed (${res.status})`);
+  return res.json();
+}
+
+export async function savePeerPin(peerId, pin) {
+  const res = await fetch("/api/connect/peers/pin", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ peerId, pin: String(pin || "").trim() }),
+  });
+  if (!res.ok) {
+    let msg = `Could not save PIN (${res.status})`;
     try {
       const err = await res.json();
       if (err.detail) msg = err.detail;
@@ -85,7 +125,20 @@ export async function pushLocalState(snapshot) {
 
 export async function fetchRemoteState(peerId) {
   const res = await fetch(`/api/connect/remote/${encodeURIComponent(peerId)}/state`);
-  if (!res.ok) throw new Error(`Remote state failed (${res.status})`);
+  if (!res.ok) {
+    let msg = `Remote state failed (${res.status})`;
+    let pairingRequired = res.status === 401;
+    try {
+      const err = await res.json();
+      if (err.detail) msg = err.detail;
+      if (err.pairingRequired) pairingRequired = true;
+    } catch {
+      // Ignore
+    }
+    const e = new Error(msg);
+    e.pairingRequired = pairingRequired;
+    throw e;
+  }
   return res.json();
 }
 
@@ -97,13 +150,17 @@ export async function sendRemoteCommand(peerId, command) {
   });
   if (!res.ok) {
     let msg = `Remote command failed (${res.status})`;
+    let pairingRequired = res.status === 401;
     try {
       const err = await res.json();
       if (err.detail) msg = err.detail;
+      if (err.pairingRequired) pairingRequired = true;
     } catch {
       // Ignore
     }
-    throw new Error(msg);
+    const e = new Error(msg);
+    e.pairingRequired = pairingRequired;
+    throw e;
   }
   return res.json();
 }
@@ -116,13 +173,17 @@ export async function transferPlaybackTo(targetPeerId) {
   });
   if (!res.ok) {
     let msg = `Transfer failed (${res.status})`;
+    let pairingRequired = res.status === 401;
     try {
       const err = await res.json();
       if (err.detail) msg = err.detail;
+      if (err.pairingRequired) pairingRequired = true;
     } catch {
       // Ignore
     }
-    throw new Error(msg);
+    const e = new Error(msg);
+    e.pairingRequired = pairingRequired;
+    throw e;
   }
   return res.json();
 }

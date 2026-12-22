@@ -74,6 +74,8 @@ export const DEFAULT_SETTINGS = {
   showQualityBadges: true,
   compactDensity: false,
   sidebarCollapsed: false,
+  showRemainingTime: false,
+  albumViewMode: "",
   showJumpBackIn: true,
   showMadeForYou: true,
   showBecause: true,
@@ -88,9 +90,20 @@ let currentSettings = loadSettings();
 export function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS, eqBands: [...DEFAULT_SETTINGS.eqBands] };
-    const parsed = JSON.parse(raw);
+    const parsed = raw ? JSON.parse(raw) : {};
     const merged = { ...DEFAULT_SETTINGS, ...parsed };
+    if (parsed.showRemainingTime === undefined) {
+      const legacyRem = localStorage.getItem("glass_show_remaining");
+      if (legacyRem !== null) merged.showRemainingTime = legacyRem === "1";
+    }
+    if (parsed.albumViewMode === undefined) {
+      const legacyView = localStorage.getItem("glass_album_view_mode");
+      if (legacyView === "grid" || legacyView === "crate") merged.albumViewMode = legacyView;
+    }
+    if (!["", "grid", "crate"].includes(merged.albumViewMode)) {
+      merged.albumViewMode = "";
+    }
+    merged.showRemainingTime = Boolean(merged.showRemainingTime);
     if (!Array.isArray(merged.eqBands) || merged.eqBands.length !== 10) {
       merged.eqBands = [...DEFAULT_SETTINGS.eqBands];
     } else {
@@ -263,6 +276,14 @@ export function buildLibraryExportJson(likedTracks, savedSpotifyIds) {
       savedSpotifyPlaylists: savedSpotifyIds || [],
       savedAlbums,
       followedArtists,
+      preferences: {
+        theme: currentSettings.theme,
+        fontPreset: currentSettings.fontPreset,
+        uiScale: currentSettings.uiScale,
+        crossfadeSecs: currentSettings.crossfadeSecs,
+        showRemainingTime: Boolean(currentSettings.showRemainingTime),
+        albumViewMode: currentSettings.albumViewMode || "",
+      },
     },
     null,
     2
@@ -314,6 +335,16 @@ export function importLibraryOrPlaylistText(text, filename = "Imported Playlist"
           }
         }
         saveFollowedArtists();
+      }
+      if (data.preferences && typeof data.preferences === "object") {
+        const prefPatch = {};
+        if (typeof data.preferences.showRemainingTime === "boolean") {
+          prefPatch.showRemainingTime = data.preferences.showRemainingTime;
+        }
+        if (["", "grid", "crate"].includes(data.preferences.albumViewMode)) {
+          prefPatch.albumViewMode = data.preferences.albumViewMode;
+        }
+        if (Object.keys(prefPatch).length) updateSettings(prefPatch);
       }
       return { playlistsAdded: importedCount, tracksAdded: 0 };
     }
@@ -551,4 +582,23 @@ export function removeRecentSearch(query) {
 export function clearRecentSearches() {
   recentSearches = [];
   saveRecentSearches();
+}
+
+// Live-sync settings and library arrays if updated externally or in another window.
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (e) => {
+    if (!e || !e.key) return;
+    if (e.key === SETTINGS_KEY || e.key === "glass_show_remaining" || e.key === "glass_album_view_mode") {
+      currentSettings = loadSettings();
+      applySettingsToDom(currentSettings);
+    } else if (e.key === CUSTOM_PLAYLISTS_KEY) {
+      customPlaylists = loadCustomPlaylists();
+    } else if (e.key === SAVED_ALBUMS_KEY) {
+      savedAlbums = loadJsonArray(SAVED_ALBUMS_KEY);
+    } else if (e.key === FOLLOWED_ARTISTS_KEY) {
+      followedArtists = loadJsonArray(FOLLOWED_ARTISTS_KEY);
+    } else if (e.key === RECENT_SEARCHES_KEY) {
+      recentSearches = loadJsonArray(RECENT_SEARCHES_KEY);
+    }
+  });
 }

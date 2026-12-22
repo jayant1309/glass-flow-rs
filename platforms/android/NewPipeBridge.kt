@@ -29,6 +29,9 @@ object NewPipeBridge {
     private val executor = Executors.newCachedThreadPool()
 
     @Volatile
+    var serverPort: Int = 17420
+
+    @Volatile
     private var appContext: Context? = null
 
     @Volatile
@@ -178,10 +181,32 @@ object NewPipeBridge {
                         .toString()
                     writeJson(sock, 200, json)
                 }
+                "/server-port" -> {
+                    try {
+                        if (bodyStr.isNotBlank()) {
+                            val payload = JSONObject(bodyStr)
+                            val port = payload.optInt("port", 0)
+                            if (port in 1..65535) {
+                                serverPort = port
+                            }
+                        }
+                        writeJson(sock, 200, JSONObject().put("port", serverPort).toString())
+                    } catch (_: Throwable) {
+                        writeJson(sock, 400, """{"ok":false}""")
+                    }
+                }
+                "/data-dir" -> {
+                    val dir = appContext?.filesDir?.absolutePath ?: ""
+                    writeJson(sock, 200, JSONObject().put("dir", dir).toString())
+                }
                 "/media-state" -> {
                     try {
                         if (bodyStr.isNotBlank()) {
                             val payload = JSONObject(bodyStr)
+                            val port = payload.optInt("httpPort", 0)
+                            if (port in 1..65535) {
+                                serverPort = port
+                            }
                             appContext?.let { MediaPlaybackService.updatePlayback(it, payload) }
                         }
                         writeJson(sock, 200, """{"ok":true}""")

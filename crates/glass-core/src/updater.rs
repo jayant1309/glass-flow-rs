@@ -58,10 +58,25 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
 }
 
 pub fn is_allowed_download_url(url: &str) -> bool {
-    let l = url.trim().to_lowercase();
-    l.starts_with("https://github.com/")
-        || l.starts_with("https://objects.githubusercontent.com/")
-        || l.starts_with("https://release-assets.githubusercontent.com/")
+    let Ok(parsed) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    if parsed.port().is_some_and(|p| p != 443) {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com" {
+        return true;
+    }
+    if host == "github.com" {
+        let repo = update_repo().to_ascii_lowercase();
+        let expected_prefix = format!("/{repo}/releases/download/");
+        return parsed.path().to_ascii_lowercase().starts_with(&expected_prefix);
+    }
+    false
 }
 
 fn pick_macos_asset(assets: &[Value]) -> Option<(String, String)> {
@@ -292,7 +307,12 @@ pub async fn install_macos_update(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let work_dir = PathBuf::from(format!("/tmp/glass-flow-update-{stamp}"));
+    let work_dir = std::env::temp_dir().join(format!("glass-flow-update-{}-{stamp}", std::process::id()));
+    if work_dir.exists() {
+        let _ = std::fs::remove_dir_all(&work_dir);
+    }
+    std::fs::create_dir(&work_dir)
+        .map_err(|e| format!("Failed to create temp update dir: {e}"))?;
     let extract_dir = work_dir.join("extracted");
     let mnt_dir = work_dir.join("mnt");
     std::fs::create_dir_all(&extract_dir)
@@ -302,7 +322,22 @@ pub async fn install_macos_update(
     let is_dmg = lower_name.ends_with(".dmg") || req.download_url.to_lowercase().ends_with(".dmg");
     let archive_path = work_dir.join(if is_dmg { "update.dmg" } else { "update.zip" });
 
-    let resp = client
+    let dl_client = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("Too many redirects while downloading update");
+            }
+            if is_allowed_download_url(attempt.url().as_str()) {
+                attempt.follow()
+            } else {
+                attempt.error("Update redirect pointed outside GitHub Releases")
+            }
+        }))
+        .build()
+        .unwrap_or_else(|_| client.clone());
+
+    let resp = dl_client
         .get(&req.download_url)
         .header("User-Agent", format!("GlassFlow/{CURRENT_VERSION}"))
         .timeout(Duration::from_secs(180))
@@ -394,39 +429,48 @@ pub async fn install_macos_update(
         }
     }
 
-    // Preserve existing bundled yt-dlp if the new release archive omitted it
+    // Preserve existing bundled yt-dlp if the new release archive omitted it, and re-sign
+    // so macOS preserves Info.plist binding and Local Network privacy entitlements.
     let old_ytdlp = target_app.join("Contents/MacOS/yt-dlp");
     let new_ytdlp = staged_app.join("Contents/MacOS/yt-dlp");
     if old_ytdlp.exists() && !new_ytdlp.exists() {
         let _ = std::fs::copy(&old_ytdlp, &new_ytdlp);
         let _ = Command::new("chmod").args(["+x", new_ytdlp.to_str().unwrap_or("")]).status();
+        let _ = Command::new("codesign")
+            .args(["--force", "--sign", "-", new_ytdlp.to_str().unwrap_or("")])
+            .status();
+        let _ = Command::new("codesign")
+            .args(["--force", "--deep", "--sign", "-", staged_app.to_str().unwrap_or("")])
+            .status();
     }
 
     let pid = std::process::id();
     let script_path = work_dir.join("apply-update.sh");
-    let script = format!(
-        r#"#!/bin/sh
+    let script = r#"#!/bin/sh
 set -e
-while kill -0 {pid} 2>/dev/null; do sleep 0.2; done
-rm -rf "{target}"
-ditto "{staged}" "{target}"
-open -n "{target}"
-rm -rf "{work}"
-"#,
-        pid = pid,
-        target = target_app.display(),
-        staged = staged_app.display(),
-        work = work_dir.display(),
-    );
+PID="$1"
+TARGET="$2"
+STAGED="$3"
+WORK="$4"
+while kill -0 "$PID" 2>/dev/null; do sleep 0.2; done
+rm -rf "$TARGET"
+ditto "$STAGED" "$TARGET"
+open -n "$TARGET"
+rm -rf "$WORK"
+"#;
     std::fs::write(&script_path, script)
         .map_err(|e| format!("Failed to create updater helper script: {e}"))?;
     let _ = Command::new("chmod")
         .args(["+x", script_path.to_str().unwrap_or("")])
         .status();
 
-    // Launch detached helper script and schedule graceful exit shortly after HTTP response flushes
+    // Launch detached helper script with positional args (safe against quotes/spaces in paths)
     Command::new("/bin/sh")
         .arg(&script_path)
+        .arg(pid.to_string())
+        .arg(&target_app)
+        .arg(&staged_app)
+        .arg(&work_dir)
         .spawn()
         .map_err(|e| format!("Failed to launch updater script: {e}"))?;
 
@@ -475,6 +519,9 @@ mod tests {
     fn validates_github_download_urls() {
         assert!(is_allowed_download_url("https://github.com/jayant1309/glass-flow-rs/releases/download/v0.2.0/Glass.dmg"));
         assert!(is_allowed_download_url("https://objects.githubusercontent.com/some/asset.zip"));
+        assert!(is_allowed_download_url("https://release-assets.githubusercontent.com/some/asset.zip"));
+        assert!(!is_allowed_download_url("https://github.com/evil/repo/releases/download/v1/bad.dmg"));
         assert!(!is_allowed_download_url("https://evil.example.com/update.dmg"));
+        assert!(!is_allowed_download_url("http://objects.githubusercontent.com/some/asset.zip"));
     }
 }

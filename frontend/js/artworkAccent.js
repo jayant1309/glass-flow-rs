@@ -80,26 +80,22 @@ function tuneAccentForTheme(raw, isLightTheme) {
   };
 }
 
-export function extractDominantColor(url) {
-  if (!url || typeof url !== "string") return Promise.resolve(null);
-  if (colorCache.has(url)) return Promise.resolve(colorCache.get(url));
-  if (pendingCache.has(url)) return pendingCache.get(url);
-
-  const promise = new Promise((resolve) => {
+function sampleImageUrl(loadUrl, allowCorsAttr) {
+  return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.referrerPolicy = "no-referrer";
+    if (allowCorsAttr) {
+      img.crossOrigin = "anonymous";
+      img.referrerPolicy = "no-referrer";
+    }
 
-    let done = false;
-    const finish = (val) => {
-      if (done) return;
-      done = true;
-      colorCache.set(url, val);
-      pendingCache.delete(url);
-      resolve(val);
+    let settled = false;
+    const done = (val, retriable = false) => {
+      if (settled) return;
+      settled = true;
+      resolve({ val, retriable });
     };
 
-    const timer = setTimeout(() => finish(null), 4500);
+    const timer = setTimeout(() => done(null, true), 4500);
 
     img.onload = () => {
       clearTimeout(timer);
@@ -109,7 +105,7 @@ export function extractDominantColor(url) {
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        if (!ctx) return finish(null);
+        if (!ctx) return done(null, false);
         ctx.drawImage(img, 0, 0, size, size);
         const { data } = ctx.getImageData(0, 0, size, size);
 
@@ -143,33 +139,55 @@ export function extractDominantColor(url) {
         }
 
         if (totalSatWeight <= 0.01) {
-          return finish(null);
+          return done(null, false);
         }
 
         let best = buckets[0];
         for (let i = 1; i < buckets.length; i++) {
           if (buckets[i].weight > best.weight) best = buckets[i];
         }
-        if (best.weight <= 0.001) return finish(null);
+        if (best.weight <= 0.001) return done(null, false);
 
-        finish({
-          r: Math.round(best.rSum / best.weight),
-          g: Math.round(best.gSum / best.weight),
-          b: Math.round(best.bSum / best.weight),
-        });
+        done(
+          {
+            r: Math.round(best.rSum / best.weight),
+            g: Math.round(best.gSum / best.weight),
+            b: Math.round(best.bSum / best.weight),
+          },
+          false
+        );
       } catch {
-        // SecurityError on tainted canvas or decode error: silently stay neutral
-        finish(null);
+        // SecurityError on tainted canvas or decode error: retry via same-origin proxy
+        done(null, true);
       }
     };
 
     img.onerror = () => {
       clearTimeout(timer);
-      finish(null);
+      done(null, true);
     };
 
-    img.src = url;
+    img.src = loadUrl;
   });
+}
+
+export function extractDominantColor(url) {
+  if (!url || typeof url !== "string") return Promise.resolve(null);
+  if (colorCache.has(url)) return Promise.resolve(colorCache.get(url));
+  if (pendingCache.has(url)) return pendingCache.get(url);
+
+  const promise = (async () => {
+    const first = await sampleImageUrl(url, true);
+    let result = first.val;
+    if (!result && first.retriable && /^https:\/\//i.test(url)) {
+      const proxyUrl = `/api/artwork/proxy?url=${encodeURIComponent(url)}`;
+      const fallback = await sampleImageUrl(proxyUrl, false);
+      result = fallback.val;
+    }
+    colorCache.set(url, result);
+    pendingCache.delete(url);
+    return result;
+  })();
 
   pendingCache.set(url, promise);
   return promise;

@@ -1,11 +1,12 @@
 use crate::artwork::{is_square_studio_art, ArtworkHydrateItem, ArtworkHydrateResult, ArtworkService};
-use crate::connect::{ConnectEvent, ConnectService};
+use crate::connect::{is_private_lan_ip, ConnectEvent, ConnectService};
 use crate::lyrics::LyricsService;
 use crate::recommend::RecommendService;
 use crate::spotify::{extract_spotify_playlist_id, SpotifyService};
 use crate::types::{
-    DeviceIdentityUpdate, DeviceInfo, ManualPeerRequest, PlaybackSnapshot, RecommendHomeRequest,
-    RemoteCommand, SmartRadioRequest, TasteTrackSeed, TransferRequest,
+    DeviceIdentityUpdate, DeviceInfo, ManualPeerRequest, PairingConfigUpdate, PeerPinRequest,
+    PlaybackSnapshot, RecommendHomeRequest, RemoteCommand, SmartRadioRequest, TasteTrackSeed,
+    TransferRequest,
 };
 use crate::updater::{check_for_update, install_macos_update, UpdateInstallRequest};
 use crate::youtube::{
@@ -50,6 +51,7 @@ pub type WindowActionHandler =
 
 pub struct AppState {
     pub http: Client,
+    pub artwork_http: Client,
     pub spotify: SpotifyService,
     pub lyrics: LyricsService,
     pub youtube: YouTubeService,
@@ -71,8 +73,16 @@ impl AppState {
             .build()
             .expect("Failed to initialize reqwest HTTP client");
 
+        let artwork_http = Client::builder()
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(12))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("Failed to initialize artwork proxy HTTP client");
+
         Arc::new(Self {
             http,
+            artwork_http,
             spotify: SpotifyService::new(),
             lyrics: LyricsService::new(),
             youtube: YouTubeService::new(),
@@ -96,6 +106,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/spotify/playlist", get(api_spotify_playlist))
         .route("/api/spotify/track-art", get(api_spotify_track_art))
         .route("/api/artwork/hydrate", post(api_artwork_hydrate))
+        .route("/api/artwork/proxy", get(api_artwork_proxy))
         .route("/api/search", get(api_search))
         .route("/api/search/all", get(api_search_all))
         .route("/api/resolve", get(api_resolve))
@@ -111,6 +122,11 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/connect/identity", post(api_connect_identity))
         .route("/api/connect/peers", get(api_connect_peers))
         .route("/api/connect/peers/manual", post(api_connect_manual_peer))
+        .route("/api/connect/peers/pin", post(api_connect_peer_pin))
+        .route(
+            "/api/connect/pairing",
+            get(api_connect_get_pairing).post(api_connect_post_pairing),
+        )
         .route("/api/connect/announce", post(api_connect_announce))
         .route("/api/connect/scan", post(api_connect_scan))
         .route(
@@ -428,6 +444,190 @@ struct ArtworkHydrateRequest {
     items: Vec<ArtworkHydrateItem>,
 }
 
+const MAX_ARTWORK_PROXY_BYTES: usize = 5 * 1024 * 1024;
+const ARTWORK_ALLOWED_HOSTS: &[&str] = &[
+    "mzstatic.com",
+    "dzcdn.net",
+    "spotifycdn.com",
+    "scdn.co",
+    "ytimg.com",
+    "googleusercontent.com",
+    "ggpht.com",
+];
+
+fn validate_artwork_proxy_url(raw: &str) -> Result<reqwest::Url, &'static str> {
+    let parsed = reqwest::Url::parse(raw.trim()).map_err(|_| "Invalid artwork URL")?;
+    if parsed.scheme() != "https" {
+        return Err("Only HTTPS artwork URLs are allowed");
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Artwork URL must not contain credentials");
+    }
+    if parsed.port().is_some_and(|p| p != 443) {
+        return Err("Artwork URL must use standard HTTPS port");
+    }
+    let host = parsed
+        .host_str()
+        .ok_or("Artwork URL missing host")?
+        .to_ascii_lowercase();
+    let allowed = ARTWORK_ALLOWED_HOSTS
+        .iter()
+        .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")));
+    if !allowed {
+        return Err("Artwork host is not in the allowlist");
+    }
+    Ok(parsed)
+}
+
+#[derive(Deserialize)]
+struct ArtworkProxyParams {
+    url: String,
+}
+
+async fn api_artwork_proxy(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ArtworkProxyParams>,
+) -> Response {
+    let mut current_url = match validate_artwork_proxy_url(&params.url) {
+        Ok(u) => u,
+        Err(msg) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response();
+        }
+    };
+
+    let mut final_resp = None;
+    for hop in 0..=2 {
+        let resp = match state
+            .artwork_http
+            .get(current_url.clone())
+            .header(header::USER_AGENT, "GlassFlow/1.0")
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({ "detail": format!("Artwork fetch failed: {e}") })),
+                )
+                    .into_response();
+            }
+        };
+
+        if resp.status().is_redirection() {
+            if hop == 2 {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({ "detail": "Too many artwork redirects" })),
+                )
+                    .into_response();
+            }
+            let Some(loc) = resp.headers().get(header::LOCATION).and_then(|v| v.to_str().ok())
+            else {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({ "detail": "Redirect missing Location header" })),
+                )
+                    .into_response();
+            };
+            let next_url = match current_url.join(loc) {
+                Ok(u) => u,
+                Err(_) => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "detail": "Invalid redirect URL" })),
+                    )
+                        .into_response();
+                }
+            };
+            if let Err(msg) = validate_artwork_proxy_url(next_url.as_str()) {
+                return (StatusCode::FORBIDDEN, Json(json!({ "detail": msg }))).into_response();
+            }
+            current_url = next_url;
+            continue;
+        }
+
+        final_resp = Some(resp);
+        break;
+    }
+
+    let Some(resp) = final_resp else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "detail": "No artwork response" })),
+        )
+            .into_response();
+    };
+    if !resp.status().is_success() {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "detail": format!("Artwork CDN returned HTTP {}", resp.status().as_u16()) })),
+        )
+            .into_response();
+    }
+
+    let content_type = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    if !content_type.to_ascii_lowercase().starts_with("image/") {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "detail": "Upstream response is not an image" })),
+        )
+            .into_response();
+    }
+    if let Some(cl) = resp.content_length() {
+        if cl as usize > MAX_ARTWORK_PROXY_BYTES {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({ "detail": "Artwork exceeds 5 MB limit" })),
+            )
+                .into_response();
+        }
+    }
+
+    let mut buf = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let Ok(bytes) = chunk else {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "detail": "Interrupted artwork stream" })),
+            )
+                .into_response();
+        };
+        if buf.len().saturating_add(bytes.len()) > MAX_ARTWORK_PROXY_BYTES {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({ "detail": "Artwork exceeds 5 MB limit" })),
+            )
+                .into_response();
+        }
+        buf.extend_from_slice(&bytes);
+    }
+
+    let mut out_headers = HeaderMap::new();
+    if let Ok(v) = HeaderValue::from_str(&content_type) {
+        out_headers.insert(header::CONTENT_TYPE, v);
+    }
+    out_headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=86400"),
+    );
+    out_headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    out_headers.insert(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("no-referrer"),
+    );
+    (StatusCode::OK, out_headers, buf).into_response()
+}
+
 async fn api_artwork_hydrate(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ArtworkHydrateRequest>,
@@ -492,6 +692,8 @@ struct PrepareParams {
     artist: String,
     duration: Option<u64>,
     quality: Option<String>,
+    #[serde(default)]
+    refresh: Option<String>,
 }
 
 async fn api_prepare(
@@ -499,6 +701,10 @@ async fn api_prepare(
     Query(params): Query<PrepareParams>,
 ) -> Response {
     let quality = normalize_quality(params.quality.as_deref());
+    let force_refresh = params
+        .refresh
+        .as_deref()
+        .is_some_and(|s| matches!(s, "1" | "true" | "yes"));
     match state
         .youtube
         .prepare_track(
@@ -512,6 +718,7 @@ async fn api_prepare(
             &params.artist,
             params.duration,
             quality,
+            force_refresh,
         )
         .await
     {
@@ -609,6 +816,8 @@ fn parse_byte_range(range_header: &str) -> Option<(u64, Option<u64>)> {
 struct StreamParams {
     id: String,
     quality: Option<String>,
+    #[serde(default)]
+    refresh: Option<String>,
 }
 
 async fn api_stream(
@@ -624,6 +833,13 @@ async fn api_stream(
         }
     };
     let quality = normalize_quality(params.quality.as_deref());
+    let force_initial_refresh = params
+        .refresh
+        .as_deref()
+        .is_some_and(|s| matches!(s, "1" | "true" | "yes"));
+    if force_initial_refresh {
+        state.youtube.invalidate_stream_cache(&video_id, quality).await;
+    }
     let range_header = req_headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -632,7 +848,8 @@ async fn api_stream(
     let is_head = method == Method::HEAD;
 
     // Fast path: Instant serving from In-RAM AudioHeadCache (<5ms skips!)
-    if let Some(head) = state.youtube.get_cached_head(&video_id, quality).await {
+    if !force_initial_refresh {
+        if let Some(head) = state.youtube.get_cached_head(&video_id, quality).await {
         let head_len = head.bytes.len() as u64;
         if let Some(total) = head.total_length {
             let (start, req_end_opt) = parsed_range.unwrap_or((0, None));
@@ -709,46 +926,68 @@ async fn api_stream(
                     stream::once(std::future::ready(Ok::<Bytes, std::io::Error>(head_slice)));
 
                 let tail_stream = stream::once(async move {
-                    let info = match state_cl
-                        .youtube
-                        .resolve_audio_stream(&state_cl.http, &vid_cl, &q_str, false)
-                        .await
-                    {
-                        Ok(i) => i,
-                        Err(e) => {
-                            return stream::once(std::future::ready(Err(std::io::Error::other(e))))
-                                .boxed();
+                    for attempt in 0..2 {
+                        let force_refresh = attempt > 0;
+                        let info = match state_cl
+                            .youtube
+                            .resolve_audio_stream(&state_cl.http, &vid_cl, &q_str, force_refresh)
+                            .await
+                        {
+                            Ok(i) => i,
+                            Err(e) => {
+                                return stream::once(std::future::ready(Err(std::io::Error::other(e))))
+                                    .boxed();
+                            }
+                        };
+                        let mut req = state_cl.http.get(&info.url);
+                        for (k, v) in &info.http_headers {
+                            let kl = k.to_lowercase();
+                            if kl == "host" || kl == "range" || kl == "accept-encoding" {
+                                continue;
+                            }
+                            if let (Ok(name), Ok(val)) = (
+                                HeaderName::from_bytes(k.as_bytes()),
+                                HeaderValue::from_str(v),
+                            ) {
+                                req = req.header(name, val);
+                            }
                         }
-                    };
-                    let mut req = state_cl.http.get(&info.url);
-                    for (k, v) in &info.http_headers {
-                        let kl = k.to_lowercase();
-                        if kl == "host" || kl == "range" || kl == "accept-encoding" {
-                            continue;
-                        }
-                        if let (Ok(name), Ok(val)) = (
-                            HeaderName::from_bytes(k.as_bytes()),
-                            HeaderValue::from_str(v),
-                        ) {
-                            req = req.header(name, val);
-                        }
-                    }
-                    req = req
-                        .header(header::ACCEPT_ENCODING, "identity")
-                        .header(header::RANGE, cont_range);
+                        req = req
+                            .header(header::ACCEPT_ENCODING, "identity")
+                            .header(header::RANGE, cont_range.clone());
 
-                    match req.send().await {
-                        Ok(resp) if resp.status().is_success() => resp
-                            .bytes_stream()
-                            .map(|res| res.map_err(std::io::Error::other))
-                            .boxed(),
-                        Ok(resp) => stream::once(std::future::ready(Err(std::io::Error::other(
-                            format!("Upstream continuation HTTP {}", resp.status().as_u16()),
-                        ))))
-                        .boxed(),
-                        Err(e) => stream::once(std::future::ready(Err(std::io::Error::other(e))))
-                            .boxed(),
+                        match req.send().await {
+                            Ok(resp) if resp.status().is_success() => {
+                                return resp
+                                    .bytes_stream()
+                                    .map(|res| res.map_err(std::io::Error::other))
+                                    .boxed();
+                            }
+                            Ok(resp) => {
+                                let code = resp.status().as_u16();
+                                if (code == 403 || code == 410) && attempt == 0 {
+                                    state_cl.youtube.invalidate_stream_cache(&vid_cl, &q_str).await;
+                                    continue;
+                                }
+                                return stream::once(std::future::ready(Err(std::io::Error::other(
+                                    format!("Upstream continuation HTTP {code}"),
+                                ))))
+                                .boxed();
+                            }
+                            Err(e) => {
+                                if attempt == 0 {
+                                    state_cl.youtube.invalidate_stream_cache(&vid_cl, &q_str).await;
+                                    continue;
+                                }
+                                return stream::once(std::future::ready(Err(std::io::Error::other(e))))
+                                    .boxed();
+                            }
+                        }
                     }
+                    stream::once(std::future::ready(Err(std::io::Error::other(
+                        "Upstream continuation retry exhausted",
+                    ))))
+                    .boxed()
                 })
                 .flatten();
 
@@ -757,13 +996,14 @@ async fn api_stream(
             }
         }
     }
+    }
 
     // Standard upstream proxy path (seek beyond 512 KB or cold cache miss)
     let mut chosen_info = None;
     let mut chosen_resp = None;
 
     for attempt in 0..2 {
-        let force_refresh = attempt > 0;
+        let force_refresh = force_initial_refresh || attempt > 0;
         let stream_info = match state
             .youtube
             .resolve_audio_stream(&state.http, &video_id, quality, force_refresh)
@@ -796,6 +1036,13 @@ async fn api_stream(
         let upstream = match req_builder.send().await {
             Ok(r) => r,
             Err(e) => {
+                if attempt == 0 {
+                    state
+                        .youtube
+                        .invalidate_stream_cache(&video_id, quality)
+                        .await;
+                    continue;
+                }
                 return (
                     StatusCode::BAD_GATEWAY,
                     Json(json!({ "detail": format!("Upstream stream error: {e}") })),
@@ -1024,35 +1271,143 @@ async fn api_lyrics(
     Json(res)
 }
 
-async fn api_connect_info(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    Json(state.connect.get_self_info().await)
+fn is_loopback_addr(addr: Option<SocketAddr>) -> bool {
+    addr.is_some_and(|a| a.ip().is_loopback())
+}
+
+fn is_lan_addr(addr: Option<SocketAddr>) -> bool {
+    addr.is_some_and(|a| is_private_lan_ip(a.ip()))
+}
+
+fn deny_non_loopback(what: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "detail": format!("{what} is loopback-only") })),
+    )
+        .into_response()
+}
+
+fn deny_non_lan() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "detail": "Only private LAN devices may access Glass Connect" })),
+    )
+        .into_response()
+}
+
+async fn check_lan_and_pairing(
+    state: &AppState,
+    peer_addr: Option<SocketAddr>,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    if !is_lan_addr(peer_addr) {
+        return Some(deny_non_lan());
+    }
+    if is_loopback_addr(peer_addr) {
+        return None;
+    }
+    let token = headers
+        .get("x-glass-token")
+        .and_then(|v| v.to_str().ok());
+    if !state.connect.verify_pairing_token(token).await {
+        return Some(
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "detail": "Pairing PIN required",
+                    "pairingRequired": true
+                })),
+            )
+                .into_response(),
+        );
+    }
+    None
+}
+
+async fn api_connect_info(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+) -> Response {
+    if !is_lan_addr(peer_addr) {
+        return deny_non_lan();
+    }
+    Json(state.connect.get_self_info().await).into_response()
 }
 
 async fn api_connect_identity(
     State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
     Json(update): Json<DeviceIdentityUpdate>,
-) -> impl IntoResponse {
-    Json(state.connect.update_identity(update).await)
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Device identity");
+    }
+    Json(state.connect.update_identity(update).await).into_response()
 }
 
-async fn api_connect_peers(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn api_connect_peers(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Peers list");
+    }
     let (self_info, peers) = state.connect.list_peers().await;
-    Json(json!({ "self": self_info, "peers": peers }))
+    Json(json!({ "self": self_info, "peers": peers })).into_response()
 }
 
 async fn api_connect_manual_peer(
     State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
     Json(req): Json<ManualPeerRequest>,
 ) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Manual peer add");
+    }
     let port = req.port.unwrap_or(17420);
     match state
         .connect
-        .add_manual_peer(&state.http, &req.host, port)
+        .add_manual_peer(&state.http, &req.host, port, req.pin.as_deref())
         .await
     {
         Ok(peer) => Json(peer).into_response(),
         Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response(),
     }
+}
+
+async fn api_connect_peer_pin(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    Json(req): Json<PeerPinRequest>,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Peer PIN");
+    }
+    match state.connect.set_peer_pin(&req.peer_id, &req.pin).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+async fn api_connect_get_pairing(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Pairing config");
+    }
+    Json(state.connect.get_pairing_status().await).into_response()
+}
+
+async fn api_connect_post_pairing(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    Json(update): Json<PairingConfigUpdate>,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Pairing config");
+    }
+    Json(state.connect.update_pairing(update).await).into_response()
 }
 
 struct OptionalConnectInfo(Option<SocketAddr>);
@@ -1072,8 +1427,12 @@ impl<S: Send + Sync> FromRequestParts<S> for OptionalConnectInfo {
 async fn api_connect_announce(
     State(state): State<Arc<AppState>>,
     OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    headers: HeaderMap,
     Json(info): Json<DeviceInfo>,
 ) -> Response {
+    if let Some(resp) = check_lan_and_pairing(&state, peer_addr, &headers).await {
+        return resp;
+    }
     match state
         .connect
         .register_announced_peer(info, peer_addr.map(|a| a.ip()))
@@ -1084,34 +1443,56 @@ async fn api_connect_announce(
     }
 }
 
-async fn api_connect_scan(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+async fn api_connect_scan(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("LAN scan");
+    }
     let found = state
         .connect
         .clone()
         .scan_lan_subnet(state.http.clone())
         .await;
     let (self_info, peers) = state.connect.list_peers().await;
-    Json(json!({ "self": self_info, "peers": peers, "found": found }))
+    Json(json!({ "self": self_info, "peers": peers, "found": found })).into_response()
 }
 
-async fn api_connect_get_state(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    Json(state.connect.get_interpolated_state().await)
+async fn api_connect_get_state(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(resp) = check_lan_and_pairing(&state, peer_addr, &headers).await {
+        return resp;
+    }
+    Json(state.connect.get_interpolated_state().await).into_response()
 }
 
 async fn api_connect_post_state(
     State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
     Json(snap): Json<PlaybackSnapshot>,
-) -> impl IntoResponse {
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Local state push");
+    }
     state.connect.update_local_state(&state.http, snap).await;
-    Json(json!({ "ok": true }))
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn api_connect_command(
     State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    headers: HeaderMap,
     Json(cmd): Json<RemoteCommand>,
-) -> impl IntoResponse {
+) -> Response {
+    if let Some(resp) = check_lan_and_pairing(&state, peer_addr, &headers).await {
+        return resp;
+    }
     let seq = state.connect.emit_local_command(cmd).await;
-    Json(json!({ "ok": true, "seq": seq }))
+    Json(json!({ "ok": true, "seq": seq })).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1122,10 +1503,14 @@ struct CommandsSinceParams {
 
 async fn api_connect_commands(
     State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
     Query(params): Query<CommandsSinceParams>,
-) -> impl IntoResponse {
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Command log");
+    }
     let (latest_seq, commands) = state.connect.commands_since(params.since).await;
-    Json(json!({ "latestSeq": latest_seq, "commands": commands }))
+    Json(json!({ "latestSeq": latest_seq, "commands": commands })).into_response()
 }
 
 async fn api_platform_insets(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -1155,7 +1540,11 @@ async fn api_platform_insets(State(state): State<Arc<AppState>>) -> impl IntoRes
 
 async fn api_connect_events(
     State(state): State<Arc<AppState>>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Event stream");
+    }
     let rx = state.connect.subscribe();
     let initial_seq = state.connect.latest_command_seq();
     let ready_event = stream::once(async move {
@@ -1186,44 +1575,99 @@ async fn api_connect_events(
 
     Sse::new(ready_event.chain(ev_stream))
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+        .into_response()
 }
 
 async fn api_connect_remote_state(
     State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
     Path(peer_id): Path<String>,
 ) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Remote state proxy");
+    }
     match state.connect.fetch_remote_state(&state.http, &peer_id).await {
         Ok(snap) => Json(snap).into_response(),
-        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+        Err(msg) => {
+            let status = if msg.starts_with("PAIRING_REQUIRED:") {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            (
+                status,
+                Json(json!({
+                    "detail": msg.trim_start_matches("PAIRING_REQUIRED:"),
+                    "pairingRequired": msg.starts_with("PAIRING_REQUIRED:")
+                })),
+            )
+                .into_response()
+        }
     }
 }
 
 async fn api_connect_remote_command(
     State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
     Path(peer_id): Path<String>,
     Json(cmd): Json<RemoteCommand>,
 ) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Remote command proxy");
+    }
     match state
         .connect
         .send_remote_command(&state.http, &peer_id, &cmd)
         .await
     {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
-        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+        Err(msg) => {
+            let status = if msg.starts_with("PAIRING_REQUIRED:") {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            (
+                status,
+                Json(json!({
+                    "detail": msg.trim_start_matches("PAIRING_REQUIRED:"),
+                    "pairingRequired": msg.starts_with("PAIRING_REQUIRED:")
+                })),
+            )
+                .into_response()
+        }
     }
 }
 
 async fn api_connect_transfer(
     State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
     Json(req): Json<TransferRequest>,
 ) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Transfer");
+    }
     match state
         .connect
         .transfer_to_peer(&state.http, &req.target_peer_id)
         .await
     {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
-        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+        Err(msg) => {
+            let status = if msg.starts_with("PAIRING_REQUIRED:") {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            (
+                status,
+                Json(json!({
+                    "detail": msg.trim_start_matches("PAIRING_REQUIRED:"),
+                    "pairingRequired": msg.starts_with("PAIRING_REQUIRED:")
+                })),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -1298,7 +1742,11 @@ async fn static_handler(uri: Uri) -> Response {
         let mime = mime_guess::from_path(path).first_or_octet_stream();
         return (
             StatusCode::OK,
-            [(header::CONTENT_TYPE, mime.as_ref())],
+            [
+                (header::CONTENT_TYPE, mime.as_ref()),
+                (HeaderName::from_static("x-content-type-options"), "nosniff"),
+                (HeaderName::from_static("referrer-policy"), "no-referrer"),
+            ],
             file.data,
         )
             .into_response();
@@ -1335,17 +1783,22 @@ mod tests {
         }))
         .unwrap();
 
-        let post_resp = api_connect_command(State(state.clone()), Json(cmd))
-            .await
-            .into_response();
+        let loopback: SocketAddr = "127.0.0.1:54321".parse().unwrap();
+        let post_resp = api_connect_command(
+            State(state.clone()),
+            OptionalConnectInfo(Some(loopback)),
+            HeaderMap::new(),
+            Json(cmd),
+        )
+        .await;
         assert_eq!(post_resp.status(), StatusCode::OK);
 
         let poll_resp = api_connect_commands(
             State(state.clone()),
+            OptionalConnectInfo(Some(loopback)),
             Query(CommandsSinceParams { since: 0 }),
         )
-        .await
-        .into_response();
+        .await;
         assert_eq!(poll_resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(poll_resp.into_body(), 65536)
             .await
@@ -1364,16 +1817,104 @@ mod tests {
         // Subsequent poll since=1 returns empty delta
         let delta_resp = api_connect_commands(
             State(state),
+            OptionalConnectInfo(Some(loopback)),
             Query(CommandsSinceParams { since: 1 }),
         )
-        .await
-        .into_response();
+        .await;
         let delta_body = axum::body::to_bytes(delta_resp.into_body(), 65536)
             .await
             .unwrap();
         let delta: serde_json::Value = serde_json::from_slice(&delta_body).unwrap();
         assert_eq!(delta["latestSeq"].as_u64(), Some(1));
         assert_eq!(delta["commands"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn validates_artwork_proxy_allowlist_and_blocks_ssrf() {
+        assert!(validate_artwork_proxy_url("https://is1-ssl.mzstatic.com/image/thumb/a.jpg").is_ok());
+        assert!(validate_artwork_proxy_url("https://e-cdns-images.dzcdn.net/images/cover/a.jpg").is_ok());
+        assert!(validate_artwork_proxy_url("https://i.scdn.co/image/abc").is_ok());
+        assert!(validate_artwork_proxy_url("https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg").is_ok());
+        assert!(validate_artwork_proxy_url("http://is1-ssl.mzstatic.com/image/a.jpg").is_err());
+        assert!(validate_artwork_proxy_url("https://evil-mzstatic.com/a.jpg").is_err());
+        assert!(validate_artwork_proxy_url("https://127.0.0.1:17420/api/health").is_err());
+        assert!(validate_artwork_proxy_url("https://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_artwork_proxy_url("https://user:pass@i.scdn.co/image/abc").is_err());
+    }
+
+    #[tokio::test]
+    async fn enforces_lan_only_and_pairing_pin_on_connect_command() {
+        let state = Arc::new(AppState {
+            http: Client::new(),
+            artwork_http: Client::new(),
+            spotify: SpotifyService::new(),
+            lyrics: LyricsService::new(),
+            youtube: YouTubeService::new(),
+            artwork: ArtworkService::new(),
+            recommend: RecommendService::new(),
+            connect: Arc::new(ConnectService::with_state_path(None)),
+            window_ctl: None,
+        });
+        let pairing = state
+            .connect
+            .update_pairing(PairingConfigUpdate {
+                enabled: Some(true),
+                regenerate: None,
+            })
+            .await;
+
+        let cmd = RemoteCommand {
+            action: "pause".to_string(),
+            ..Default::default()
+        };
+
+        // Public IP rejected with 403
+        let public_ip: SocketAddr = "8.8.8.8:40000".parse().unwrap();
+        let r_pub = api_connect_command(
+            State(state.clone()),
+            OptionalConnectInfo(Some(public_ip)),
+            HeaderMap::new(),
+            Json(cmd.clone()),
+        )
+        .await;
+        assert_eq!(r_pub.status(), StatusCode::FORBIDDEN);
+
+        // LAN IP without token rejected with 401
+        let lan_ip: SocketAddr = "192.168.1.55:40000".parse().unwrap();
+        let r_no_pin = api_connect_command(
+            State(state.clone()),
+            OptionalConnectInfo(Some(lan_ip)),
+            HeaderMap::new(),
+            Json(cmd.clone()),
+        )
+        .await;
+        assert_eq!(r_no_pin.status(), StatusCode::UNAUTHORIZED);
+
+        // LAN IP with correct PIN accepted
+        let mut good_headers = HeaderMap::new();
+        good_headers.insert(
+            "x-glass-token",
+            HeaderValue::from_str(&pairing.pin).unwrap(),
+        );
+        let r_ok = api_connect_command(
+            State(state.clone()),
+            OptionalConnectInfo(Some(lan_ip)),
+            good_headers,
+            Json(cmd.clone()),
+        )
+        .await;
+        assert_eq!(r_ok.status(), StatusCode::OK);
+
+        // Loopback bypasses PIN so local UI always works
+        let loopback: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+        let r_local = api_connect_command(
+            State(state),
+            OptionalConnectInfo(Some(loopback)),
+            HeaderMap::new(),
+            Json(cmd),
+        )
+        .await;
+        assert_eq!(r_local.status(), StatusCode::OK);
     }
 
     #[tokio::test]

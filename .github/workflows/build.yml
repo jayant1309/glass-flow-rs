@@ -164,6 +164,11 @@ jobs:
         run: npx tauri android build --apk --target aarch64 --target armv7
 
       - name: Align and sign APK for Android & Fire TV sideloading
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p dist
           UNSIGNED_APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*universal*release*.apk" | head -n 1)
@@ -179,26 +184,38 @@ jobs:
           BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           echo "Using build-tools: $BUILD_TOOLS"
           KEYSTORE="/tmp/glassflow-release.keystore"
-          keytool -genkeypair -v \
-            -keystore "$KEYSTORE" \
-            -alias glassflow \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass glassflow123 \
-            -keypass glassflow123 \
-            -dname "CN=Glass Flow, OU=Personal, O=Glass Flow, L=Local, ST=NA, C=US"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Signing with persistent repository keystore secret"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="$ANDROID_KEY_PASSWORD"
+          else
+            echo "::warning::ANDROID_KEYSTORE_* secrets not configured; falling back to ephemeral keystore (updates will require uninstalling previous APK)."
+            KS_PASS=$(openssl rand -hex 16)
+            KEY_ALIAS="glassflow"
+            KEY_PASS="$KS_PASS"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$KS_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Glass Flow, OU=Personal, O=Glass Flow, L=Local, ST=NA, C=US"
+          fi
 
           "$BUILD_TOOLS/zipalign" -f -p 4 "$UNSIGNED_APK" dist/aligned.apk
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$KEYSTORE" \
-            --ks-key-alias glassflow \
-            --ks-pass pass:glassflow123 \
-            --key-pass pass:glassflow123 \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" \
             --out dist/glass-flow-android-firetv-universal.apk \
             dist/aligned.apk
           "$BUILD_TOOLS/apksigner" verify --verbose dist/glass-flow-android-firetv-universal.apk
-          rm -f dist/aligned.apk
+          rm -f dist/aligned.apk "$KEYSTORE"
 
       - name: Upload Universal Android & Fire TV APK
         uses: actions/upload-artifact@v4

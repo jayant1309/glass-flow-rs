@@ -1,11 +1,14 @@
 use crate::types::{
-    DeviceIdentityUpdate, DeviceInfo, PeerDevice, PlaybackSnapshot, RemoteCommand, SequencedCommand,
+    DeviceIdentityUpdate, DeviceInfo, PairingConfigUpdate, PairingStatus, PeerDevice,
+    PlaybackSnapshot, RemoteCommand, SequencedCommand,
 };
 use futures_util::future::join_all;
 use reqwest::Client;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -30,6 +33,142 @@ fn now_unix_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedConnectState {
+    device_id: String,
+    #[serde(default)]
+    pairing_enabled: bool,
+    #[serde(default = "generate_pairing_pin")]
+    pairing_pin: String,
+    #[serde(default)]
+    peer_pins: HashMap<String, String>,
+}
+
+fn generate_pairing_pin() -> String {
+    let mut seed: u32 = 0;
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            let mut buf = [0u8; 4];
+            if f.read_exact(&mut buf).is_ok() {
+                seed = u32::from_le_bytes(buf);
+            }
+        }
+    }
+    if seed == 0 {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1);
+        let pid = std::process::id() as u64;
+        let mixed = ts.wrapping_mul(0x9e3779b97f4a7c15) ^ pid.wrapping_mul(0xbf58476d1ce4e5b9);
+        seed = (mixed ^ (mixed >> 32)) as u32;
+    }
+    format!("{:04}", seed % 10_000)
+}
+
+fn resolve_connect_state_path() -> Option<PathBuf> {
+    if let Ok(custom) = std::env::var("GLASS_CONNECT_STATE_PATH") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            return Some(
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("Glass Flow")
+                    .join("connect_state.json"),
+            );
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return Some(
+                PathBuf::from(appdata)
+                    .join("Glass Flow")
+                    .join("connect_state.json"),
+            );
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+            let trimmed = xdg.trim();
+            if !trimmed.is_empty() {
+                return Some(PathBuf::from(trimmed).join("glass-flow").join("connect_state.json"));
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            return Some(
+                PathBuf::from(home)
+                    .join(".local")
+                    .join("share")
+                    .join("glass-flow")
+                    .join("connect_state.json"),
+            );
+        }
+    }
+    None
+}
+
+fn load_persisted_state(path: Option<&Path>) -> PersistedConnectState {
+    if let Some(p) = path {
+        if let Ok(raw) = std::fs::read_to_string(p) {
+            if let Ok(mut parsed) = serde_json::from_str::<PersistedConnectState>(&raw) {
+                if !parsed.device_id.trim().is_empty() {
+                    if parsed.pairing_pin.trim().len() != 4
+                        || !parsed.pairing_pin.chars().all(|c| c.is_ascii_digit())
+                    {
+                        parsed.pairing_pin = generate_pairing_pin();
+                    }
+                    return parsed;
+                }
+            }
+        }
+    }
+    let fresh = PersistedConnectState {
+        device_id: generate_device_id(),
+        pairing_enabled: false,
+        pairing_pin: generate_pairing_pin(),
+        peer_pins: HashMap::new(),
+    };
+    if let Some(p) = path {
+        save_persisted_state(p, &fresh);
+    }
+    fresh
+}
+
+fn save_persisted_state(path: &Path, state: &PersistedConnectState) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if let Ok(bytes) = serde_json::to_vec_pretty(state) {
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff: u8 = 0;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 fn generate_device_id() -> String {
@@ -197,6 +336,10 @@ pub fn parse_beacon_packet(bytes: &[u8], src_ip: IpAddr, self_id: &str) -> Optio
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let pairing_required = val
+        .get("pairingRequired")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
 
     Some(PeerDevice {
         device_id: device_id.to_string(),
@@ -209,6 +352,8 @@ pub fn parse_beacon_packet(bytes: &[u8], src_ip: IpAddr, self_id: &str) -> Optio
         now_playing_artist,
         manual: false,
         last_seen_ms: now_unix_ms(),
+        pairing_required,
+        paired: false,
     })
 }
 
@@ -228,6 +373,10 @@ pub fn interpolate_snapshot(
 }
 
 pub struct ConnectService {
+    state_path: RwLock<Option<PathBuf>>,
+    pairing_enabled: RwLock<bool>,
+    pairing_pin: RwLock<String>,
+    peer_pins: RwLock<HashMap<String, String>>,
     self_info: RwLock<DeviceInfo>,
     local_state: RwLock<PlaybackSnapshot>,
     last_state_instant: RwLock<Option<Instant>>,
@@ -247,6 +396,10 @@ impl Default for ConnectService {
 
 impl ConnectService {
     pub fn new() -> Self {
+        Self::with_state_path(resolve_connect_state_path())
+    }
+
+    pub fn with_state_path(state_path: Option<PathBuf>) -> Self {
         let (event_tx, _) = broadcast::channel(64);
         let lan_http = Client::builder()
             .no_proxy()
@@ -254,8 +407,9 @@ impl ConnectService {
             .pool_max_idle_per_host(8)
             .build()
             .unwrap_or_else(|_| Client::new());
+        let persisted = load_persisted_state(state_path.as_deref());
         let info = DeviceInfo {
-            device_id: generate_device_id(),
+            device_id: persisted.device_id,
             name: default_device_name(),
             device_type: default_device_type(),
             ip: detect_local_ipv4(),
@@ -263,8 +417,13 @@ impl ConnectService {
             is_playing: false,
             now_playing_title: String::new(),
             now_playing_artist: String::new(),
+            pairing_required: persisted.pairing_enabled,
         };
         Self {
+            state_path: RwLock::new(state_path),
+            pairing_enabled: RwLock::new(persisted.pairing_enabled),
+            pairing_pin: RwLock::new(persisted.pairing_pin),
+            peer_pins: RwLock::new(persisted.peer_pins),
             self_info: RwLock::new(info),
             local_state: RwLock::new(PlaybackSnapshot::default()),
             last_state_instant: RwLock::new(None),
@@ -275,6 +434,105 @@ impl ConnectService {
             lan_http,
             scanning: AtomicBool::new(false),
         }
+    }
+
+    pub async fn attach_state_path(&self, path: PathBuf) {
+        let mut path_guard = self.state_path.write().await;
+        if path_guard.is_some() {
+            return;
+        }
+        let existed = path.exists();
+        if existed {
+            let loaded = load_persisted_state(Some(&path));
+            self.self_info.write().await.device_id = loaded.device_id;
+            self.self_info.write().await.pairing_required = loaded.pairing_enabled;
+            *self.pairing_enabled.write().await = loaded.pairing_enabled;
+            *self.pairing_pin.write().await = loaded.pairing_pin;
+            *self.peer_pins.write().await = loaded.peer_pins;
+            *path_guard = Some(path);
+            return;
+        }
+        *path_guard = Some(path);
+        drop(path_guard);
+        self.persist_state().await;
+    }
+
+    async fn persist_state(&self) {
+        let path_opt = self.state_path.read().await.clone();
+        let Some(path) = path_opt else {
+            return;
+        };
+        let snapshot = PersistedConnectState {
+            device_id: self.self_info.read().await.device_id.clone(),
+            pairing_enabled: *self.pairing_enabled.read().await,
+            pairing_pin: self.pairing_pin.read().await.clone(),
+            peer_pins: self.peer_pins.read().await.clone(),
+        };
+        save_persisted_state(&path, &snapshot);
+    }
+
+    pub async fn get_pairing_status(&self) -> PairingStatus {
+        PairingStatus {
+            enabled: *self.pairing_enabled.read().await,
+            pin: self.pairing_pin.read().await.clone(),
+        }
+    }
+
+    pub async fn update_pairing(&self, update: PairingConfigUpdate) -> PairingStatus {
+        if let Some(enabled) = update.enabled {
+            *self.pairing_enabled.write().await = enabled;
+            self.self_info.write().await.pairing_required = enabled;
+        }
+        if update.regenerate.unwrap_or(false) {
+            *self.pairing_pin.write().await = generate_pairing_pin();
+        }
+        self.persist_state().await;
+        self.get_pairing_status().await
+    }
+
+    pub async fn verify_pairing_token(&self, token: Option<&str>) -> bool {
+        if !*self.pairing_enabled.read().await {
+            return true;
+        }
+        let expected = self.pairing_pin.read().await.clone();
+        let provided = token.map(str::trim).unwrap_or("");
+        if provided.is_empty() {
+            return false;
+        }
+        constant_time_eq(expected.as_bytes(), provided.as_bytes())
+    }
+
+    pub async fn set_peer_pin(&self, peer_id: &str, pin: &str) -> Result<(), String> {
+        let clean_id = peer_id.trim();
+        let clean_pin = pin.trim();
+        if clean_id.is_empty() {
+            return Err("Peer ID is required".to_string());
+        }
+        if !clean_pin.is_empty()
+            && (clean_pin.len() != 4 || !clean_pin.chars().all(|c| c.is_ascii_digit()))
+        {
+            return Err("Pairing PIN must be 4 digits".to_string());
+        }
+        {
+            let mut pins = self.peer_pins.write().await;
+            if clean_pin.is_empty() {
+                pins.remove(clean_id);
+            } else {
+                pins.insert(clean_id.to_string(), clean_pin.to_string());
+            }
+        }
+        {
+            let mut peers = self.peers.write().await;
+            if let Some((_, peer)) = peers.get_mut(clean_id) {
+                peer.paired = !clean_pin.is_empty();
+            }
+        }
+        self.persist_state().await;
+        Ok(())
+    }
+
+    async fn pin_for_peer(&self, peer_id: &str) -> Option<String> {
+        self.peer_pins.read().await.get(peer_id).cloned()
     }
 
     pub fn lan_client(&self) -> &Client {
@@ -346,6 +604,7 @@ impl ConnectService {
             }
         };
 
+        let has_pin = self.peer_pins.read().await.contains_key(&info.device_id);
         let mut guard = self.peers.write().await;
         let is_manual = guard
             .get(&info.device_id)
@@ -362,6 +621,8 @@ impl ConnectService {
             now_playing_artist: info.now_playing_artist,
             manual: is_manual,
             last_seen_ms: now_unix_ms(),
+            pairing_required: info.pairing_required,
+            paired: has_pin,
         };
         guard.insert(peer.device_id.clone(), (Instant::now(), peer.clone()));
         Ok(peer)
@@ -400,12 +661,14 @@ impl ConnectService {
                         let parsed = kp.ip.parse::<IpAddr>().ok();
                         let _ = self.register_announced_peer(info, parsed).await;
                         let ann_url = format!("http://{}:{}/api/connect/announce", kp.ip, kp.port);
-                        let _ = http
+                        let mut req = http
                             .post(&ann_url)
                             .json(&self_info)
-                            .timeout(Duration::from_secs(2))
-                            .send()
-                            .await;
+                            .timeout(Duration::from_secs(2));
+                        if let Some(pin) = self.pin_for_peer(&kp.device_id).await {
+                            req = req.header("X-Glass-Token", pin);
+                        }
+                        let _ = req.send().await;
                     }
                 }
             }
@@ -429,7 +692,7 @@ impl ConnectService {
                     TcpStream::connect(addr),
                 )
                 .await;
-                if connected.is_err() || connected.unwrap().is_err() {
+                if !matches!(connected, Ok(Ok(_))) {
                     return None;
                 }
 
@@ -451,12 +714,14 @@ impl ConnectService {
 
                 // Immediately introduce ourselves to the peer so laptops also see Android/Fire TV!
                 let ann_url = format!("http://{ip}:{PREFERRED_HTTP_PORT}/api/connect/announce");
-                let _ = http_cl
+                let mut ann_req = http_cl
                     .post(&ann_url)
                     .json(&self_info_cl)
-                    .timeout(Duration::from_secs(2))
-                    .send()
-                    .await;
+                    .timeout(Duration::from_secs(2));
+                if let Some(pin) = self_cl.pin_for_peer(&peer.device_id).await {
+                    ann_req = ann_req.header("X-Glass-Token", pin);
+                }
+                let _ = ann_req.send().await;
 
                 Some(peer.device_id)
             }
@@ -587,9 +852,17 @@ impl ConnectService {
 
     pub async fn list_peers(&self) -> (DeviceInfo, Vec<PeerDevice>) {
         let self_info = self.get_self_info().await;
+        let pins = self.peer_pins.read().await;
         let mut guard = self.peers.write().await;
         guard.retain(|_, (ts, p)| p.manual || ts.elapsed() < PEER_TTL);
-        let mut list: Vec<PeerDevice> = guard.values().map(|(_, p)| p.clone()).collect();
+        let mut list: Vec<PeerDevice> = guard
+            .values()
+            .map(|(_, p)| {
+                let mut copy = p.clone();
+                copy.paired = pins.contains_key(&copy.device_id);
+                copy
+            })
+            .collect();
         list.sort_by(|a, b| {
             b.is_playing
                 .cmp(&a.is_playing)
@@ -603,12 +876,19 @@ impl ConnectService {
         _http: &Client,
         host: &str,
         port: u16,
+        pin: Option<&str>,
     ) -> Result<PeerDevice, String> {
         let http = &self.lan_http;
-        let raw = host.trim();
+        let mut raw = host.trim();
         if raw.is_empty() {
             return Err("Host or IP address is required".to_string());
         }
+        for prefix in ["http://", "https://"] {
+            if let Some(stripped) = raw.strip_prefix(prefix) {
+                raw = stripped;
+            }
+        }
+        raw = raw.split('/').next().unwrap_or(raw).trim();
 
         // Allow "192.168.1.42:17420" or plain "192.168.1.42"
         let (clean_host, effective_port) = if let Some((h, p_str)) = raw.rsplit_once(':') {
@@ -622,14 +902,14 @@ impl ConnectService {
         };
 
         let resolved_ip: IpAddr = match clean_host.parse::<IpAddr>() {
-            Ok(ip) => ip,
+            Ok(ip) => normalize_ip(ip),
             Err(_) => {
                 let mut addrs = tokio::net::lookup_host((clean_host, effective_port))
                     .await
                     .map_err(|_| format!("Could not resolve host '{clean_host}'"))?;
                 addrs
                     .next()
-                    .map(|sa| sa.ip())
+                    .map(|sa| normalize_ip(sa.ip()))
                     .ok_or_else(|| format!("No IP address found for '{clean_host}'"))?
             }
         };
@@ -663,6 +943,12 @@ impl ConnectService {
             return Err("That address belongs to this device".to_string());
         }
 
+        let clean_pin = pin.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(p) = clean_pin {
+            self.set_peer_pin(&info.device_id, p).await?;
+        }
+        let has_pin = self.peer_pins.read().await.contains_key(&info.device_id);
+
         let peer = PeerDevice {
             device_id: info.device_id.clone(),
             name: info.name,
@@ -674,6 +960,8 @@ impl ConnectService {
             now_playing_artist: info.now_playing_artist,
             manual: true,
             last_seen_ms: now_unix_ms(),
+            pairing_required: info.pairing_required,
+            paired: has_pin,
         };
 
         self.peers
@@ -684,12 +972,14 @@ impl ConnectService {
         // Announce ourselves back so the manually added peer sees this device immediately too
         let self_info = self.get_self_info().await;
         let ann_url = format!("http://{resolved_ip}:{effective_port}/api/connect/announce");
-        let _ = http
+        let mut ann_req = http
             .post(&ann_url)
             .json(&self_info)
-            .timeout(Duration::from_secs(2))
-            .send()
-            .await;
+            .timeout(Duration::from_secs(2));
+        if let Some(saved_pin) = self.pin_for_peer(&peer.device_id).await {
+            ann_req = ann_req.header("X-Glass-Token", saved_pin);
+        }
+        let _ = ann_req.send().await;
 
         Ok(peer)
     }
@@ -710,13 +1000,18 @@ impl ConnectService {
         let http = &self.lan_http;
         let peer = self.get_peer(peer_id).await?;
         let url = format!("http://{}:{}/api/connect/state", peer.ip, peer.port);
-        let resp = http
-            .get(&url)
-            .timeout(Duration::from_secs(4))
+        let mut req = http.get(&url).timeout(Duration::from_secs(4));
+        if let Some(pin) = self.pin_for_peer(peer_id).await {
+            req = req.header("X-Glass-Token", pin);
+        }
+        let resp = req
             .send()
             .await
             .map_err(|e| format!("Lost connection to {}: {e}", peer.name))?;
 
+        if resp.status().as_u16() == 401 {
+            return Err(format!("PAIRING_REQUIRED:{} requires a 4-digit pairing PIN", peer.name));
+        }
         if !resp.status().is_success() {
             return Err(format!("{} returned HTTP {}", peer.name, resp.status().as_u16()));
         }
@@ -749,14 +1044,18 @@ impl ConnectService {
         let http = &self.lan_http;
         let peer = self.get_peer(peer_id).await?;
         let url = format!("http://{}:{}/api/connect/command", peer.ip, peer.port);
-        let resp = http
-            .post(&url)
-            .json(cmd)
-            .timeout(Duration::from_secs(5))
+        let mut req = http.post(&url).json(cmd).timeout(Duration::from_secs(5));
+        if let Some(pin) = self.pin_for_peer(peer_id).await {
+            req = req.header("X-Glass-Token", pin);
+        }
+        let resp = req
             .send()
             .await
             .map_err(|e| format!("Could not send command to {}: {e}", peer.name))?;
 
+        if resp.status().as_u16() == 401 {
+            return Err(format!("PAIRING_REQUIRED:{} requires a 4-digit pairing PIN", peer.name));
+        }
         if !resp.status().is_success() {
             return Err(format!("{} rejected command (HTTP {})", peer.name, resp.status().as_u16()));
         }
@@ -793,6 +1092,44 @@ impl ConnectService {
             {
                 let mut info = self.self_info.write().await;
                 info.port = http_port;
+            }
+            #[cfg(target_os = "android")]
+            {
+                let lan_cl = self.lan_http.clone();
+                let self_android = self.clone();
+                tokio::spawn(async move {
+                    for _ in 0..5 {
+                        let ok = lan_cl
+                            .post("http://127.0.0.1:17429/server-port")
+                            .json(&json!({ "port": http_port }))
+                            .timeout(Duration::from_secs(2))
+                            .send()
+                            .await
+                            .is_ok_and(|r| r.status().is_success());
+                        if let Ok(resp) = lan_cl
+                            .get("http://127.0.0.1:17429/data-dir")
+                            .timeout(Duration::from_secs(2))
+                            .send()
+                            .await
+                        {
+                            if resp.status().is_success() {
+                                if let Ok(val) = resp.json::<Value>().await {
+                                    if let Some(dir) = val.get("dir").and_then(Value::as_str) {
+                                        let trimmed = dir.trim();
+                                        if !trimmed.is_empty() {
+                                            let path = PathBuf::from(trimmed).join("connect_state.json");
+                                            self_android.attach_state_path(path).await;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if ok {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(600)).await;
+                    }
+                });
             }
             let local_ip = self.refresh_local_ip(&http).await;
 
@@ -897,6 +1234,7 @@ fn build_beacon_json(info: &DeviceInfo) -> String {
         "isPlaying": info.is_playing,
         "nowPlayingTitle": info.now_playing_title,
         "nowPlayingArtist": info.now_playing_artist,
+        "pairingRequired": info.pairing_required,
     })
     .to_string()
 }
@@ -1002,6 +1340,7 @@ mod tests {
             is_playing: false,
             now_playing_title: String::new(),
             now_playing_artist: String::new(),
+            pairing_required: false,
         };
         let peer = svc
             .register_announced_peer(valid, Some("192.168.1.51".parse().unwrap()))
@@ -1019,6 +1358,7 @@ mod tests {
             is_playing: false,
             now_playing_title: String::new(),
             now_playing_artist: String::new(),
+            pairing_required: false,
         };
         assert!(svc.register_announced_peer(self_ann, None).await.is_err());
 
@@ -1031,6 +1371,7 @@ mod tests {
             is_playing: false,
             now_playing_title: String::new(),
             now_playing_artist: String::new(),
+            pairing_required: false,
         };
         assert!(svc.register_announced_peer(pub_ann, None).await.is_err());
     }
@@ -1085,5 +1426,38 @@ mod tests {
         assert_eq!(tr.duration, 216);
         assert_eq!(tr.thumbnail_fallback, "");
         assert_eq!(tr.source, "");
+    }
+
+    #[tokio::test]
+    async fn persists_device_id_and_pairing_config_across_restarts() {
+        let dir = std::env::temp_dir().join(format!(
+            "glass-connect-test-{}-{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        let path = dir.join("connect_state.json");
+        let svc1 = ConnectService::with_state_path(Some(path.clone()));
+        let id1 = svc1.get_self_info().await.device_id;
+        let pairing1 = svc1
+            .update_pairing(PairingConfigUpdate {
+                enabled: Some(true),
+                regenerate: None,
+            })
+            .await;
+        assert!(pairing1.enabled);
+        assert_eq!(pairing1.pin.len(), 4);
+        assert!(!svc1.verify_pairing_token(None).await);
+        assert!(!svc1.verify_pairing_token(Some("0000")).await || pairing1.pin == "0000");
+        assert!(svc1.verify_pairing_token(Some(&pairing1.pin)).await);
+        svc1.set_peer_pin("gf-peer-x", "4321").await.unwrap();
+
+        let svc2 = ConnectService::with_state_path(Some(path.clone()));
+        assert_eq!(svc2.get_self_info().await.device_id, id1);
+        let pairing2 = svc2.get_pairing_status().await;
+        assert!(pairing2.enabled);
+        assert_eq!(pairing2.pin, pairing1.pin);
+        assert_eq!(svc2.pin_for_peer("gf-peer-x").await.as_deref(), Some("4321"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

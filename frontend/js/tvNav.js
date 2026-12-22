@@ -36,6 +36,16 @@ const FOCUSABLE_SELECTOR = [
   ".queue-action-btn",
   ".icon-mini-btn",
   ".modal-submit-btn",
+  ".crate-card",
+  ".album-view-seg button",
+  ".mono-seg",
+  ".stage-icon-pill",
+  ".np-rail-toggle-btn",
+  ".am-back-btn",
+  ".am-btn-primary",
+  ".am-btn-glass",
+  ".artist-circle-card",
+  ".mono-album-card",
 ].join(", ");
 
 const PLATFORM_STORAGE_KEY = "glass_platform_hint";

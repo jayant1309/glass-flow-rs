@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, RwLock};
 pub const AUDIO_HEAD_BYTES: usize = 512 * 1024; // 512 KB (~25-35s of audio in RAM for <5ms instant skips)
 const STREAM_CACHE_TTL: Duration = Duration::from_secs(600);
 const SEARCH_CACHE_TTL: Duration = Duration::from_secs(600);
-const PLAYER_COOLDOWN_TTL: Duration = Duration::from_secs(600);
+const PLAYER_COOLDOWN_TTL: Duration = Duration::from_secs(60);
 const WEB_CLIENT_VERSION: &str = "2.20250101.00.00";
 const YTM_CLIENT_VERSION: &str = "1.20250101.01.00";
 const YTM_SONGS_FILTER: &str = "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D";
@@ -1327,6 +1327,7 @@ impl YouTubeService {
         artist: &str,
         duration: Option<u64>,
         quality: &str,
+        force_refresh: bool,
     ) -> Result<PrepareResponse, String> {
         let q = normalize_quality(Some(quality));
         let vid = match video_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1339,16 +1340,24 @@ impl YouTubeService {
             None => return Err("A video id or title is required".to_string()),
         };
 
-        let info = self.resolve_audio_stream(client, &vid, q, false).await?;
+        if force_refresh {
+            self.invalidate_stream_cache(&vid, q).await;
+        }
 
-        if let Some(existing) = self.get_cached_head(&vid, q).await {
-            return Ok(PrepareResponse {
-                video_id: vid,
-                quality: q.to_string(),
-                codec: existing.codec,
-                bitrate_kbps: existing.bitrate_kbps,
-                cached_head_bytes: existing.bytes.len(),
-            });
+        let info = self
+            .resolve_audio_stream(client, &vid, q, force_refresh)
+            .await?;
+
+        if !force_refresh {
+            if let Some(existing) = self.get_cached_head(&vid, q).await {
+                return Ok(PrepareResponse {
+                    video_id: vid,
+                    quality: q.to_string(),
+                    codec: existing.codec,
+                    bitrate_kbps: existing.bitrate_kbps,
+                    cached_head_bytes: existing.bytes.len(),
+                });
+            }
         }
 
         // Pre-fetch opening 512 KB into RAM so skipping plays in <5ms

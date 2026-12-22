@@ -215,7 +215,7 @@ export async function resolveYouTubeMatch(title, artist = "", duration = 0, sign
 }
 
 export async function prepareTrack(
-  { videoId = "", title = "", artist = "", duration = 0, quality = "high" },
+  { videoId = "", title = "", artist = "", duration = 0, quality = "high", refresh = false },
   signal = undefined
 ) {
   const params = new URLSearchParams({ quality });
@@ -223,6 +223,7 @@ export async function prepareTrack(
   if (title) params.set("title", title);
   if (artist) params.set("artist", artist);
   if (duration && duration > 0) params.set("duration", String(Math.round(duration)));
+  if (refresh) params.set("refresh", "1");
 
   const res = await fetch(`/api/prepare?${params.toString()}`, { signal });
   if (!res.ok) {
@@ -263,8 +264,9 @@ export async function fetchLyrics(title, artist = "", duration = 0, signal = und
   return res.json();
 }
 
-export function getStreamUrl(videoId, quality = "high") {
-  return `/api/stream?id=${encodeURIComponent(videoId)}&quality=${encodeURIComponent(quality)}`;
+export function getStreamUrl(videoId, quality = "high", refresh = false) {
+  const base = `/api/stream?id=${encodeURIComponent(videoId)}&quality=${encodeURIComponent(quality)}`;
+  return refresh ? `${base}&refresh=1&t=${Date.now()}` : base;
 }
 
 export function formatTime(sec) {

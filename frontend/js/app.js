@@ -62,19 +62,22 @@ import {
   setDetailHeaderScrollProgress,
   updateArtworkAccentFromUrl,
 } from "./artworkAccent.js";
-import { getSettings, isAlbumSaved, toggleSaveAlbum } from "./settings.js";
+import { getSettings, isAlbumSaved, toggleSaveAlbum, updateSettings } from "./settings.js";
 import {
   addManualPeer,
+  fetchPairingStatus,
   fetchPeers,
   fetchRemoteState,
   getSavedDeviceName,
   pushLocalState,
   saveDeviceName,
+  savePeerPin,
   scanLanDevices,
   sendRemoteCommand,
   subscribeConnectEvents,
   transferPlaybackTo,
   updateDeviceIdentity,
+  updatePairingConfig,
 } from "./connect.js";
 import { detectPlatform, initTvAndMobileNav } from "./tvNav.js";
 
@@ -308,6 +311,9 @@ const dom = {
   devicesPeerList: document.getElementById("devices-peer-list"),
   devicesManualForm: document.getElementById("devices-manual-form"),
   devicesManualIp: document.getElementById("devices-manual-ip"),
+  devicesPinLabel: document.getElementById("devices-pin-label"),
+  btnDevicePinToggle: document.getElementById("btn-device-pin-toggle"),
+  btnDevicePinRegen: document.getElementById("btn-device-pin-regen"),
 
   volumeAnchor: document.getElementById("volume-anchor"),
   btnVolume: document.getElementById("btn-volume"),
@@ -543,28 +549,58 @@ function loadState() {
 }
 
 let crossfadeInFlightKey = "";
+let plannedNextIndex = -1;
+let plannedForKey = "";
+let preloadedNextKey = "";
+
+function pickNextQueueIndex(fromAutoEnd = true) {
+  if (!state.queue.length) return -1;
+  if (state.shuffle && state.queue.length > 1) {
+    let nextIdx = state.activeIndex;
+    while (nextIdx === state.activeIndex) {
+      nextIdx = Math.floor(Math.random() * state.queue.length);
+    }
+    return nextIdx;
+  }
+  if (state.activeIndex < state.queue.length - 1) return state.activeIndex + 1;
+  if (state.repeat === "all" || !fromAutoEnd) return 0;
+  return -1;
+}
 
 function maybeTriggerCrossfade(currentTime, duration) {
   const cfSecs = Math.max(0, Number(getSettings().crossfadeSecs) || 0);
   if (cfSecs <= 0 || state.remotePeer || audio.el.paused || state.repeat === "one") return;
   if (!duration || duration < cfSecs + 4) return;
   const remaining = duration - currentTime;
-  if (remaining <= 0 || remaining > cfSecs) return;
+  if (remaining <= 0) return;
   const active = getActiveTrack();
   if (!active) return;
   const key = trackNormKey(active);
-  if (!key || crossfadeInFlightKey === key) return;
-  const hasNext = state.activeIndex < state.queue.length - 1 || state.repeat === "all" || state.shuffle;
-  if (!hasNext) return;
+  if (!key) return;
+
+  const preloadWindow = Math.max(15, cfSecs + 4);
+  if (remaining <= preloadWindow) {
+    if (plannedForKey !== key || plannedNextIndex < 0 || plannedNextIndex >= state.queue.length) {
+      plannedForKey = key;
+      plannedNextIndex = pickNextQueueIndex(true);
+    }
+    const nextTrack = plannedNextIndex >= 0 ? state.queue[plannedNextIndex] : null;
+    if (nextTrack?.id) {
+      const preloadTag = `${key}->${nextTrack.id}|${state.quality}`;
+      if (preloadedNextKey !== preloadTag) {
+        preloadedNextKey = preloadTag;
+        audio.preloadNext(nextTrack, state.quality);
+      }
+    }
+  }
+
+  if (remaining > cfSecs || crossfadeInFlightKey === key) return;
+  const targetIdx = plannedForKey === key ? plannedNextIndex : pickNextQueueIndex(true);
+  if (targetIdx < 0) return;
 
   crossfadeInFlightKey = key;
   const fadeMs = Math.round(Math.min(cfSecs, remaining) * 1000);
-  audio.fadeOut(fadeMs).then(() => {
-    if (crossfadeInFlightKey !== key) return;
-    if (getActiveTrack() && trackNormKey(getActiveTrack()) === key && !audio.el.paused) {
-      playNext(true, { fadeInMs: Math.round(Math.min(cfSecs * 0.75, 2.5) * 1000) });
-    }
-  });
+  playNext(true, { crossfadeMs: fadeMs, targetIndex: targetIdx });
 }
 
 function setView(view) {
@@ -683,7 +719,7 @@ function syncPlayingTrackRows() {
   });
 }
 
-async function upgradeTracksArtworkInDom(tracks, containerEl = null) {
+async function upgradeTracksArtworkInDom(tracks, containerEl = null, retriesLeft = 1) {
   if (!tracks || !tracks.length) return;
   const targets = [];
   for (const tr of tracks) {
@@ -701,44 +737,56 @@ async function upgradeTracksArtworkInDom(tracks, containerEl = null) {
   if (!targets.length) return;
 
   const artMap = await hydrateStudioArtwork(targets);
-  if (!artMap || !Object.keys(artMap).length) return;
+  const unresolved = [];
+  if (artMap && Object.keys(artMap).length) {
+    const active = getActiveTrack();
+    const activeKey = active ? trackNormKey(active) : "";
+    let queueUpdated = false;
 
-  const active = getActiveTrack();
-  const activeKey = active ? trackNormKey(active) : "";
-  let queueUpdated = false;
+    for (const item of targets) {
+      const pair = artMap[item.key];
+      if (!pair || !pair.thumbnail) {
+        unresolved.push(item.track);
+        continue;
+      }
+      if (!item.track.thumbnailFallback) item.track.thumbnailFallback = item.track.thumbnail || "";
+      item.track.thumbnail = pair.thumbnail;
+      item.track.artHydrated = true;
 
-  for (const item of targets) {
-    const pair = artMap[item.key];
-    if (!pair || !pair.thumbnail) continue;
-    if (!item.track.thumbnailFallback) item.track.thumbnailFallback = item.track.thumbnail || "";
-    item.track.thumbnail = pair.thumbnail;
-    item.track.artHydrated = true;
+      const root = containerEl || document;
+      root.querySelectorAll(`[data-track-key="${CSS.escape(item.key)}"] img`).forEach((imgEl) => {
+        applyThumbWithFallback(imgEl, pair.thumbnail, item.track.thumbnailFallback || pair.thumbnailFallback);
+      });
 
-    const root = containerEl || document;
-    root.querySelectorAll(`[data-track-key="${CSS.escape(item.key)}"] img`).forEach((imgEl) => {
-      applyThumbWithFallback(imgEl, pair.thumbnail, item.track.thumbnailFallback || pair.thumbnailFallback);
-    });
+      for (const qt of state.queue) {
+        if (trackNormKey(qt) === item.key && needsStudioArt(qt.thumbnail)) {
+          if (!qt.thumbnailFallback) qt.thumbnailFallback = qt.thumbnail || "";
+          qt.thumbnail = pair.thumbnail;
+          qt.artHydrated = true;
+          queueUpdated = true;
+        }
+      }
 
-    for (const qt of state.queue) {
-      if (trackNormKey(qt) === item.key && needsStudioArt(qt.thumbnail)) {
-        if (!qt.thumbnailFallback) qt.thumbnailFallback = qt.thumbnail || "";
-        qt.thumbnail = pair.thumbnail;
-        qt.artHydrated = true;
-        queueUpdated = true;
+      if (activeKey && activeKey === item.key && active) {
+        active.thumbnail = pair.thumbnail;
+        active.artHydrated = true;
+        updateDockTrack(active);
+        updateAmbientBackdrop(pair.thumbnail, active.thumbnailFallback || pair.thumbnailFallback);
+        carousel.syncTracksInPlace(state.queue, state.activeIndex);
       }
     }
 
-    if (activeKey && activeKey === item.key && active) {
-      active.thumbnail = pair.thumbnail;
-      active.artHydrated = true;
-      updateDockTrack(active);
-      updateAmbientBackdrop(pair.thumbnail, active.thumbnailFallback || pair.thumbnailFallback);
-      carousel.syncTracksInPlace(state.queue, state.activeIndex);
+    if (queueUpdated) {
+      saveState();
     }
+  } else {
+    for (const item of targets) unresolved.push(item.track);
   }
 
-  if (queueUpdated) {
-    saveState();
+  if (unresolved.length && retriesLeft > 0) {
+    setTimeout(() => {
+      upgradeTracksArtworkInDom(unresolved, containerEl, retriesLeft - 1);
+    }, 1800);
   }
 }
 
@@ -853,7 +901,12 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
   if (index < 0 || index >= state.queue.length) return;
   const reqSeq = ++playRequestSeq;
   crossfadeInFlightKey = "";
-  audio.cancelFade();
+  plannedNextIndex = -1;
+  plannedForKey = "";
+  preloadedNextKey = "";
+  if (!opts?.crossfadeMs) {
+    audio.cancelFade();
+  }
 
   const track = state.queue[index];
   if (
@@ -928,9 +981,13 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
   }
 
   if (reqSeq !== playRequestSeq) return;
-  audio.loadAndPlay(track, autoplay, state.quality, resumeTime, {
-    fadeInMs: Number(opts?.fadeInMs) || 0,
-  });
+  if (Number(opts?.crossfadeMs) > 0 && resumeTime <= 0) {
+    audio.crossfadeTo(track, state.quality, Number(opts.crossfadeMs), autoplay);
+  } else {
+    audio.loadAndPlay(track, autoplay, state.quality, resumeTime, {
+      fadeInMs: Number(opts?.fadeInMs) || 0,
+    });
+  }
 
   // Query live codec/bitrate metadata if not yet known on this track
   if (!track.streamMeta?.[state.quality]) {
@@ -1202,19 +1259,18 @@ function playNext(fromAutoEnd = false, opts = {}) {
   }
   if (!state.queue.length) return;
 
-  if (state.shuffle && state.queue.length > 1) {
-    let nextIdx = state.activeIndex;
-    while (nextIdx === state.activeIndex) {
-      nextIdx = Math.floor(Math.random() * state.queue.length);
-    }
-    playTrackAt(nextIdx, true, 0, opts);
+  if (
+    Number.isInteger(opts?.targetIndex) &&
+    opts.targetIndex >= 0 &&
+    opts.targetIndex < state.queue.length
+  ) {
+    playTrackAt(opts.targetIndex, true, 0, opts);
     return;
   }
 
-  if (state.activeIndex < state.queue.length - 1) {
-    playTrackAt(state.activeIndex + 1, true, 0, opts);
-  } else if (state.repeat === "all" || !fromAutoEnd) {
-    playTrackAt(0, true, 0, opts);
+  const nextIdx = pickNextQueueIndex(fromAutoEnd);
+  if (nextIdx >= 0) {
+    playTrackAt(nextIdx, true, 0, opts);
   }
 }
 
@@ -2640,6 +2696,7 @@ function setDevicesOpen(open) {
     if (state.queueOpen) setQueueOpen(false);
     positionDockPopover(dom.devicesPopover, dom.btnDevices, "right");
     refreshPeersList();
+    refreshPairingStatus();
     if (performance.now() - lastLanScanAt > 10000) {
       triggerLanScan(false);
     }
@@ -2688,13 +2745,7 @@ function setVolume(vol) {
    Scrubber, On-Demand 60fps Visual Loop (Equalizer + Karaoke Sweep)
    ========================================================================== */
 
-let showRemainingTime = (() => {
-  try {
-    return localStorage.getItem("glass_show_remaining") === "1";
-  } catch {
-    return false;
-  }
-})();
+let showRemainingTime = Boolean(getSettings().showRemainingTime);
 
 function updateScrubberVisual(frac, currentSec, durationSec) {
   const pct = Math.max(0, Math.min(100, frac * 100));
@@ -2729,11 +2780,7 @@ function bindScrubber() {
   dom.scrubberTotal?.addEventListener("click", (e) => {
     e.stopPropagation();
     showRemainingTime = !showRemainingTime;
-    try {
-      localStorage.setItem("glass_show_remaining", showRemainingTime ? "1" : "0");
-    } catch {
-      // Ignore
-    }
+    updateSettings({ showRemainingTime });
     const dur = audio.duration || getActiveTrack()?.duration || 0;
     const cur = audio.currentTime || 0;
     const frac = dur > 0 ? Math.max(0, Math.min(1, cur / dur)) : 0;
@@ -3025,13 +3072,62 @@ function applyRemoteSnapshot(snap) {
   }
 }
 
+async function promptForPeerPin(peer) {
+  const entered = await openPromptModal({
+    title: `Pair with ${peer.name}`,
+    message: "Enter the 4-digit pairing PIN shown on that device.",
+    defaultValue: "",
+    placeholder: "1234",
+    confirmText: "Pair",
+  });
+  const pin = String(entered || "").trim();
+  if (!/^\d{4}$/.test(pin)) {
+    if (pin) showToast("PIN must be 4 digits");
+    return false;
+  }
+  await savePeerPin(peer.deviceId, pin);
+  peer.paired = true;
+  return true;
+}
+
+let pairingState = { enabled: false, pin: "" };
+
+function renderPairingStatus() {
+  if (!dom.devicesPinLabel || !dom.btnDevicePinToggle) return;
+  if (pairingState.enabled) {
+    dom.devicesPinLabel.textContent = `PIN Lock: ${pairingState.pin}`;
+    dom.btnDevicePinToggle.textContent = "Disable";
+    if (dom.btnDevicePinRegen) dom.btnDevicePinRegen.hidden = false;
+  } else {
+    dom.devicesPinLabel.textContent = "PIN Lock: Off";
+    dom.btnDevicePinToggle.textContent = "Enable PIN";
+    if (dom.btnDevicePinRegen) dom.btnDevicePinRegen.hidden = true;
+  }
+}
+
+async function refreshPairingStatus() {
+  try {
+    pairingState = await fetchPairingStatus();
+    renderPairingStatus();
+  } catch {
+    // Non-fatal
+  }
+}
+
 async function pollRemoteStateOnce() {
   if (!state.remotePeer) return;
   try {
     const snap = await fetchRemoteState(state.remotePeer.deviceId);
     remotePollFailures = 0;
     applyRemoteSnapshot(snap);
-  } catch {
+  } catch (err) {
+    if (err?.pairingRequired) {
+      const peer = state.remotePeer;
+      disconnectRemote(true);
+      const paired = await promptForPeerPin(peer).catch(() => false);
+      if (paired) connectToPeer(peer);
+      return;
+    }
     remotePollFailures += 1;
     if (remotePollFailures >= 4) {
       const name = state.remotePeer?.name || "device";
@@ -3113,7 +3209,7 @@ async function transferPlaybackHere() {
   }
 }
 
-async function transferPlaybackToPeer(peer) {
+async function transferPlaybackToPeer(peer, _retried = false) {
   if (!peer) return;
   try {
     if (state.remotePeer) {
@@ -3127,6 +3223,11 @@ async function transferPlaybackToPeer(peer) {
     connectToPeer(peer);
     showToast(`Transferred playback to ${peer.name}`);
   } catch (err) {
+    if (err?.pairingRequired && !_retried) {
+      const paired = await promptForPeerPin(peer).catch(() => false);
+      if (paired) return transferPlaybackToPeer(peer, true);
+      return;
+    }
     showToast(err.message || `Transfer to ${peer.name} failed`);
   }
 }
@@ -3296,9 +3397,10 @@ function renderDevicesList() {
     nameEl.textContent = `${peer.name} (${deviceTypeBadge(peer.deviceType)})`;
     const subEl = document.createElement("div");
     subEl.className = "device-row-sub";
-    subEl.textContent = peer.isPlaying && peer.nowPlayingTitle
+    const pinHint = peer.pairingRequired && !peer.paired ? " · PIN" : "";
+    subEl.textContent = (peer.isPlaying && peer.nowPlayingTitle
       ? `Playing · ${peer.nowPlayingTitle}`
-      : `Ready · ${peer.ip}`;
+      : `Ready · ${peer.ip}`) + pinHint;
     meta.appendChild(nameEl);
     meta.appendChild(subEl);
 
@@ -3736,9 +3838,35 @@ function bindUIEvents() {
       const peer = await addManualPeer(host);
       dom.devicesManualIp.value = "";
       await refreshPeersList();
+      if (peer.pairingRequired && !peer.paired) {
+        const paired = await promptForPeerPin(peer).catch(() => false);
+        if (!paired) return;
+      }
       connectToPeer(peer);
     } catch (err) {
       showToast(err.message || "Could not connect to that IP");
+    }
+  });
+
+  dom.btnDevicePinToggle?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    try {
+      pairingState = await updatePairingConfig({ enabled: !pairingState.enabled });
+      renderPairingStatus();
+      showToast(pairingState.enabled ? `PIN lock enabled (${pairingState.pin})` : "PIN lock disabled");
+    } catch {
+      showToast("Could not update PIN lock");
+    }
+  });
+
+  dom.btnDevicePinRegen?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    try {
+      pairingState = await updatePairingConfig({ regenerate: true });
+      renderPairingStatus();
+      showToast(`New pairing PIN: ${pairingState.pin}`);
+    } catch {
+      showToast("Could not regenerate PIN");
     }
   });
 
@@ -4305,6 +4433,7 @@ async function init() {
   });
   publishLocalState(true);
   refreshPeersList();
+  refreshPairingStatus();
   clearInterval(peerRefreshTimer);
   peerRefreshTimer = setInterval(refreshPeersList, 6000);
 

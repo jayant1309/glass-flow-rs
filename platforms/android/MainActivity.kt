@@ -16,6 +16,7 @@ import kotlin.math.ceil
 
 class MainActivity : TauriActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var activeWebView: WebView? = null
     private var lastSafeTopDp: Int = 0
     private var lastSafeBottomDp: Int = 0
@@ -25,15 +26,27 @@ class MainActivity : TauriActivity() {
         NewPipeBridge.initContext(applicationContext)
         NewPipeBridge.startOnce()
 
-        // Acquire Wi-Fi multicast lock so Android phones & Fire TV Sticks receive Glass Connect LAN discovery packets
+        // Acquire Wi-Fi multicast + low-latency locks so Android phones & Fire TV Sticks keep
+        // Glass Connect LAN sockets responsive during background/screen-off playback.
         try {
             val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
             val lock = wifi?.createMulticastLock("glassflow-connect")
             lock?.setReferenceCounted(true)
             lock?.acquire()
             multicastLock = lock
+
+            val wifiMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            val wLock = wifi?.createWifiLock(wifiMode, "glassflow-lan")
+            wLock?.setReferenceCounted(false)
+            wLock?.acquire()
+            wifiLock = wLock
         } catch (_: Throwable) {
-            // Non-fatal on devices without Wi-Fi multicast support
+            // Non-fatal on devices without Wi-Fi multicast/lock support
         }
 
         // Edge-to-edge transparent obsidian system bars with light icons
@@ -102,10 +115,16 @@ class MainActivity : TauriActivity() {
         super.onResume()
         refreshRootInsets()
         injectSafeInsets()
-        // Wake Glass Connect LAN discovery immediately when returning to the app on Android/Fire TV
+        // Re-acquire Wi-Fi lock if released by OS and wake Glass Connect LAN discovery on the real bound port
+        try {
+            wifiLock?.let { if (!it.isHeld) it.acquire() }
+        } catch (_: Throwable) {
+            // Non-fatal
+        }
         Thread {
             try {
-                val url = java.net.URL("http://127.0.0.1:17420/api/connect/scan")
+                val port = NewPipeBridge.serverPort.takeIf { it in 1..65535 } ?: 17420
+                val url = java.net.URL("http://127.0.0.1:$port/api/connect/scan")
                 val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 1500
@@ -125,7 +144,13 @@ class MainActivity : TauriActivity() {
         } catch (_: Throwable) {
             // Ignore cleanup errors
         }
+        try {
+            wifiLock?.let { if (it.isHeld) it.release() }
+        } catch (_: Throwable) {
+            // Ignore cleanup errors
+        }
         multicastLock = null
+        wifiLock = null
         activeWebView = null
         super.onDestroy()
     }

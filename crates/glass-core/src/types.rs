@@ -344,6 +344,8 @@ pub struct DeviceInfo {
     pub is_playing: bool,
     pub now_playing_title: String,
     pub now_playing_artist: String,
+    #[serde(default)]
+    pub pairing_required: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -359,6 +361,10 @@ pub struct PeerDevice {
     pub now_playing_artist: String,
     pub manual: bool,
     pub last_seen_ms: u64,
+    #[serde(default)]
+    pub pairing_required: bool,
+    #[serde(default)]
+    pub paired: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -374,6 +380,31 @@ pub struct ManualPeerRequest {
     pub host: String,
     #[serde(default)]
     pub port: Option<u16>,
+    #[serde(default)]
+    pub pin: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingConfigUpdate {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub regenerate: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingStatus {
+    pub enabled: bool,
+    pub pin: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerPinRequest {
+    pub peer_id: String,
+    pub pin: String,
 }
 
 fn default_queue_mode() -> String {

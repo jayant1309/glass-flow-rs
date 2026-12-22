@@ -2876,6 +2876,15 @@ body.is-playing #btn-hero-coverflow svg {
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
 
+.devices-pairing-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 #devices-manual-ip {
   flex: 1;
   min-width: 0;
