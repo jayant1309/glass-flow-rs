@@ -226,7 +226,7 @@
                 <div class="home-hero">
                   <div>
                     <h1 id="home-greeting" class="home-greeting">Good evening</h1>
-                    <p class="home-subtitle">Distraction-free listening — pure monochrome until you press play.</p>
+                    <p class="home-subtitle">Spatial Liquid Glass audio — pure obsidian until the music begins.</p>
                   </div>
                   <div class="home-hero-actions">
                     <button id="btn-hero-coverflow" class="mono-btn-outline" type="button">
@@ -466,9 +466,10 @@
                         <div class="settings-row-desc">Choose the primary interface typeface</div>
                       </div>
                       <select id="setting-font-preset" class="mono-select" aria-label="Font preset">
-                        <option value="inter">Inter / SF Pro (Default)</option>
-                        <option value="system">Apple System Display</option>
-                        <option value="mono">Monospace Technical</option>
+                        <option value="inter">SF Pro / Geometric Sans (Default)</option>
+                        <option value="rounded">SF Rounded Soft</option>
+                        <option value="serif">Editorial Serif (New York)</option>
+                        <option value="mono">Technical Monospace (SF Mono)</option>
                       </select>
                     </div>
                     <div class="settings-row">
@@ -866,14 +867,25 @@
     <section id="carousel-viewport" class="carousel-viewport" aria-label="Cover flow carousel" tabindex="0">
       <div id="carousel-stage" class="carousel-stage"></div>
     </section>
+  </main>
 
-    <!-- Split Time-Synced Lyrics Column -->
-    <section id="lyrics-panel" class="lyrics-panel" aria-label="Time-synced lyrics" aria-hidden="true">
+  <!-- Unified Time-Synced & Karaoke Lyrics (Right-Side Sliding Glass Drawer on Home ↔ Split Column on Now Playing) -->
+  <section id="lyrics-panel" class="lyrics-panel liquid-glass" aria-label="Time-synced lyrics" aria-hidden="true">
+    <div class="glass-sheen" aria-hidden="true"></div>
+    <div class="lyrics-panel-inner glass-content">
       <div class="lyrics-toolbar">
         <span id="lyrics-badge" class="lyrics-badge">Synced Lyrics</span>
-        <button id="btn-lyrics-edit" class="lyrics-edit-btn" type="button" title="Fix lyrics match">
-          Edit match
-        </button>
+        <div class="lyrics-toolbar-actions">
+          <button id="btn-lyrics-edit" class="lyrics-edit-btn" type="button" title="Fix lyrics match">
+            Edit match
+          </button>
+          <button id="btn-lyrics-close" class="queue-action-btn lyrics-close-btn" type="button" aria-label="Close lyrics" title="Close lyrics (L / Esc)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <form id="lyrics-manual-form" class="lyrics-manual-form liquid-glass" hidden>
@@ -889,8 +901,8 @@
       <button id="lyrics-resync" class="lyrics-resync liquid-glass" type="button" hidden>
         <span class="glass-content">Re-sync</span>
       </button>
-    </section>
-  </main>
+    </div>
+  </section>
 
   <!-- Floating Queue / Up Next Drawer -->
   <aside id="queue-drawer" class="queue-drawer liquid-glass" aria-label="Up Next queue" aria-hidden="true">
@@ -996,7 +1008,7 @@
           </p>
           <ol class="modal-steps">
             <li>Open <strong>developer.spotify.com/dashboard</strong> and create a free app.</li>
-            <li>Add Redirect URI: <code id="spotify-redirect-uri">http://127.0.0.1:8000/</code></li>
+            <li>Add Redirect URI: <code id="spotify-redirect-uri">http://127.0.0.1:17420/</code></li>
             <li>Paste your <strong>Client ID</strong> below and click Authorize.</li>
           </ol>
           <input
@@ -1076,14 +1088,20 @@
             </div>
           </div>
 
-          <!-- Symmetric 6-bar Live Audio Equalizer -->
-          <div id="dock-eq" class="dock-eq" aria-hidden="true">
-            <span class="eq-bar"></span>
-            <span class="eq-bar"></span>
-            <span class="eq-bar"></span>
-            <span class="eq-bar"></span>
-            <span class="eq-bar"></span>
-            <span class="eq-bar"></span>
+          <!-- Spinning Vinyl Record Indicator (right of song title) -->
+          <div id="dock-vinyl" class="dock-vinyl" aria-hidden="true" title="Now Spinning">
+            <div class="vinyl-disc">
+              <svg class="vinyl-svg" viewBox="0 0 36 36" fill="none">
+                <circle cx="18" cy="18" r="17" fill="#0b0b0e" stroke="rgba(255,255,255,0.28)" stroke-width="1"/>
+                <path d="M18 1 A17 17 0 0 1 32.5 9.2 L18 18 Z" fill="rgba(255,255,255,0.16)"/>
+                <path d="M18 35 A17 17 0 0 1 3.5 26.8 L18 18 Z" fill="rgba(255,255,255,0.12)"/>
+                <circle cx="18" cy="18" r="13.8" stroke="rgba(255,255,255,0.16)" stroke-width="0.7" stroke-dasharray="10 4"/>
+                <circle cx="18" cy="18" r="10.8" stroke="rgba(255,255,255,0.2)" stroke-width="0.7" stroke-dasharray="7 3"/>
+                <circle cx="18" cy="18" r="8" stroke="rgba(255,255,255,0.22)" stroke-width="0.65"/>
+              </svg>
+              <img id="dock-vinyl-art" class="vinyl-label-art" alt="" referrerpolicy="no-referrer" hidden />
+              <span class="vinyl-spindle"></span>
+            </div>
           </div>
 
           <!-- Like / Heart Button -->

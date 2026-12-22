@@ -1,8 +1,6 @@
 import { getStreamUrl } from "./api.js";
 import { EQ_FREQUENCIES } from "./settings.js";
 
-const IDLE_BARS = [0.18, 0.26, 0.34, 0.34, 0.26, 0.18];
-
 export class AudioEngine {
   constructor(audioEl, callbacks = {}) {
     this.el = audioEl;
@@ -15,6 +13,8 @@ export class AudioEngine {
     this.outputNode = null;
     this.freqData = null;
     this.sourceConnected = false;
+    this.userUnlocked = false;
+    this._unlockCleanup = null;
 
     this.dspSettings = {
       eqEnabled: false,
@@ -24,7 +24,6 @@ export class AudioEngine {
       playbackSpeed: 1.0,
       preservePitch: true,
       exponentialVolume: true,
-      spatialCrossfeed: false,
     };
     this.linearVolume = 0.85;
 
@@ -33,8 +32,26 @@ export class AudioEngine {
     this.fallbackAttempted = false;
     this.pendingSeekTime = 0;
 
-    this.smoothedBars = IDLE_BARS.slice();
+    this._installGestureUnlock();
     this._bindEvents();
+  }
+
+  _installGestureUnlock() {
+    const unlock = () => {
+      if (document.body.classList.contains("is-mobile")) return;
+      this.userUnlocked = true;
+      const ready = this.ensureAnalyser(true);
+      if (ready && this.audioCtx && this.audioCtx.state === "running") {
+        this._unlockCleanup?.();
+        this._unlockCleanup = null;
+      }
+    };
+    window.addEventListener("pointerdown", unlock, { capture: true, passive: true });
+    window.addEventListener("keydown", unlock, { capture: true, passive: true });
+    this._unlockCleanup = () => {
+      window.removeEventListener("pointerdown", unlock, { capture: true });
+      window.removeEventListener("keydown", unlock, { capture: true });
+    };
   }
 
   _bindEvents() {
@@ -53,6 +70,7 @@ export class AudioEngine {
     });
 
     this.el.addEventListener("play", () => {
+      if (this.userUnlocked) this.ensureAnalyser(true);
       emit("onPlayState", true);
       emit("onVisualWake");
     });
@@ -65,6 +83,7 @@ export class AudioEngine {
     this.el.addEventListener("loadstart", () => emit("onLoading", true));
     this.el.addEventListener("canplay", () => emit("onLoading", false));
     this.el.addEventListener("playing", () => {
+      if (this.userUnlocked) this.ensureAnalyser(true);
       emit("onLoading", false);
       emit("onVisualWake");
     });
@@ -84,40 +103,50 @@ export class AudioEngine {
     });
   }
 
-  ensureAnalyser() {
+  ensureAnalyser(force = false) {
     // Skip WebAudio routing on mobile: Android doesn't render the equalizer and direct <audio>
     // playback avoids suspended AudioContext silencing during background or remote control.
-    if (document.body.classList.contains("is-mobile")) return;
+    if (document.body.classList.contains("is-mobile")) return false;
 
     if (this.sourceConnected) {
-      if (this.audioCtx && this.audioCtx.state === "suspended") {
+      if (this.audioCtx && this.audioCtx.state !== "running" && this.audioCtx.state !== "closed") {
         this.audioCtx.resume().catch(() => {});
       }
-      return;
+      this._syncDspNodes();
+      return true;
     }
 
-    // Never attach createMediaElementSource outside an active user gesture: a suspended
-    // AudioContext silences remote-triggered <audio> playback on macOS/Windows WebViews.
-    if (navigator.userActivation && !navigator.userActivation.isActive) {
-      return;
+    // Wait for a real user gesture before calling createMediaElementSource so un-interacted
+    // remote-triggered playback is never silenced by a suspended AudioContext.
+    const ua = navigator.userActivation;
+    const canActivate =
+      force || this.userUnlocked || !ua || ua.isActive || ua.hasBeenActive;
+    if (!canActivate) {
+      return false;
     }
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
+    if (!AudioCtx) return false;
 
     try {
       this.audioCtx = new AudioCtx();
-      if (this.audioCtx.state === "suspended") {
+      if (this.audioCtx.state !== "running" && this.audioCtx.state !== "closed") {
         this.audioCtx.resume().catch(() => {});
       }
       const source = this.audioCtx.createMediaElementSource(this.el);
 
       this.preampNode = this.audioCtx.createGain();
-      this.eqNodes = EQ_FREQUENCIES.map((freq) => {
+      this.eqNodes = EQ_FREQUENCIES.map((freq, idx) => {
         const f = this.audioCtx.createBiquadFilter();
-        f.type = "peaking";
+        if (idx === 0) {
+          f.type = "lowshelf";
+        } else if (idx === EQ_FREQUENCIES.length - 1) {
+          f.type = "highshelf";
+        } else {
+          f.type = "peaking";
+          f.Q.value = 1.35;
+        }
         f.frequency.value = freq;
-        f.Q.value = 1.4;
         f.gain.value = 0;
         return f;
       });
@@ -140,8 +169,10 @@ export class AudioEngine {
       this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
       this.sourceConnected = true;
       this._syncDspNodes();
+      return true;
     } catch {
       this.analyser = null;
+      return false;
     }
   }
 
@@ -159,21 +190,25 @@ export class AudioEngine {
 
     if (!this.sourceConnected || !this.audioCtx) return;
     const now = this.audioCtx.currentTime;
+    const isRunning = this.audioCtx.state === "running";
     const db = Math.max(-6, Math.min(6, Number(s.preampDb) || 0));
     const gainLin = Math.pow(10, db / 20);
     if (this.preampNode) {
-      this.preampNode.gain.setTargetAtTime(gainLin, now, 0.02);
+      if (isRunning) this.preampNode.gain.setTargetAtTime(gainLin, now, 0.02);
+      else this.preampNode.gain.value = gainLin;
     }
-    if (this.eqNodes.length === 10) {
-      for (let i = 0; i < 10; i++) {
+    if (this.eqNodes.length === EQ_FREQUENCIES.length) {
+      for (let i = 0; i < this.eqNodes.length; i++) {
         const g = s.eqEnabled ? Math.max(-12, Math.min(12, Number(s.eqBands?.[i]) || 0)) : 0;
-        this.eqNodes[i].gain.setTargetAtTime(g, now, 0.025);
+        if (isRunning) this.eqNodes[i].gain.setTargetAtTime(g, now, 0.025);
+        else this.eqNodes[i].gain.value = g;
       }
     }
     if (this.outputNode) {
       try {
         this.outputNode.channelCountMode = s.monoAudio ? "explicit" : "max";
         this.outputNode.channelCount = s.monoAudio ? 1 : 2;
+        this.outputNode.channelInterpretation = "speakers";
       } catch {
         // Ignore
       }
@@ -191,9 +226,17 @@ export class AudioEngine {
       playbackSpeed: Number(settings.playbackSpeed) || 1.0,
       preservePitch: settings.preservePitch !== false,
       exponentialVolume: settings.exponentialVolume !== false,
-      spatialCrossfeed: Boolean(settings.spatialCrossfeed),
     };
     this.setVolume(this.linearVolume);
+    if (
+      this.userUnlocked ||
+      this.dspSettings.eqEnabled ||
+      this.dspSettings.preampDb !== 0 ||
+      this.dspSettings.monoAudio ||
+      !this.el.paused
+    ) {
+      this.ensureAnalyser(true);
+    }
     this._syncDspNodes();
   }
 
@@ -285,14 +328,6 @@ export class AudioEngine {
     return !this.el.paused && !this.el.ended && this.el.readyState > 1;
   }
 
-  needsVisualFrame() {
-    if (!this.el.paused && !this.el.ended) return true;
-    for (let i = 0; i < IDLE_BARS.length; i++) {
-      if (Math.abs(this.smoothedBars[i] - IDLE_BARS[i]) > 0.004) return true;
-    }
-    return false;
-  }
-
   getTimeInfo() {
     return {
       currentTime: this.currentTime,
@@ -309,45 +344,6 @@ export class AudioEngine {
     } catch {
       return 0;
     }
-  }
-
-  getEqualizerBars(nowMs) {
-    const playing = !this.el.paused && !this.el.ended;
-    const targets = IDLE_BARS.slice();
-
-    if (playing) {
-      let hasSignal = false;
-      if (this.analyser && this.freqData) {
-        this.analyser.getByteFrequencyData(this.freqData);
-        const eOuter = (this.freqData[12] + this.freqData[14]) / 510;
-        const eMid = (this.freqData[5] + this.freqData[7]) / 510;
-        const eCenter = (this.freqData[1] + this.freqData[2] + this.freqData[3]) / 765;
-        if (eOuter + eMid + eCenter > 0.03) {
-          hasSignal = true;
-          targets[0] = 0.22 + Math.min(0.62, eOuter * 0.95);
-          targets[1] = 0.32 + Math.min(0.64, eMid * 0.98);
-          targets[2] = 0.42 + Math.min(0.58, eCenter * 1.05);
-          targets[3] = 0.42 + Math.min(0.58, eCenter * 0.9 + eMid * 0.15);
-          targets[4] = 0.32 + Math.min(0.64, eMid * 0.92);
-          targets[5] = 0.22 + Math.min(0.62, eOuter * 0.9);
-        }
-      }
-
-      if (!hasSignal) {
-        const t = nowMs * 0.0044;
-        const weights = [0.46, 0.74, 0.98, 0.94, 0.72, 0.44];
-        for (let i = 0; i < 6; i++) {
-          const wave = 0.5 + 0.5 * Math.sin(t + i * 1.15) * Math.cos(t * 0.58 + i * 0.5);
-          targets[i] = 0.2 + weights[i] * (0.28 + 0.52 * wave);
-        }
-      }
-    }
-
-    const lerp = playing ? 0.22 : 0.12;
-    for (let i = 0; i < 6; i++) {
-      this.smoothedBars[i] += (targets[i] - this.smoothedBars[i]) * lerp;
-    }
-    return this.smoothedBars;
   }
 
   updateMediaSession(track) {

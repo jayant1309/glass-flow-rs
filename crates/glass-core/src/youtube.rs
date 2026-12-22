@@ -301,13 +301,9 @@ fn mime_for_ext(ext: &str) -> &'static str {
 fn find_yt_dlp_python() -> Option<PathBuf> {
     if let Ok(env_py) = std::env::var("YT_DLP_PYTHON") {
         let p = PathBuf::from(env_py);
-        if p.is_file() {
+        if p.exists() && p.is_file() {
             return Some(p);
         }
-    }
-    let venv_py = PathBuf::from("/Users/jayant/Projects/glass-player/.venv/bin/python");
-    if venv_py.is_file() {
-        return Some(venv_py);
     }
     None
 }
@@ -315,7 +311,7 @@ fn find_yt_dlp_python() -> Option<PathBuf> {
 fn find_yt_dlp_binary() -> Option<PathBuf> {
     if let Ok(env_path) = std::env::var("YT_DLP_PATH") {
         let p = PathBuf::from(env_path);
-        if p.is_file() {
+        if p.exists() && p.is_file() {
             return Some(p);
         }
     }
@@ -330,8 +326,12 @@ fn find_yt_dlp_binary() -> Option<PathBuf> {
         if let Some(dir) = exe.parent() {
             for name in candidate_names {
                 let sibling = dir.join(name);
-                if sibling.is_file() {
+                if sibling.exists() && sibling.is_file() {
                     return Some(sibling);
+                }
+                let resource = dir.join("../Resources").join(name);
+                if resource.exists() && resource.is_file() {
+                    return Some(resource);
                 }
             }
         }
@@ -341,7 +341,7 @@ fn find_yt_dlp_binary() -> Option<PathBuf> {
         for dir in std::env::split_paths(&path_var) {
             for name in candidate_names {
                 let candidate = dir.join(name);
-                if candidate.is_file() {
+                if candidate.exists() && candidate.is_file() {
                     return Some(candidate);
                 }
             }
@@ -351,18 +351,14 @@ fn find_yt_dlp_binary() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         let winget = PathBuf::from(local_app_data).join("Microsoft/WinGet/Links/yt-dlp.exe");
-        if winget.is_file() {
+        if winget.exists() && winget.is_file() {
             return Some(winget);
         }
     }
 
-    for fixed in [
-        "/opt/homebrew/bin/yt-dlp",
-        "/usr/local/bin/yt-dlp",
-        "/Users/jayant/Projects/glass-player/.venv/bin/yt-dlp",
-    ] {
+    for fixed in ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp"] {
         let p = PathBuf::from(fixed);
-        if p.is_file() {
+        if p.exists() && p.is_file() {
             return Some(p);
         }
     }

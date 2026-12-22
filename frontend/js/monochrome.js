@@ -244,9 +244,13 @@ export function initMonochromeShell(ctx) {
       ui.homeJumpbackSection.hidden = !s.showJumpBackIn || !hasRecent;
     }
     const mixesSec = document.getElementById("home-mixes-section");
-    if (mixesSec && !s.showMadeForYou) mixesSec.hidden = true;
+    if (mixesSec) {
+      mixesSec.hidden = !s.showMadeForYou || !ctx.hasMixesData?.();
+    }
     const becauseSec = document.getElementById("home-because-section");
-    if (becauseSec && !s.showBecause) becauseSec.hidden = true;
+    if (becauseSec) {
+      becauseSec.hidden = !s.showBecause || !ctx.hasBecauseData?.();
+    }
   }
 
   function setHomeTab(tab, recordHistory = true) {
@@ -1448,9 +1452,11 @@ export function initMonochromeShell(ctx) {
   });
   ui.settingAmbientBg?.addEventListener("change", () => {
     updateSettings({ ambientBg: ui.settingAmbientBg.checked });
+    ctx.syncAmbientBackdrop?.();
   });
   ui.settingPauseFade?.addEventListener("change", () => {
     updateSettings({ pauseFade: ui.settingPauseFade.checked });
+    ctx.syncPlaybackVisual?.();
   });
   ui.settingDisableBlur?.addEventListener("change", () => {
     updateSettings({ disableBlur: ui.settingDisableBlur.checked });
@@ -1464,6 +1470,7 @@ export function initMonochromeShell(ctx) {
   });
   ui.settingVisualizer?.addEventListener("change", () => {
     const next = updateSettings({ visualizer: ui.settingVisualizer.checked });
+    if (next.visualizer) ctx.audio.ensureAnalyser(true);
     ctx.visualizer.configure({ enabled: next.visualizer, style: next.visualizerStyle });
     syncHeaderBadges();
   });
@@ -1533,11 +1540,11 @@ export function initMonochromeShell(ctx) {
   });
   ui.settingShowMixes?.addEventListener("change", () => {
     updateSettings({ showMadeForYou: ui.settingShowMixes.checked });
-    ctx.refreshHomeFeedSilent();
+    applyHomeSectionVisibility();
   });
   ui.settingShowBecause?.addEventListener("change", () => {
     updateSettings({ showBecause: ui.settingShowBecause.checked });
-    ctx.refreshHomeFeedSilent();
+    applyHomeSectionVisibility();
   });
 
   // Data controls
@@ -1591,6 +1598,7 @@ export function initMonochromeShell(ctx) {
   });
   ui.btnStageViz?.addEventListener("click", () => {
     const next = updateSettings({ visualizer: !getSettings().visualizer });
+    if (next.visualizer) ctx.audio.ensureAnalyser(true);
     ctx.visualizer.configure({ enabled: next.visualizer, style: next.visualizerStyle });
     syncHeaderBadges();
     ctx.showToast(next.visualizer ? "Audio Visualizer On" : "Audio Visualizer Off");
@@ -1660,6 +1668,87 @@ export function initMonochromeShell(ctx) {
       e.preventDefault();
       closeCommandPalette();
     }
+  });
+
+  // Native macOS Titlebar / Status Bar Double-Click Fullscreen + Window Drag
+  function isTitlebarDragSurface(e) {
+    if (
+      document.body.classList.contains("is-mobile") ||
+      document.body.classList.contains("is-tv")
+    ) {
+      return false;
+    }
+    const t = e.target;
+    if (!(t instanceof Element)) return false;
+    if (
+      t.closest(
+        "button, input, select, textarea, a, label, [role='button'], [role='slider'], #search-wrapper, .popover-menu, .devices-popover, .volume-popover"
+      )
+    ) {
+      return false;
+    }
+    if (
+      t.closest(".macos-drag-region, #app-header, .sidebar-top, .stage-top-controls")
+    ) {
+      return true;
+    }
+    if (e.clientY <= 40) {
+      return true;
+    }
+    return false;
+  }
+
+  async function sendWindowAction(action) {
+    try {
+      const res = await fetch("/api/window/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) return { ok: false, supported: false };
+      return await res.json();
+    } catch {
+      return { ok: false, supported: false };
+    }
+  }
+
+  document.addEventListener("dblclick", async (e) => {
+    if (!isTitlebarDragSurface(e)) return;
+    e.preventDefault();
+    const res = await sendWindowAction("toggle_fullscreen");
+    if (!res.ok && res.supported === false) {
+      // Browser fallback when opened outside Tauri native window
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    }
+  });
+
+  let titlebarDragStart = null;
+  document.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.detail !== 1 || !isTitlebarDragSurface(e)) {
+      titlebarDragStart = null;
+      return;
+    }
+    titlebarDragStart = { x: e.clientX, y: e.clientY };
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (!titlebarDragStart) return;
+    if ((e.buttons & 1) === 0) {
+      titlebarDragStart = null;
+      return;
+    }
+    const dx = e.clientX - titlebarDragStart.x;
+    const dy = e.clientY - titlebarDragStart.y;
+    if (Math.hypot(dx, dy) >= 5) {
+      titlebarDragStart = null;
+      sendWindowAction("start_drag");
+    }
+  });
+  document.addEventListener("pointerup", () => {
+    titlebarDragStart = null;
   });
 
   // Initial sync

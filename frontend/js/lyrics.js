@@ -43,6 +43,23 @@ export class LyricsView {
     }
   }
 
+  setIdle() {
+    this.mode = "idle";
+    this.lines = [];
+    this.lineEls = [];
+    this.wordSpanGroups = [];
+    this.activeIndex = -1;
+    this.resyncBtn.hidden = true;
+    this.badgeEl.classList.remove("is-karaoke");
+    this.badgeEl.textContent = "Lyrics";
+    this.scrollEl.innerHTML = `
+      <div class="lyrics-state">
+        Ready for lyrics
+        <div class="lyrics-state-sub">Play any song to view live word-synced karaoke lyrics.</div>
+      </div>
+    `;
+  }
+
   setLoading() {
     this.mode = "loading";
     this.lines = [];

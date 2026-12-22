@@ -197,8 +197,9 @@ body.is-macos-desktop .macos-drag-region {
   top: 0;
   left: 0;
   right: 0;
-  height: 36px;
-  z-index: 62;
+  height: 16px;
+  z-index: 40;
+  pointer-events: auto;
   -webkit-app-region: drag;
 }
 
@@ -1346,28 +1347,47 @@ body.is-paused .cf-card.is-active {
 }
 
 /* ==========================================================================
-   Split Time-Synced Lyrics Panel (Apple Music Style)
+   Unified Time-Synced & Karaoke Lyrics Panel
+   (Split Column on Now Playing ↔ Right-Side Sliding Liquid Glass Drawer on Home)
    ========================================================================== */
 
 .lyrics-panel {
-  position: absolute;
+  position: fixed;
   top: clamp(78px, 10.5vh, 112px);
   bottom: clamp(114px, 15vh, 144px);
   left: 50%;
   width: min(46vw, 560px);
   display: flex;
   flex-direction: column;
-  z-index: 30;
+  z-index: 55;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   opacity: 0;
   transform: translate3d(32px, 14px, 0);
   pointer-events: none;
   transition:
-    opacity 620ms var(--ease-fluid),
-    transform 680ms var(--ease-fluid);
+    opacity 540ms var(--ease-fluid),
+    transform 620ms var(--ease-fluid);
   will-change: opacity, transform;
 }
 
-.stage.split-lyrics .lyrics-panel {
+.lyrics-panel > .glass-sheen,
+.lyrics-panel::after {
+  display: none;
+}
+
+.lyrics-panel-inner {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+body.view-player.lyrics-open .lyrics-panel {
   opacity: 1;
   transform: translate3d(0, 0, 0);
   pointer-events: auto;
@@ -1378,6 +1398,16 @@ body.is-paused .cf-card.is-active {
   align-items: center;
   justify-content: space-between;
   padding: 0 8px 10px;
+}
+
+.lyrics-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+body.view-player .lyrics-close-btn {
+  display: none;
 }
 
 .lyrics-badge {
@@ -2014,23 +2044,73 @@ body.is-paused .cf-card.is-active {
   font-variant-numeric: tabular-nums;
 }
 
-.dock-eq {
-  display: flex;
-  align-items: center;
-  gap: 2.2px;
-  height: 18px;
-  flex-shrink: 0;
-  padding: 0 2px;
+/* Spinning Vinyl Record Indicator (right of song title) */
+@keyframes vinylSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-.eq-bar {
-  width: 2.5px;
-  height: 16px;
+.dock-vinyl {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.vinyl-disc {
+  position: relative;
+  width: 28px;
+  height: 28px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.92);
-  transform-origin: center center;
-  transform: scaleY(0.24);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  animation: vinylSpin 2.6s linear infinite;
+  animation-play-state: paused;
   will-change: transform;
+}
+
+body.is-playing .vinyl-disc {
+  animation-play-state: running;
+}
+
+.vinyl-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.vinyl-label-art {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 11px;
+  height: 11px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  object-fit: cover;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.3);
+}
+
+.vinyl-spindle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: #0b0b0e;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
+body.is-playing #btn-hero-coverflow svg {
+  animation: vinylSpin 6s linear infinite;
 }
 
 /* Like / Heart Button in Now Playing Island */
@@ -2803,7 +2883,7 @@ body.is-mobile .remote-banner {
     height: 20px;
   }
 
-  .dock-eq {
+  .dock-vinyl {
     display: none;
   }
 
@@ -2823,6 +2903,10 @@ body.is-mobile .remote-banner {
   *::before,
   *::after {
     transition-duration: 120ms !important;
+  }
+  .vinyl-disc,
+  body.is-playing #btn-hero-coverflow svg {
+    animation: none !important;
   }
 }
 
@@ -3201,7 +3285,7 @@ body.is-mobile .remote-banner {
 
   body.view-home:not(.is-tv) #btn-like,
   body.view-home:not(.is-tv) .more-anchor,
-  body.view-home:not(.is-tv) .dock-eq {
+  body.view-home:not(.is-tv) .dock-vinyl {
     display: none;
   }
 
@@ -3292,7 +3376,7 @@ body.is-mobile .remote-banner {
   }
 
   body.view-player:not(.is-tv) .dock-art-wrap,
-  body.view-player:not(.is-tv) .dock-eq {
+  body.view-player:not(.is-tv) .dock-vinyl {
     display: none;
   }
 
@@ -3508,127 +3592,174 @@ body.is-mobile .remote-banner {
 
 
 /* ==========================================================================
-   MONOCHROME × LIQUID GLASS DESKTOP SHELL & 7-THEME DESIGN SYSTEM
-   (Guided by monochrome.st + ui-ux-pro-max)
+   GLASS FLOW — SPATIAL LIQUID GLASS DESKTOP SHELL & 7-THEME SYSTEM
+   (Original frosted-glass identity inspired by minimalist audiophile players)
    ========================================================================== */
 
 :root,
 :root[data-theme="black"] {
-  --bg: #000000;
-  --bg-sidebar: #050506;
-  --bg-elevated: #0d0d10;
-  --bg-card: #111114;
-  --bg-card-hover: #18181d;
-  --bg-input: #141418;
-  --bg-player: rgba(8, 8, 10, 0.94);
-  --mono-border: rgba(255, 255, 255, 0.09);
-  --mono-border-strong: rgba(255, 255, 255, 0.18);
+  --bg: #030306;
+  --bg-sidebar: rgba(16, 16, 22, 0.56);
+  --bg-elevated: #111117;
+  --bg-card: rgba(255, 255, 255, 0.048);
+  --bg-card-hover: rgba(255, 255, 255, 0.09);
+  --bg-input: rgba(255, 255, 255, 0.06);
+  --bg-player: rgba(16, 16, 22, 0.62);
+  --glass-panel-bg: rgba(14, 14, 20, 0.54);
+  --glass-header-bg: rgba(14, 14, 20, 0.48);
+  --glass-drawer-bg: rgba(14, 14, 20, 0.72);
+  --glass-pill-track: rgba(255, 255, 255, 0.055);
+  --glass-pill-active: rgba(255, 255, 255, 0.14);
+  --glass-highlight: rgba(255, 255, 255, 0.18);
+  --glass-border: rgba(255, 255, 255, 0.11);
+  --glass-border-strong: rgba(255, 255, 255, 0.22);
+  --glass-panel-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
+  --mono-border: rgba(255, 255, 255, 0.095);
+  --mono-border-strong: rgba(255, 255, 255, 0.2);
   --fg: #f8fafc;
-  --fg-secondary: #a1a1aa;
-  --fg-muted: #71717a;
-  --nav-active-bg: #ffffff;
-  --nav-active-fg: #09090b;
-  --sidebar-w: 236px;
-  --header-h: 62px;
+  --fg-secondary: #b4b6c4;
+  --fg-muted: #7c7f90;
+  --nav-active-bg: rgba(255, 255, 255, 0.94);
+  --nav-active-fg: #09090d;
+  --accent-glow: rgba(255, 255, 255, 0.55);
+  --sidebar-w: 232px;
+  --header-h: 58px;
   --ui-scale: 100%;
+  --ui-scale-factor: 1;
 }
 
 :root[data-theme="dark"] {
-  --bg: #0a0a0a;
-  --bg-sidebar: #0c0c0d;
-  --bg-elevated: #141416;
-  --bg-card: #17171a;
-  --bg-card-hover: #202024;
-  --bg-input: #1a1a1d;
-  --bg-player: rgba(14, 14, 16, 0.95);
+  --bg: #0b0b0f;
+  --bg-sidebar: rgba(22, 22, 28, 0.58);
+  --bg-elevated: #17171c;
+  --bg-card: rgba(255, 255, 255, 0.055);
+  --bg-card-hover: rgba(255, 255, 255, 0.1);
+  --bg-input: rgba(255, 255, 255, 0.07);
+  --bg-player: rgba(22, 22, 28, 0.64);
+  --glass-panel-bg: rgba(20, 20, 26, 0.58);
+  --glass-header-bg: rgba(20, 20, 26, 0.52);
+  --glass-drawer-bg: rgba(18, 18, 24, 0.76);
   --mono-border: rgba(255, 255, 255, 0.1);
   --mono-border-strong: rgba(255, 255, 255, 0.2);
   --fg: #fafafa;
-  --fg-secondary: #a3a3a3;
-  --fg-muted: #737373;
+  --fg-secondary: #b0b0b8;
+  --fg-muted: #7c7c85;
   --nav-active-bg: #ffffff;
-  --nav-active-fg: #0a0a0a;
+  --nav-active-fg: #0a0a0d;
 }
 
 :root[data-theme="ocean"] {
-  --bg: #060c17;
-  --bg-sidebar: #08101f;
-  --bg-elevated: #0d172b;
-  --bg-card: #101d35;
-  --bg-card-hover: #162746;
-  --bg-input: #0e192d;
-  --bg-player: rgba(8, 15, 29, 0.95);
-  --mono-border: rgba(148, 197, 255, 0.12);
-  --mono-border-strong: rgba(148, 197, 255, 0.24);
+  --bg: #050b16;
+  --bg-sidebar: rgba(9, 20, 38, 0.58);
+  --bg-elevated: #0d182d;
+  --bg-card: rgba(125, 211, 252, 0.06);
+  --bg-card-hover: rgba(125, 211, 252, 0.11);
+  --bg-input: rgba(125, 211, 252, 0.075);
+  --bg-player: rgba(10, 22, 42, 0.66);
+  --glass-panel-bg: rgba(8, 18, 36, 0.58);
+  --glass-header-bg: rgba(8, 18, 36, 0.52);
+  --glass-drawer-bg: rgba(8, 18, 36, 0.76);
+  --glass-border: rgba(148, 210, 255, 0.15);
+  --glass-border-strong: rgba(148, 210, 255, 0.28);
+  --mono-border: rgba(148, 197, 255, 0.13);
+  --mono-border-strong: rgba(148, 197, 255, 0.25);
   --fg: #f1f5f9;
-  --fg-secondary: #94a3b8;
-  --fg-muted: #64748b;
+  --fg-secondary: #a2bad4;
+  --fg-muted: #6c84a0;
   --nav-active-bg: #e0f2fe;
-  --nav-active-fg: #08101f;
+  --nav-active-fg: #071122;
+  --accent-glow: rgba(125, 211, 252, 0.7);
 }
 
 :root[data-theme="purple"] {
-  --bg: #0c0714;
-  --bg-sidebar: #10091a;
-  --bg-elevated: #180f26;
-  --bg-card: #1e1330;
-  --bg-card-hover: #281a3f;
-  --bg-input: #1a1129;
-  --bg-player: rgba(16, 9, 26, 0.95);
-  --mono-border: rgba(216, 180, 254, 0.12);
-  --mono-border-strong: rgba(216, 180, 254, 0.24);
+  --bg: #0b0614;
+  --bg-sidebar: rgba(21, 11, 36, 0.58);
+  --bg-elevated: #170e26;
+  --bg-card: rgba(216, 180, 254, 0.06);
+  --bg-card-hover: rgba(216, 180, 254, 0.11);
+  --bg-input: rgba(216, 180, 254, 0.08);
+  --bg-player: rgba(22, 12, 38, 0.66);
+  --glass-panel-bg: rgba(18, 10, 32, 0.58);
+  --glass-header-bg: rgba(18, 10, 32, 0.52);
+  --glass-drawer-bg: rgba(18, 10, 32, 0.76);
+  --glass-border: rgba(216, 180, 254, 0.16);
+  --glass-border-strong: rgba(216, 180, 254, 0.3);
+  --mono-border: rgba(216, 180, 254, 0.13);
+  --mono-border-strong: rgba(216, 180, 254, 0.25);
   --fg: #faf5ff;
-  --fg-secondary: #c4b5fd;
-  --fg-muted: #8b7aa8;
+  --fg-secondary: #ccbbf9;
+  --fg-muted: #9380b5;
   --nav-active-bg: #f3e8ff;
   --nav-active-fg: #12091f;
+  --accent-glow: rgba(216, 180, 254, 0.72);
 }
 
 :root[data-theme="forest"] {
-  --bg: #06100a;
-  --bg-sidebar: #08150d;
+  --bg: #050f09;
+  --bg-sidebar: rgba(9, 24, 15, 0.58);
   --bg-elevated: #0e2015;
-  --bg-card: #12281b;
-  --bg-card-hover: #183423;
-  --bg-input: #0f2317;
-  --bg-player: rgba(8, 20, 12, 0.95);
+  --bg-card: rgba(134, 239, 172, 0.055);
+  --bg-card-hover: rgba(134, 239, 172, 0.1);
+  --bg-input: rgba(134, 239, 172, 0.075);
+  --bg-player: rgba(10, 25, 16, 0.66);
+  --glass-panel-bg: rgba(8, 22, 13, 0.58);
+  --glass-header-bg: rgba(8, 22, 13, 0.52);
+  --glass-drawer-bg: rgba(8, 22, 13, 0.76);
+  --glass-border: rgba(134, 239, 172, 0.15);
+  --glass-border-strong: rgba(134, 239, 172, 0.28);
   --mono-border: rgba(134, 239, 172, 0.12);
   --mono-border-strong: rgba(134, 239, 172, 0.24);
   --fg: #f0fdf4;
-  --fg-secondary: #9ec5ad;
-  --fg-muted: #658a74;
+  --fg-secondary: #a8cdb6;
+  --fg-muted: #6c927b;
   --nav-active-bg: #dcfce7;
   --nav-active-fg: #07140c;
+  --accent-glow: rgba(134, 239, 172, 0.7);
 }
 
 :root[data-theme="mocha"] {
   --bg: #11111b;
-  --bg-sidebar: #181825;
+  --bg-sidebar: rgba(24, 24, 37, 0.66);
   --bg-elevated: #1e1e2e;
-  --bg-card: #242437;
-  --bg-card-hover: #2d2d44;
-  --bg-input: #1e1e2e;
-  --bg-player: rgba(24, 24, 37, 0.96);
+  --bg-card: rgba(205, 214, 244, 0.06);
+  --bg-card-hover: rgba(205, 214, 244, 0.11);
+  --bg-input: rgba(205, 214, 244, 0.08);
+  --bg-player: rgba(24, 24, 37, 0.72);
+  --glass-panel-bg: rgba(24, 24, 37, 0.66);
+  --glass-header-bg: rgba(24, 24, 37, 0.58);
+  --glass-drawer-bg: rgba(24, 24, 37, 0.82);
+  --glass-border: rgba(205, 214, 244, 0.14);
+  --glass-border-strong: rgba(205, 214, 244, 0.25);
   --mono-border: rgba(205, 214, 244, 0.11);
   --mono-border-strong: rgba(205, 214, 244, 0.22);
   --fg: #cdd6f4;
-  --fg-secondary: #a6adc8;
-  --fg-muted: #7f849c;
+  --fg-secondary: #b0b6d0;
+  --fg-muted: #8288a4;
   --nav-active-bg: #cdd6f4;
   --nav-active-fg: #11111b;
+  --accent-glow: rgba(203, 166, 247, 0.65);
 }
 
-/* Paper (High-Contrast Monochrome Light Theme — WCAG AAA >= 7:1) */
+/* Paper (High-Contrast Frosted Light Glass — WCAG AAA >= 7:1) */
 :root[data-theme="paper"] {
-  --bg: #fafafa;
-  --bg-sidebar: #f2f2f5;
+  --bg: #f3f3f7;
+  --bg-sidebar: rgba(255, 255, 255, 0.74);
   --bg-elevated: #ffffff;
-  --bg-card: #ffffff;
-  --bg-card-hover: #ececf0;
-  --bg-input: #ececf0;
-  --bg-player: rgba(250, 250, 250, 0.96);
-  --mono-border: rgba(9, 9, 11, 0.11);
-  --mono-border-strong: rgba(9, 9, 11, 0.22);
+  --bg-card: rgba(255, 255, 255, 0.78);
+  --bg-card-hover: rgba(255, 255, 255, 0.96);
+  --bg-input: rgba(9, 9, 11, 0.055);
+  --bg-player: rgba(255, 255, 255, 0.8);
+  --glass-panel-bg: rgba(255, 255, 255, 0.72);
+  --glass-header-bg: rgba(255, 255, 255, 0.68);
+  --glass-drawer-bg: rgba(255, 255, 255, 0.88);
+  --glass-pill-track: rgba(9, 9, 11, 0.06);
+  --glass-pill-active: rgba(9, 9, 11, 0.09);
+  --glass-highlight: rgba(255, 255, 255, 0.95);
+  --glass-border: rgba(9, 9, 11, 0.1);
+  --glass-border-strong: rgba(9, 9, 11, 0.2);
+  --glass-panel-shadow: 0 18px 48px rgba(9, 9, 11, 0.08);
+  --mono-border: rgba(9, 9, 11, 0.1);
+  --mono-border-strong: rgba(9, 9, 11, 0.2);
   --fg: #09090b;
   --fg-secondary: #3f3f46;
   --fg-muted: #52525b;
@@ -3637,32 +3768,66 @@ body.is-mobile .remote-banner {
   --text-muted: #52525b;
   --nav-active-bg: #09090b;
   --nav-active-fg: #ffffff;
+  --accent-glow: rgba(9, 9, 11, 0.5);
 }
 
 :root[data-font="inter"] {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
 }
 
-:root[data-font="system"] {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+:root[data-font="rounded"] {
+  --font-sans: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", -apple-system, system-ui, sans-serif;
+}
+
+:root[data-font="serif"] {
+  --font-sans: ui-serif, "New York", "Iowan Old Style", "Apple Garamond", Georgia, serif;
 }
 
 :root[data-font="mono"] {
-  --font-sans: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
-}
-
-html {
-  font-size: var(--ui-scale);
+  --font-sans: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
 }
 
 html,
 body {
   background: var(--bg);
   color: var(--fg);
+  font-family: var(--font-sans);
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+/* Real UI Scale across desktop shell panels without breaking fixed coordinate math */
+body:not(.is-mobile):not(.is-tv) .sidebar,
+body:not(.is-mobile):not(.is-tv) .top-bar,
+body:not(.is-mobile):not(.is-tv) .home-container,
+body:not(.is-mobile):not(.is-tv) .playlist-detail-inner,
+body:not(.is-mobile):not(.is-tv) #lyrics-panel,
+body:not(.is-mobile):not(.is-tv) #queue-drawer,
+body:not(.is-mobile):not(.is-tv) .cmd-card,
+body:not(.is-mobile):not(.is-tv) .modal-card {
+  zoom: var(--ui-scale-factor, 1);
 }
 
 .ambient-canvas {
   background: var(--bg);
+}
+
+/* Soft ambient album-art glow refracting behind the frosted glass shell on Home */
+body.view-home:not(.is-mobile):not(.is-tv) .ambient-layer.is-visible {
+  opacity: 0.44;
+}
+
+:root[data-theme="paper"] body.view-home .ambient-layer.is-visible {
+  opacity: 0.16;
+}
+
+body.view-home.is-paused .ambient-layer.is-visible {
+  opacity: 0;
 }
 
 /* User Preference Modifiers */
@@ -3674,11 +3839,61 @@ body.opt-no-pause-fade.is-paused .ambient-layer.is-visible {
   opacity: 1;
 }
 
+body.opt-no-pause-fade.view-home.is-paused .ambient-layer.is-visible {
+  opacity: 0.44;
+}
+
+:root[data-theme="paper"] body.opt-no-pause-fade.view-home.is-paused .ambient-layer.is-visible {
+  opacity: 0.16;
+}
+
+body.opt-disable-blur .ambient-layer {
+  filter: none !important;
+  opacity: 0 !important;
+}
+
 body.opt-disable-blur .liquid-glass,
+body.opt-disable-blur .sidebar,
+body.opt-disable-blur .top-bar,
+body.opt-disable-blur .search-pill,
 body.opt-disable-blur .player-dock,
-body.opt-disable-blur .modal-backdrop {
+body.opt-disable-blur .lyrics-panel,
+body.opt-disable-blur .queue-drawer,
+body.opt-disable-blur .popover-menu,
+body.opt-disable-blur .devices-popover,
+body.opt-disable-blur .volume-popover,
+body.opt-disable-blur .settings-card,
+body.opt-disable-blur .mono-album-card,
+body.opt-disable-blur .mono-subtabs,
+body.opt-disable-blur .modal-backdrop,
+body.opt-disable-blur .toast {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+body.opt-disable-blur .sidebar,
+body.opt-disable-blur .top-bar,
+body.opt-disable-blur .player-dock,
+body.opt-disable-blur .queue-drawer,
+body.opt-disable-blur .popover-menu,
+body.opt-disable-blur .devices-popover,
+body.opt-disable-blur .volume-popover,
+body.opt-disable-blur .settings-card,
+body.opt-disable-blur .mono-album-card,
+body.opt-disable-blur .mono-subtabs,
+body.opt-disable-blur .toast {
+  background: var(--bg-elevated) !important;
+  border-color: var(--mono-border-strong) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
+}
+
+body.opt-disable-blur.view-home #lyrics-panel {
+  background: var(--bg-elevated) !important;
+  border-color: var(--mono-border-strong) !important;
+}
+
+body.opt-disable-blur .glass-sheen {
+  display: none !important;
 }
 
 body.opt-square-cover .cf-card {
@@ -3690,10 +3905,36 @@ body.opt-hide-quality .dock-quality-badge {
 }
 
 body.opt-compact .home-track-row,
-body.opt-compact .mono-track-row {
-  padding-top: 6px;
-  padding-bottom: 6px;
-  min-height: 46px;
+body.opt-compact .mono-track-row,
+body.opt-compact .jumpback-card {
+  padding: 5px 10px !important;
+  min-height: 44px !important;
+}
+
+body.opt-compact .home-track-art,
+body.opt-compact .mono-track-art,
+body.opt-compact .jumpback-art {
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 7px !important;
+}
+
+body.opt-compact .home-track-title,
+body.opt-compact .mono-track-title,
+body.opt-compact .jumpback-title {
+  font-size: 13px !important;
+}
+
+body.opt-compact .home-track-artist,
+body.opt-compact .mono-track-artist,
+body.opt-compact .jumpback-artist {
+  font-size: 11.5px !important;
+}
+
+body.opt-compact .track-grid,
+body.opt-compact .jumpback-grid,
+body.opt-compact .mono-track-list {
+  gap: 6px !important;
 }
 
 /* CD Spin Mode on Active Cover-Flow Card */
@@ -3738,11 +3979,11 @@ select:focus-visible,
 }
 
 /* ==========================================================================
-   Desktop App Shell (Sidebar + Right Workspace)
+   Floating Spatial Liquid Glass App Shell (Sidebar Rail + Workspace)
    ========================================================================== */
 
 body.sidebar-collapsed {
-  --sidebar-w: 68px;
+  --sidebar-w: 70px;
 }
 
 .app-shell {
@@ -3750,7 +3991,7 @@ body.sidebar-collapsed {
   inset: 0;
   z-index: 12;
   display: flex;
-  background: var(--bg);
+  background: transparent;
   transition: opacity 380ms var(--ease-fluid);
 }
 
@@ -3762,19 +4003,24 @@ body.view-player .app-shell {
 .sidebar {
   width: var(--sidebar-w);
   flex-shrink: 0;
-  height: 100%;
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--mono-border);
+  height: calc((100vh - 24px) / var(--ui-scale-factor, 1));
+  margin: calc(12px / var(--ui-scale-factor, 1)) 0 calc(12px / var(--ui-scale-factor, 1)) calc(12px / var(--ui-scale-factor, 1));
+  border-radius: 22px;
+  background: var(--glass-panel-bg);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-panel-shadow), inset 0 1px 0 var(--glass-highlight);
   display: flex;
   flex-direction: column;
-  padding: 16px 12px 14px;
-  transition: width 240ms var(--ease-fluid);
+  padding: 16px 11px 14px;
+  transition: width 260ms var(--ease-fluid), background 240ms ease;
   z-index: 20;
   overflow: hidden;
 }
 
 body.is-macos-desktop .sidebar {
-  padding-top: 46px;
+  padding-top: 38px;
 }
 
 .sidebar-top {
@@ -3782,7 +4028,7 @@ body.is-macos-desktop .sidebar {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 6px 14px;
+  padding: 2px 6px 16px;
   -webkit-app-region: drag;
 }
 
@@ -3794,8 +4040,11 @@ body.is-macos-desktop .sidebar {
 }
 
 .brand-mark {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--glass-pill-active);
+  border: 1px solid var(--glass-border);
   display: grid;
   place-items: center;
   color: var(--fg);
@@ -3803,8 +4052,8 @@ body.is-macos-desktop .sidebar {
 }
 
 .brand-mark svg {
-  width: 20px;
-  height: 20px;
+  width: 17px;
+  height: 17px;
 }
 
 .sidebar-brand-name {
@@ -3895,11 +4144,42 @@ body.sidebar-collapsed .sidebar-brand {
   color: var(--fg);
 }
 
-/* Monochrome Signature Active High-Contrast Pill */
+/* Glass Flow Luminous Frosted Pill Active Indicator */
+.sidebar-item {
+  position: relative;
+}
+
 .sidebar-item.is-active {
-  background: var(--nav-active-bg);
-  color: var(--nav-active-fg);
-  font-weight: 620;
+  background: var(--glass-pill-active);
+  color: var(--fg);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 6px 18px rgba(0, 0, 0, 0.22);
+  font-weight: 630;
+}
+
+.sidebar-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  transform: translateY(-50%);
+  border-radius: 9999px;
+  background: var(--fg);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+
+.sidebar-item.is-active {
+  padding-left: 16px;
+}
+
+body.sidebar-collapsed .sidebar-item.is-active {
+  padding-left: 0;
+}
+
+body.sidebar-collapsed .sidebar-item.is-active::before {
+  left: 3px;
 }
 
 body.sidebar-collapsed .sidebar-item,
@@ -4048,7 +4328,7 @@ body.sidebar-collapsed .sidebar-foot-item {
 }
 
 /* ==========================================================================
-   Right Workspace + Monochrome Top Header
+   Right Workspace + Floating Spatial Glass Top Header
    ========================================================================== */
 
 .workspace {
@@ -4058,29 +4338,34 @@ body.sidebar-collapsed .sidebar-foot-item {
   position: relative;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: transparent;
 }
 
-/* Override floating top-bar cleanly inside desktop workspace */
+/* Floating translucent glass header bar inside desktop workspace */
 body:not(.is-mobile):not(.is-tv) .top-bar {
   position: relative;
   top: 0;
   left: 0;
   right: 0;
   height: var(--header-h);
-  padding: 0 28px;
+  margin: 12px 14px 0 12px;
+  padding: 0 16px;
+  border-radius: 18px;
   display: flex;
   align-items: center;
-  gap: 14px;
-  background: var(--bg);
-  border-bottom: 1px solid var(--mono-border);
+  gap: 12px;
+  background: var(--glass-header-bg);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2), inset 0 1px 0 var(--glass-highlight);
   flex-shrink: 0;
   -webkit-app-region: drag;
   z-index: 35;
 }
 
 body.is-macos-desktop .top-bar {
-  padding-left: 28px;
+  padding-left: 16px;
 }
 
 body:not(.is-mobile):not(.is-tv) .nav-switcher {
@@ -4132,13 +4417,13 @@ body:not(.is-mobile):not(.is-tv) .search-wrapper {
 
 body:not(.is-mobile):not(.is-tv) .search-pill {
   width: 100%;
-  height: 38px;
-  border-radius: 10px;
+  height: 36px;
+  border-radius: 9999px;
   background: var(--bg-input);
-  border: 1px solid var(--mono-border);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 body:not(.is-mobile):not(.is-tv) .search-pill::after,
@@ -4147,11 +4432,12 @@ body:not(.is-mobile):not(.is-tv) .search-pill .glass-sheen {
 }
 
 body:not(.is-mobile):not(.is-tv) .search-pill:focus-within {
-  border-color: var(--mono-border-strong);
+  border-color: var(--glass-border-strong);
+  box-shadow: 0 0 0 3px var(--glass-pill-track);
 }
 
 body:not(.is-mobile):not(.is-tv) .search-pill-inner {
-  padding: 0 12px;
+  padding: 0 14px;
   gap: 9px;
 }
 
@@ -4165,9 +4451,11 @@ body:not(.is-mobile):not(.is-tv) #search-input::placeholder {
 }
 
 body:not(.is-mobile):not(.is-tv) .search-results {
-  border-radius: 14px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--mono-border-strong);
+  border-radius: 18px;
+  background: var(--glass-drawer-bg);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid var(--glass-border-strong);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
   width: 100%;
 }
@@ -4201,10 +4489,10 @@ body:not(.is-mobile):not(.is-tv) .spotify-pill {
   height: 34px;
   border-radius: 9999px;
   background: var(--bg-card);
-  border: 1px solid var(--mono-border);
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   color: var(--fg);
 }
 
@@ -4243,28 +4531,35 @@ body:not(.is-mobile):not(.is-tv) .home-container {
 body:not(.is-mobile):not(.is-tv) .playlist-detail {
   position: absolute;
   inset: 0;
-  background: var(--bg);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: var(--glass-drawer-bg);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
   z-index: 25;
 }
 
-/* Monochrome Signature Underline Tabs */
+/* Signature Floating Liquid Glass Pill Segment Sub-Tabs */
 .mono-subtabs {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 24px;
-  border-bottom: 1px solid var(--mono-border);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--glass-pill-track);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
   margin-bottom: 24px;
 }
 
 .mono-subtab {
   position: relative;
-  padding: 10px 2px 12px;
-  font-size: 14.5px;
-  font-weight: 520;
-  color: var(--fg-muted);
-  transition: color 180ms ease;
+  padding: 7px 16px;
+  border-radius: 9999px;
+  font-size: 13.5px;
+  font-weight: 540;
+  color: var(--fg-secondary);
+  transition: color 180ms ease, background 220ms var(--ease-fluid), box-shadow 220ms ease;
 }
 
 .mono-subtab:hover {
@@ -4272,19 +4567,10 @@ body:not(.is-mobile):not(.is-tv) .playlist-detail {
 }
 
 .mono-subtab.is-active {
-  color: var(--fg);
-  font-weight: 640;
-}
-
-.mono-subtab.is-active::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  background: var(--fg);
-  border-radius: 2px;
+  background: var(--nav-active-bg);
+  color: var(--nav-active-fg);
+  font-weight: 650;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.24);
 }
 
 .mono-page-header {
@@ -4505,11 +4791,14 @@ body:not(.is-mobile):not(.is-tv) .playlist-detail {
 
 .mono-album-card {
   padding: 12px;
-  border-radius: 12px;
+  border-radius: 16px;
   background: var(--bg-card);
-  border: 1px solid var(--mono-border);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   cursor: pointer;
-  transition: background 180ms ease, border-color 180ms ease, transform 220ms var(--ease-fluid);
+  transition: background 180ms ease, border-color 180ms ease, transform 240ms var(--ease-fluid);
 }
 
 .mono-album-card:hover {
@@ -4622,13 +4911,11 @@ body:not(.is-mobile):not(.is-tv) .playlist-detail {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  border-bottom: 1px solid var(--mono-border);
   margin-bottom: 20px;
   flex-wrap: wrap;
 }
 
 .lib-tabs-row .mono-subtabs {
-  border-bottom: none;
   margin-bottom: 0;
 }
 
@@ -4932,9 +5219,12 @@ body:not(.is-mobile):not(.is-tv) .playlist-detail {
 }
 
 .settings-card {
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--bg-card);
-  border: 1px solid var(--mono-border);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   overflow: hidden;
 }
 
@@ -5347,7 +5637,88 @@ body:not(.is-mobile):not(.is-tv) .playlist-detail {
 }
 
 /* ==========================================================================
-   Docked Monochrome Bottom Player Bar (Browse Views) ↔ Liquid Glass (Now Playing)
+   Right-Side Sliding Liquid Glass Lyrics Drawer (Desktop Browse / Home Views)
+   ========================================================================== */
+
+body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel {
+  position: fixed;
+  top: 82px;
+  right: 16px;
+  bottom: 104px;
+  left: auto;
+  width: min(392px, 34vw);
+  border-radius: 26px;
+  padding: 16px 14px 12px;
+  z-index: 55;
+  overflow: hidden;
+  background: var(--glass-drawer-bg);
+  backdrop-filter: blur(30px) saturate(185%);
+  -webkit-backdrop-filter: blur(30px) saturate(185%);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: 0 28px 68px rgba(0, 0, 0, 0.52), inset 0 1px 0 var(--glass-highlight);
+  opacity: 0;
+  transform: translate3d(calc(100% + 28px), 0, 0);
+  pointer-events: none;
+  transition:
+    transform 520ms var(--ease-fluid),
+    opacity 420ms var(--ease-fluid);
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel > .glass-sheen {
+  display: block;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv).lyrics-open #lyrics-panel {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyric-line {
+  font-size: clamp(17px, 1.38vw, 22px);
+  padding: 8px 6px;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyrics-scroll {
+  padding: 18% 8px 36% 6px;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyrics-toolbar {
+  border-bottom: 1px solid var(--glass-border);
+  padding-bottom: 10px;
+  margin-bottom: 6px;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyrics-badge {
+  color: var(--fg-secondary);
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyrics-close-btn {
+  display: inline-flex;
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyric-line,
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyrics-plain,
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyrics-state {
+  color: var(--fg);
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyric-line.is-karaoke-line {
+  color: rgba(9, 9, 11, 0.36);
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .k-word {
+  background-image: linear-gradient(
+    90deg,
+    rgba(9, 9, 11, 1) 0%,
+    rgba(9, 9, 11, 1) 47%,
+    rgba(9, 9, 11, 0.3) 53%,
+    rgba(9, 9, 11, 0.3) 100%
+  );
+}
+
+/* ==========================================================================
+   Unified Floating Liquid Glass Player Dock Capsule (Browse & Now Playing)
    ========================================================================== */
 
 .scrubber-row {
@@ -5373,36 +5744,54 @@ body:not(.is-mobile):not(.is-tv) .playlist-detail {
 }
 
 body.view-home:not(.is-mobile):not(.is-tv) .player-dock {
-  left: var(--sidebar-w);
-  right: 0;
-  bottom: 0;
-  width: auto;
-  transform: none;
+  --sidebar-visual-w: calc(var(--sidebar-w) * var(--ui-scale-factor, 1) + 12px);
+  left: calc(var(--sidebar-visual-w) + (100vw - var(--sidebar-visual-w)) / 2);
+  right: auto;
+  bottom: 14px;
+  width: min(860px, calc((100vw - var(--sidebar-visual-w) - 32px) / var(--ui-scale-factor, 1)));
+  transform: translate3d(-50%, 0, 0) scale(var(--ui-scale-factor, 1));
+  transform-origin: center bottom;
   height: 78px;
-  border-radius: 0;
+  border-radius: 24px;
   background: var(--bg-player);
-  border-top: 1px solid var(--mono-border);
-  box-shadow: none;
-  transition: left 240ms var(--ease-fluid);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--glass-highlight);
+  transition:
+    left 260ms var(--ease-fluid),
+    width 260ms var(--ease-fluid),
+    transform 240ms var(--ease-fluid);
+}
+
+body.view-player:not(.is-mobile):not(.is-tv) .player-dock {
+  transform: translate3d(-50%, 0, 0) scale(var(--ui-scale-factor, 1));
+  transform-origin: center bottom;
 }
 
 body.view-home:not(.is-mobile):not(.is-tv) .player-dock::after,
 body.view-home:not(.is-mobile):not(.is-tv) .player-dock > .glass-sheen {
-  display: none;
+  display: block;
 }
 
 body.view-home:not(.is-mobile):not(.is-tv) .dock-inner {
-  padding: 0 24px;
-  gap: 20px;
+  padding: 0 20px;
+  gap: 18px;
 }
 
 body.view-home:not(.is-mobile):not(.is-tv) .now-playing-island {
-  max-width: 560px;
+  max-width: 520px;
   height: 60px;
   background: transparent;
   border: none;
   box-shadow: none;
-  padding: 4px 0 2px;
+  padding: 2px 0 4px;
+  gap: 4px;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) .toast {
+  top: 84px;
+  bottom: auto;
 }
 
 body.view-home:not(.is-mobile):not(.is-tv) .scrubber-time {
@@ -5427,11 +5816,12 @@ body.view-home:not(.is-mobile):not(.is-tv) .dock-btn-play {
   color: var(--nav-active-fg);
   width: 40px;
   height: 40px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
 }
 
 body.view-home:not(.is-mobile):not(.is-tv) .dock-btn-play:hover {
   background: var(--nav-active-bg);
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 body.view-home:not(.is-mobile):not(.is-tv) .scrubber-track {
@@ -5442,10 +5832,6 @@ body.view-home:not(.is-mobile):not(.is-tv) .scrubber-fill,
 body.view-home:not(.is-mobile):not(.is-tv) .scrubber-thumb {
   background: var(--fg);
   box-shadow: none;
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .eq-bar {
-  background: var(--fg);
 }
 
 body.view-home:not(.is-mobile):not(.is-tv) .dock-quality-badge {

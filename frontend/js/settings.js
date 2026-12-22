@@ -48,7 +48,6 @@ export const DEFAULT_SETTINGS = {
   theme: "black",
   fontPreset: "inter",
   uiScale: 100,
-  dynamicAccent: true,
   ambientBg: true,
   pauseFade: true,
   disableBlur: false,
@@ -65,7 +64,6 @@ export const DEFAULT_SETTINGS = {
   preampDb: 0,
   monoAudio: false,
   exponentialVolume: true,
-  spatialCrossfeed: false,
 
   showQualityBadges: true,
   compactDensity: false,
@@ -91,6 +89,10 @@ export function loadSettings() {
       merged.eqBands = merged.eqBands.map((v) => Math.max(-12, Math.min(12, Number(v) || 0)));
     }
     if (!THEMES.some((t) => t.id === merged.theme)) merged.theme = "black";
+    if (merged.fontPreset === "system") merged.fontPreset = "rounded";
+    if (!["inter", "rounded", "serif", "mono"].includes(merged.fontPreset)) {
+      merged.fontPreset = "inter";
+    }
     merged.uiScale = Math.max(85, Math.min(120, Math.round(Number(merged.uiScale) || 100)));
     merged.playbackSpeed = Math.max(0.5, Math.min(2.0, Number(merged.playbackSpeed) || 1.0));
     merged.preampDb = Math.max(-6, Math.min(6, Number(merged.preampDb) || 0));
@@ -123,9 +125,11 @@ export function updateSettings(partial) {
 
 export function applySettingsToDom(s = currentSettings) {
   const root = document.documentElement;
+  const scalePct = Math.max(85, Math.min(120, Number(s.uiScale) || 100));
   root.dataset.theme = s.theme || "black";
   root.dataset.font = s.fontPreset || "inter";
-  root.style.setProperty("--ui-scale", `${s.uiScale || 100}%`);
+  root.style.setProperty("--ui-scale", `${scalePct}%`);
+  root.style.setProperty("--ui-scale-factor", (scalePct / 100).toFixed(3));
 
   document.body.classList.toggle("opt-disable-blur", Boolean(s.disableBlur));
   document.body.classList.toggle("opt-no-ambient", !s.ambientBg);

@@ -39,6 +39,7 @@ import {
 } from "./taste.js";
 import { AudioVisualizer } from "./visualizer.js";
 import { initMonochromeShell } from "./monochrome.js";
+import { getSettings } from "./settings.js";
 import {
   addManualPeer,
   fetchPeers,
@@ -170,6 +171,7 @@ const dom = {
   lyricsScroll: document.getElementById("lyrics-scroll"),
   lyricsResync: document.getElementById("lyrics-resync"),
   btnLyricsEdit: document.getElementById("btn-lyrics-edit"),
+  btnLyricsClose: document.getElementById("btn-lyrics-close"),
   lyricsManualForm: document.getElementById("lyrics-manual-form"),
   lyricsManualTitle: document.getElementById("lyrics-manual-title"),
   lyricsManualArtist: document.getElementById("lyrics-manual-artist"),
@@ -193,7 +195,8 @@ const dom = {
   dockTitle: document.getElementById("dock-title"),
   dockArtist: document.getElementById("dock-artist"),
   dockQualityBadge: document.getElementById("dock-quality-badge"),
-  eqBars: Array.from(document.querySelectorAll("#dock-eq .eq-bar")),
+  dockVinyl: document.getElementById("dock-vinyl"),
+  dockVinylArt: document.getElementById("dock-vinyl-art"),
 
   scrubber: document.getElementById("scrubber"),
   scrubberBuffered: document.getElementById("scrubber-buffered"),
@@ -490,7 +493,8 @@ function syncPlaybackVisualState(isPlaying, immediate = false) {
   const playing = Boolean(isPlaying);
   document.body.classList.toggle("is-playing", playing);
   document.body.classList.toggle("is-paused", !playing);
-  carousel.setPaused(!playing, immediate);
+  const pauseZoom = !playing && getSettings().pauseFade !== false;
+  carousel.setPaused(pauseZoom, immediate);
   visualizer.setState({ visible: state.view === "player", playing });
 }
 
@@ -509,13 +513,16 @@ function sanitizeTrackForRemote(t) {
 }
 
 function resetAmbientToBlack() {
+  document.body.classList.remove("has-played-session");
   dom.ambientA.classList.remove("is-visible");
   dom.ambientB.classList.remove("is-visible");
 }
 
 function updateAmbientBackdrop(thumbUrl, fallbackUrl) {
-  if (!state.hasPlayedSession) return;
   if (!thumbUrl && !fallbackUrl) return;
+  if (state.hasPlayedSession) {
+    document.body.classList.add("has-played-session");
+  }
 
   const applyUrl = (url) => {
     state.ambientSlot = state.ambientSlot === 0 ? 1 : 0;
@@ -570,6 +577,7 @@ function updateDockTrack(track) {
     dom.dockArtist.textContent = "Pick a track from Home";
     dom.dockArt.hidden = true;
     dom.dockArtPlaceholder.hidden = false;
+    if (dom.dockVinylArt) dom.dockVinylArt.hidden = true;
     dom.dockQualityBadge.hidden = true;
     updateLikeButton(null);
     updateScrubberVisual(0, 0, 0);
@@ -581,6 +589,10 @@ function updateDockTrack(track) {
   dom.dockArt.hidden = false;
   dom.dockArtPlaceholder.hidden = true;
   applyThumbWithFallback(dom.dockArt, track.thumbnail, track.thumbnailFallback);
+  if (dom.dockVinylArt) {
+    dom.dockVinylArt.hidden = false;
+    applyThumbWithFallback(dom.dockVinylArt, track.thumbnail, track.thumbnailFallback);
+  }
   updateDockQualityBadge(track);
   updateLikeButton(track);
   updateScrubberVisual(0, 0, track.duration || 0);
@@ -798,6 +810,33 @@ function bindHoverPreResolve(rowEl, track) {
   });
 }
 
+async function fetchAndAppendRadioTracks(anchor, signal, reqSeq) {
+  const existingIds = state.queue.map((t) => t.id).filter(Boolean);
+  const existingKeys = new Set(state.queue.map(trackNormKey));
+
+  const fresh = await fetchSmartRadio(
+    buildRadioPayload(anchor, existingIds, Array.from(existingKeys), 25),
+    signal
+  );
+  if (reqSeq !== radioRequestSeq) return;
+
+  const toAppend = [];
+  for (const tr of fresh) {
+    const k = trackNormKey(tr);
+    if (existingKeys.has(k)) continue;
+    if (tr.id && existingIds.includes(tr.id)) continue;
+    existingKeys.add(k);
+    toAppend.push({ ...tr, _auto: true });
+  }
+
+  if (toAppend.length > 0) {
+    state.queue.push(...toAppend);
+    carousel.syncTracksInPlace(state.queue, state.activeIndex);
+    saveState();
+    scheduleNeighborPrefetch();
+  }
+}
+
 async function rebuildRadioTail(seedTrack = null) {
   const anchor = seedTrack || getActiveTrack();
   if (!anchor) return;
@@ -818,30 +857,7 @@ async function rebuildRadioTail(seedTrack = null) {
   renderQueueDrawer();
 
   try {
-    const existingIds = state.queue.map((t) => t.id).filter(Boolean);
-    const existingKeys = new Set(state.queue.map(trackNormKey));
-
-    const fresh = await fetchSmartRadio(
-      buildRadioPayload(anchor, existingIds, Array.from(existingKeys), 25),
-      radioAbort.signal
-    );
-    if (reqSeq !== radioRequestSeq) return;
-
-    const toAppend = [];
-    for (const tr of fresh) {
-      const k = trackNormKey(tr);
-      if (existingKeys.has(k)) continue;
-      if (tr.id && existingIds.includes(tr.id)) continue;
-      existingKeys.add(k);
-      toAppend.push({ ...tr, _auto: true });
-    }
-
-    if (toAppend.length > 0) {
-      state.queue.push(...toAppend);
-      carousel.syncTracksInPlace(state.queue, state.activeIndex);
-      saveState();
-      scheduleNeighborPrefetch();
-    }
+    await fetchAndAppendRadioTracks(anchor, radioAbort.signal, reqSeq);
   } catch (err) {
     if (err?.name === "AbortError") return;
   } finally {
@@ -866,30 +882,7 @@ async function ensureInfiniteQueue(seedTrack = null) {
   state.radioFetching = true;
   renderQueueDrawer();
   try {
-    const existingIds = state.queue.map((t) => t.id).filter(Boolean);
-    const existingKeys = new Set(state.queue.map(trackNormKey));
-
-    const fresh = await fetchSmartRadio(
-      buildRadioPayload(anchor, existingIds, Array.from(existingKeys), 25),
-      radioAbort.signal
-    );
-    if (reqSeq !== radioRequestSeq) return;
-
-    const toAppend = [];
-    for (const tr of fresh) {
-      const k = trackNormKey(tr);
-      if (existingKeys.has(k)) continue;
-      if (tr.id && existingIds.includes(tr.id)) continue;
-      existingKeys.add(k);
-      toAppend.push({ ...tr, _auto: true });
-    }
-
-    if (toAppend.length > 0) {
-      state.queue.push(...toAppend);
-      carousel.syncTracksInPlace(state.queue, state.activeIndex);
-      saveState();
-      scheduleNeighborPrefetch();
-    }
+    await fetchAndAppendRadioTracks(anchor, radioAbort.signal, reqSeq);
   } catch (err) {
     if (err?.name === "AbortError") return;
   } finally {
@@ -920,6 +913,9 @@ async function loadLyricsForTrack(track, overrideTitle = null, overrideArtist = 
     );
     lyricsView.setData(data);
     lyricsView.syncTime(audio.currentTime, true);
+    if (state.lyricsOpen && audio.isPlaying && lyricsView.mode === "karaoke") {
+      ensureVisualLoop();
+    }
   } catch (err) {
     if (err.name === "AbortError") return;
     lyricsView.setData({ found: false });
@@ -1911,24 +1907,41 @@ function clearAllQueue() {
 
 function setLyricsOpen(open) {
   if (open) closeSearch();
-  if (open && !getActiveTrack()) {
-    showToast("Play a song to view lyrics");
-    return;
+  const isMobileLayout =
+    document.body.classList.contains("is-mobile") || window.innerWidth <= 760;
+
+  if (isMobileLayout) {
+    if (open && !getActiveTrack()) {
+      showToast("Play a song to view lyrics");
+      return;
+    }
+    if (open && state.view !== "player") {
+      setView("player");
+    }
   }
-  if (open && state.view !== "player") {
-    setView("player");
-  }
+
   state.lyricsOpen = open;
+  document.body.classList.toggle("lyrics-open", open);
   dom.stage.classList.toggle("split-lyrics", open);
   dom.lyricsPanel.setAttribute("aria-hidden", String(!open));
   dom.btnLyrics.classList.toggle("is-active", open);
   dom.btnLyrics.setAttribute("aria-pressed", String(open));
   carousel.setSplitLyrics(open);
   lyricsView.setVisible(open);
-  if (open) ensureVisualLoop();
 
-  if (open && state.queueOpen) {
-    setQueueOpen(false);
+  if (open) {
+    const active = getActiveTrack();
+    if (active && lyricsView.mode === "idle") {
+      loadLyricsForTrack(active);
+    } else if (!active) {
+      lyricsView.setIdle();
+    }
+    if (audio.isPlaying && lyricsView.mode === "karaoke") {
+      ensureVisualLoop();
+    }
+    if (state.queueOpen) {
+      setQueueOpen(false);
+    }
   }
 }
 
@@ -2146,8 +2159,11 @@ function bindVolumeSlider() {
 
 function ensureVisualLoop() {
   if (visualRafId !== null) return;
-  const tick = (now) => {
+  const tick = () => {
     const remotePlaying = Boolean(state.remotePeer && state.remoteSnapshot?.isPlaying);
+    const localKaraoke = Boolean(
+      state.lyricsOpen && audio.isPlaying && lyricsView.mode === "karaoke"
+    );
 
     if (remotePlaying) {
       const snap = state.remoteSnapshot;
@@ -2161,25 +2177,11 @@ function ensureVisualLoop() {
       if (state.lyricsOpen) {
         lyricsView.syncTime(t);
       }
-      for (let i = 0; i < dom.eqBars.length; i++) {
-        const h = 0.28 + 0.52 * (0.5 + 0.5 * Math.sin(now * 0.006 + i * 1.15));
-        dom.eqBars[i].style.transform = `scaleY(${h.toFixed(3)})`;
-      }
-    } else {
-      const bars = audio.getEqualizerBars(now);
-      for (let i = 0; i < dom.eqBars.length; i++) {
-        dom.eqBars[i].style.transform = `scaleY(${bars[i].toFixed(3)})`;
-      }
-      if (state.lyricsOpen && audio.isPlaying) {
-        lyricsView.syncTime(audio.currentTime);
-      }
+    } else if (localKaraoke) {
+      lyricsView.syncTime(audio.currentTime);
     }
 
-    if (
-      remotePlaying ||
-      audio.needsVisualFrame() ||
-      (state.lyricsOpen && audio.isPlaying)
-    ) {
+    if (remotePlaying || localKaraoke) {
       visualRafId = requestAnimationFrame(tick);
     } else {
       visualRafId = null;
@@ -2194,17 +2196,7 @@ function ensureVisualLoop() {
 
 function buildLocalSnapshot() {
   return {
-    queue: state.queue.slice(0, 60).map((t) => ({
-      id: t.id || null,
-      spotifyId: t.spotifyId || null,
-      title: t.title || "",
-      artist: t.artist || "",
-      duration: Math.round(t.duration || 0),
-      thumbnail: t.thumbnail || "",
-      thumbnailFallback: t.thumbnailFallback || "",
-      artHydrated: Boolean(t.artHydrated),
-      source: t.source || "youtube",
-    })),
+    queue: state.queue.slice(0, 60).map(sanitizeTrackForRemote),
     activeIndex: state.activeIndex,
     isPlaying: !audio.el.paused && Boolean(audio.el.src),
     currentTime: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
@@ -2968,6 +2960,7 @@ function bindUIEvents() {
 
   // Utility buttons
   dom.btnLyrics.addEventListener("click", () => setLyricsOpen(!state.lyricsOpen));
+  dom.btnLyricsClose?.addEventListener("click", () => setLyricsOpen(false));
   dom.btnQueue.addEventListener("click", () => setQueueOpen(!state.queueOpen));
   dom.btnQueueClose.addEventListener("click", () => setQueueOpen(false));
 
@@ -3142,6 +3135,7 @@ function bindUIEvents() {
       if (!dom.spotifyModal.hidden) dom.spotifyModal.hidden = true;
       else if (!dom.playlistDetail.hidden) dom.playlistDetail.hidden = true;
       else if (state.queueOpen) setQueueOpen(false);
+      else if (state.lyricsOpen) setLyricsOpen(false);
       else if (state.view === "player") {
         if (!monochromeShell?.goBackHistory?.()) setView("home");
       }
@@ -3329,6 +3323,23 @@ async function init() {
     createTrackRow: (tr) => createHomeTrackRow(tr, [tr]),
     openPlaylistDetailObject: (pl, opts) => openLocalPlaylistDetail(pl, opts),
     syncActiveLikeButton: () => updateLikeButton(getActiveTrack()),
+    syncPlaybackVisual: () => {
+      const playing = state.remotePeer
+        ? Boolean(state.remoteSnapshot?.isPlaying)
+        : !audio.el.paused && Boolean(audio.el.src);
+      syncPlaybackVisualState(playing);
+    },
+    syncAmbientBackdrop: () => {
+      const active = getActiveTrack();
+      if (active) {
+        document.body.classList.add("has-played-session");
+        updateAmbientBackdrop(active.thumbnail, active.thumbnailFallback);
+      } else {
+        resetAmbientToBlack();
+      }
+    },
+    hasMixesData: () => Boolean(state.homeData?.dailyMixes?.length),
+    hasBecauseData: () => Boolean(state.homeData?.becauseYouListened?.tracks?.length),
     closeMoreMenu: () => setMoreOpen(false),
     pausePlayback: () => {
       if (state.remotePeer) dispatchRemoteCommand({ action: "pause" });
@@ -3396,6 +3407,17 @@ async function init() {
   } else if (cb.error) {
     showToast(`Spotify connect: ${cb.error}`);
   }
+
+  window.__glassApp = {
+    audio,
+    state,
+    visualizer,
+    lyricsView,
+    setView,
+    setLyricsOpen,
+    updateDockTrack,
+    getActiveTrack,
+  };
 
   await loadHomeFeed();
 }

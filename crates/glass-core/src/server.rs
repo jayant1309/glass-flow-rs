@@ -32,6 +32,16 @@ use tokio::sync::broadcast::error::RecvError;
 #[folder = "../../frontend/"]
 pub struct FrontendAssets;
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowAction {
+    ToggleFullscreen,
+    StartDrag,
+}
+
+pub type WindowActionHandler =
+    Arc<dyn Fn(WindowAction) -> Result<bool, String> + Send + Sync>;
+
 pub struct AppState {
     pub http: Client,
     pub spotify: SpotifyService,
@@ -39,10 +49,15 @@ pub struct AppState {
     pub youtube: YouTubeService,
     pub recommend: RecommendService,
     pub connect: Arc<ConnectService>,
+    pub window_ctl: Option<WindowActionHandler>,
 }
 
 impl AppState {
     pub fn new() -> Arc<Self> {
+        Self::with_window_ctl(None)
+    }
+
+    pub fn with_window_ctl(window_ctl: Option<WindowActionHandler>) -> Arc<Self> {
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(15))
             .pool_max_idle_per_host(24)
@@ -56,6 +71,7 @@ impl AppState {
             youtube: YouTubeService::new(),
             recommend: RecommendService::new(),
             connect: Arc::new(ConnectService::new()),
+            window_ctl,
         })
     }
 }
@@ -94,6 +110,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/connect/command", post(api_connect_command))
         .route("/api/connect/commands", get(api_connect_commands))
         .route("/api/platform/insets", get(api_platform_insets))
+        .route("/api/window/action", post(api_window_action))
         .route(
             "/api/connect/remote/{peer_id}/state",
             get(api_connect_remote_state),
@@ -108,12 +125,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 }
 
 pub async fn spawn_server(preferred_port: u16) -> Result<SocketAddr, std::io::Error> {
+    spawn_server_with_window_ctl(preferred_port, None).await
+}
+
+pub async fn spawn_server_with_window_ctl(
+    preferred_port: u16,
+    window_ctl: Option<WindowActionHandler>,
+) -> Result<SocketAddr, std::io::Error> {
     let listener = match TcpListener::bind(("0.0.0.0", preferred_port)).await {
         Ok(l) => l,
         Err(_) => TcpListener::bind(("0.0.0.0", 0)).await?,
     };
     let addr = listener.local_addr()?;
-    let state = AppState::new();
+    let state = AppState::with_window_ctl(window_ctl);
     if std::env::var("GLASS_DISABLE_DISCOVERY").as_deref() != Ok("1") {
         state
             .connect
@@ -971,6 +995,38 @@ async fn api_connect_transfer(
     }
 }
 
+#[derive(Deserialize)]
+struct WindowActionRequest {
+    action: WindowAction,
+}
+
+async fn api_window_action(
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<WindowActionRequest>,
+) -> Response {
+    if !peer_addr.ip().is_loopback() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "ok": false, "detail": "Window control is loopback-only" })),
+        )
+            .into_response();
+    }
+
+    let Some(handler) = state.window_ctl.as_ref() else {
+        return Json(json!({ "ok": false, "supported": false })).into_response();
+    };
+
+    match handler(req.action) {
+        Ok(val) => Json(json!({ "ok": true, "supported": true, "fullscreen": val })).into_response(),
+        Err(msg) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "detail": msg })),
+        )
+            .into_response(),
+    }
+}
+
 async fn static_handler(uri: Uri) -> Response {
     let raw_path = uri.path().trim_start_matches('/');
     let path = if raw_path.is_empty() {
@@ -1059,5 +1115,42 @@ mod tests {
         let delta: serde_json::Value = serde_json::from_slice(&delta_body).unwrap();
         assert_eq!(delta["latestSeq"].as_u64(), Some(1));
         assert_eq!(delta["commands"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn window_action_allows_loopback_and_rejects_remote_ip() {
+        let handler: WindowActionHandler = Arc::new(|action| match action {
+            WindowAction::ToggleFullscreen => Ok(true),
+            WindowAction::StartDrag => Ok(false),
+        });
+        let state = AppState::with_window_ctl(Some(handler));
+
+        let loopback: SocketAddr = "127.0.0.1:54321".parse().unwrap();
+        let ok_resp = api_window_action(
+            ConnectInfo(loopback),
+            State(state.clone()),
+            Json(WindowActionRequest {
+                action: WindowAction::ToggleFullscreen,
+            }),
+        )
+        .await;
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+        let ok_body = axum::body::to_bytes(ok_resp.into_body(), 4096)
+            .await
+            .unwrap();
+        let ok_json: serde_json::Value = serde_json::from_slice(&ok_body).unwrap();
+        assert_eq!(ok_json["ok"].as_bool(), Some(true));
+        assert_eq!(ok_json["fullscreen"].as_bool(), Some(true));
+
+        let remote: SocketAddr = "192.168.1.42:54321".parse().unwrap();
+        let denied = api_window_action(
+            ConnectInfo(remote),
+            State(state),
+            Json(WindowActionRequest {
+                action: WindowAction::ToggleFullscreen,
+            }),
+        )
+        .await;
+        assert_eq!(denied.status(), StatusCode::FORBIDDEN);
     }
 }
