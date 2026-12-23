@@ -143,7 +143,7 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
     let repo = update_repo();
     let is_macos = cfg!(target_os = "macos");
     let is_windows = cfg!(target_os = "windows");
-    let supported = is_macos;
+    let supported = is_macos || is_windows;
     let platform = std::env::consts::OS.to_string();
 
     if !is_macos && !is_windows {
@@ -282,11 +282,7 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
     let newer = !latest_version.is_empty() && is_newer_version(CURRENT_VERSION, &latest_version);
     let message = if newer {
         if download_url.is_some() {
-            if is_windows {
-                format!("Update v{latest_version} is available — download the new Windows Setup installer.")
-            } else {
-                format!("Update v{latest_version} is ready to install.")
-            }
+            format!("Update v{latest_version} is ready to install.")
         } else {
             format!("Version v{latest_version} is out (no {platform} installer asset attached).")
         }
@@ -315,14 +311,127 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+async fn download_release_asset(
+    client: &Client,
+    url: &str,
+    dest_path: &std::path::Path,
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+
+    if !is_allowed_download_url(url) {
+        return Err("Update download URL must come from GitHub Releases".to_string());
+    }
+
+    let dl_client = Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("Too many redirects while downloading update");
+            }
+            if is_allowed_download_url(attempt.url().as_str()) {
+                attempt.follow()
+            } else {
+                attempt.error("Update redirect pointed outside GitHub Releases")
+            }
+        }))
+        .build()
+        .unwrap_or_else(|_| client.clone());
+
+    let resp = dl_client
+        .get(url)
+        .header("User-Agent", format!("GlassFlow/{CURRENT_VERSION}"))
+        .timeout(Duration::from_secs(180))
+        .send()
+        .await
+        .map_err(|e| format!("Download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Download returned HTTP {}", resp.status().as_u16()));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading update download: {e}"))?;
+    if bytes.len() < 1024 * 100 {
+        return Err("Downloaded update file is unexpectedly small.".to_string());
+    }
+    let mut file = tokio::fs::File::create(dest_path)
+        .await
+        .map_err(|e| format!("Failed to write update file: {e}"))?;
+    file.write_all(&bytes)
+        .await
+        .map_err(|e| format!("Failed to save update file: {e}"))?;
+    file.flush()
+        .await
+        .map_err(|e| format!("Failed to flush update file: {e}"))?;
+    Ok(())
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn detect_windows_installer_kind(asset_name: &str, download_url: &str) -> Result<bool, String> {
+    let lower_name = asset_name.trim().to_ascii_lowercase();
+    let lower_url = download_url
+        .split('?')
+        .next()
+        .unwrap_or(download_url)
+        .trim()
+        .to_ascii_lowercase();
+    if lower_name.ends_with(".msi") || lower_url.ends_with(".msi") {
+        Ok(true)
+    } else if lower_name.ends_with(".exe") || lower_url.ends_with(".exe") {
+        Ok(false)
+    } else {
+        Err("Unsupported Windows installer format (expected .exe or .msi).".to_string())
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn build_windows_update_script(is_msi: bool) -> &'static str {
+    if is_msi {
+        "@echo off\r\n\
+set \"PID=%~1\"\r\n\
+set \"INSTALLER=%~2\"\r\n\
+set \"TARGET_EXE=%~3\"\r\n\
+set \"WORK=%~4\"\r\n\
+:waitloop\r\n\
+tasklist /FI \"PID eq %PID%\" 2>NUL | findstr /R /C:\" %PID% \" >NUL\r\n\
+if not errorlevel 1 (\r\n\
+  ping -n 2 127.0.0.1 >NUL\r\n\
+  goto waitloop\r\n\
+)\r\n\
+msiexec /i \"%INSTALLER%\" /passive /norestart\r\n\
+ping -n 2 127.0.0.1 >NUL\r\n\
+if exist \"%TARGET_EXE%\" start \"\" \"%TARGET_EXE%\"\r\n\
+ping -n 2 127.0.0.1 >NUL\r\n\
+rmdir /s /q \"%WORK%\" >NUL 2>&1\r\n"
+    } else {
+        "@echo off\r\n\
+set \"PID=%~1\"\r\n\
+set \"INSTALLER=%~2\"\r\n\
+set \"TARGET_EXE=%~3\"\r\n\
+set \"WORK=%~4\"\r\n\
+:waitloop\r\n\
+tasklist /FI \"PID eq %PID%\" 2>NUL | findstr /R /C:\" %PID% \" >NUL\r\n\
+if not errorlevel 1 (\r\n\
+  ping -n 2 127.0.0.1 >NUL\r\n\
+  goto waitloop\r\n\
+)\r\n\
+\"%INSTALLER%\" /S\r\n\
+ping -n 2 127.0.0.1 >NUL\r\n\
+if exist \"%TARGET_EXE%\" start \"\" \"%TARGET_EXE%\"\r\n\
+ping -n 2 127.0.0.1 >NUL\r\n\
+rmdir /s /q \"%WORK%\" >NUL 2>&1\r\n"
+    }
+}
+
 #[cfg(target_os = "macos")]
-pub async fn install_macos_update(
+pub async fn install_desktop_update(
     client: &Client,
     req: &UpdateInstallRequest,
 ) -> Result<String, String> {
     use std::path::PathBuf;
     use std::process::Command;
-    use tokio::io::AsyncWriteExt;
 
     if !is_allowed_download_url(&req.download_url) {
         return Err("Update download URL must come from GitHub Releases".to_string());
@@ -360,48 +469,7 @@ pub async fn install_macos_update(
     let is_dmg = lower_name.ends_with(".dmg") || req.download_url.to_lowercase().ends_with(".dmg");
     let archive_path = work_dir.join(if is_dmg { "update.dmg" } else { "update.zip" });
 
-    let dl_client = Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                return attempt.error("Too many redirects while downloading update");
-            }
-            if is_allowed_download_url(attempt.url().as_str()) {
-                attempt.follow()
-            } else {
-                attempt.error("Update redirect pointed outside GitHub Releases")
-            }
-        }))
-        .build()
-        .unwrap_or_else(|_| client.clone());
-
-    let resp = dl_client
-        .get(&req.download_url)
-        .header("User-Agent", format!("GlassFlow/{CURRENT_VERSION}"))
-        .timeout(Duration::from_secs(180))
-        .send()
-        .await
-        .map_err(|e| format!("Download failed: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("Download returned HTTP {}", resp.status().as_u16()));
-    }
-
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| format!("Failed reading update download: {e}"))?;
-    if bytes.len() < 1024 * 100 {
-        return Err("Downloaded update file is unexpectedly small.".to_string());
-    }
-    let mut file = tokio::fs::File::create(&archive_path)
-        .await
-        .map_err(|e| format!("Failed to write update file: {e}"))?;
-    file.write_all(&bytes)
-        .await
-        .map_err(|e| format!("Failed to save update file: {e}"))?;
-    file.flush()
-        .await
-        .map_err(|e| format!("Failed to flush update file: {e}"))?;
+    download_release_asset(client, &req.download_url, &archive_path).await?;
 
     let staged_app = work_dir.join("Glass Flow.app");
     if is_dmg {
@@ -532,12 +600,63 @@ fn find_app_bundle(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
-pub async fn install_macos_update(
+#[cfg(target_os = "windows")]
+pub async fn install_desktop_update(
+    client: &Client,
+    req: &UpdateInstallRequest,
+) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+    let is_msi = detect_windows_installer_kind(&req.asset_name, &req.download_url)?;
+    let exe_path = std::env::current_exe().map_err(|e| format!("Cannot locate running binary: {e}"))?;
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let work_dir = std::env::temp_dir().join(format!("glass-flow-update-{}-{stamp}", std::process::id()));
+    if work_dir.exists() {
+        let _ = std::fs::remove_dir_all(&work_dir);
+    }
+    std::fs::create_dir_all(&work_dir)
+        .map_err(|e| format!("Failed to create temp update dir: {e}"))?;
+
+    let installer_path = work_dir.join(if is_msi { "update.msi" } else { "update.exe" });
+    download_release_asset(client, &req.download_url, &installer_path).await?;
+
+    let script_path = work_dir.join("apply-update.cmd");
+    std::fs::write(&script_path, build_windows_update_script(is_msi))
+        .map_err(|e| format!("Failed to create updater script: {e}"))?;
+
+    Command::new("cmd")
+        .args(["/C"])
+        .arg(&script_path)
+        .arg(std::process::id().to_string())
+        .arg(&installer_path)
+        .arg(&exe_path)
+        .arg(&work_dir)
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .spawn()
+        .map_err(|e| format!("Failed to launch updater script: {e}"))?;
+
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_millis(650)).await;
+        std::process::exit(0);
+    });
+
+    Ok("Installing update and restarting Glass Flow...".to_string())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub async fn install_desktop_update(
     _client: &Client,
     _req: &UpdateInstallRequest,
 ) -> Result<String, String> {
-    Err("Auto-update install is currently supported on macOS only.".to_string())
+    Err("Auto-update install is currently supported on macOS and Windows only.".to_string())
 }
 
 #[cfg(test)]
@@ -577,5 +696,26 @@ mod tests {
                 "https://example.com/setup.exe".to_string()
             ))
         );
+    }
+
+    #[test]
+    fn validates_windows_installer_kind_and_builds_scripts() {
+        assert_eq!(
+            detect_windows_installer_kind(
+                "Glass-Flow-Windows-x64-Setup.exe",
+                "https://github.com/jayant1309/glass-flow-rs/releases/download/v0.2.0/Setup.exe"
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            detect_windows_installer_kind(
+                "Glass-Flow-Windows-x64.msi",
+                "https://github.com/jayant1309/glass-flow-rs/releases/download/v0.2.0/App.msi"
+            ),
+            Ok(true)
+        );
+        assert!(detect_windows_installer_kind("update.zip", "https://github.com/a/b/update.zip").is_err());
+        assert!(build_windows_update_script(false).contains("\"%INSTALLER%\" /S"));
+        assert!(build_windows_update_script(true).contains("msiexec /i \"%INSTALLER%\" /passive /norestart"));
     }
 }

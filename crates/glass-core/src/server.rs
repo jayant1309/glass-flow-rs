@@ -8,7 +8,7 @@ use crate::types::{
     PlaybackSnapshot, RecommendHomeRequest, RemoteCommand, SmartRadioRequest, TasteTrackSeed,
     TransferRequest,
 };
-use crate::updater::{check_for_update, install_macos_update, UpdateInstallRequest};
+use crate::updater::{check_for_update, install_desktop_update, UpdateInstallRequest};
 use crate::youtube::{
     mp4_moov_end_offset, normalize_quality, patch_fragmented_mp4_header, validate_video_id,
     YouTubeService,
@@ -1725,7 +1725,7 @@ async fn api_update_install(
         )
             .into_response();
     }
-    match install_macos_update(&state.http, &req).await {
+    match install_desktop_update(&state.http, &req).await {
         Ok(msg) => Json(json!({ "ok": true, "restarting": true, "message": msg })).into_response(),
         Err(msg) => (
             StatusCode::BAD_REQUEST,

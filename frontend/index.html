@@ -907,13 +907,13 @@
 
               <!-- Settings Panel: Library & Data -->
               <div id="settings-tab-data" class="settings-panel" hidden>
-                <div class="settings-group" data-search="auto update version release github macos install">
-                  <div class="settings-group-label">SOFTWARE UPDATES (MACOS)</div>
+                <div class="settings-group" data-search="auto update version release github macos windows desktop install">
+                  <div class="settings-group-label">SOFTWARE UPDATES</div>
                   <div class="settings-card">
                     <div class="settings-row">
                       <div class="settings-row-info">
                         <div class="settings-row-title">Glass Flow <span id="update-current-version" class="update-version-pill">v0.1.0</span></div>
-                        <div class="settings-row-desc" id="update-status-text">Checks GitHub Releases for new macOS builds</div>
+                        <div class="settings-row-desc" id="update-status-text">Checks GitHub Releases for new desktop builds</div>
                       </div>
                       <div class="update-btn-row">
                         <button id="btn-update-check" class="mono-btn-outline" type="button">Check for updates</button>
@@ -923,7 +923,7 @@
                     <label class="settings-row settings-row-toggle">
                       <div class="settings-row-info">
                         <div class="settings-row-title">Auto-check on launch</div>
-                        <div class="settings-row-desc">Quietly notify you when a newer macOS release is published</div>
+                        <div class="settings-row-desc">Quietly notify you when a newer release is published</div>
                       </div>
                       <input id="setting-auto-update" type="checkbox" class="mono-switch" checked />
                     </label>
@@ -1826,7 +1826,7 @@
     <span id="toast-text" class="glass-content"></span>
   </div>
 
-  <!-- Dismissible Update Available Banner (macOS Auto-Updater) -->
+  <!-- Dismissible Update Available Banner (Desktop Auto-Updater) -->
   <div id="update-banner" class="update-banner liquid-glass" role="status" aria-live="polite" hidden>
     <div class="update-banner-inner glass-content">
       <span id="update-banner-text" class="update-banner-text">Update available</span>

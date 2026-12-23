@@ -1754,7 +1754,7 @@ export function initMonochromeShell(ctx) {
     updateSettings({ autoCheckUpdates: ui.settingAutoUpdate.checked });
   });
 
-  // macOS Auto-Updater (GitHub Releases)
+  // Desktop Auto-Updater (macOS & Windows via GitHub Releases)
   const DISMISSED_UPDATE_KEY = "glass_dismissed_update_ver";
   let pendingUpdate = null;
 
@@ -1774,7 +1774,7 @@ export function initMonochromeShell(ctx) {
     if (!pendingUpdate?.downloadUrl) return;
     const ok = await openConfirmModal({
       title: `Install Glass Flow v${pendingUpdate.latestVersion}?`,
-      message: "Glass Flow will download the latest macOS release, replace the app bundle, and restart automatically.",
+      message: "Glass Flow will download the latest release, install it, and restart automatically.",
       confirmText: "Install & Restart",
     });
     if (!ok) return;
