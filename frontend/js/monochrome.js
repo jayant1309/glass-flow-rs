@@ -90,6 +90,9 @@ function downloadTextFile(filename, text, mime = "text/plain;charset=utf-8") {
 export function initMonochromeShell(ctx) {
   const settings = getSettings();
   applySettingsToDom(settings);
+  if (settings.visualizer && ctx.audio) {
+    ctx.audio.mobileAnalyserAllowed = true;
+  }
   ctx.audio.applyDspSettings(settings);
   ctx.visualizer.configure({ enabled: settings.visualizer, style: settings.visualizerStyle });
 
@@ -112,6 +115,11 @@ export function initMonochromeShell(ctx) {
     btnHeaderEq: document.getElementById("btn-header-eq"),
     btnHeaderSleep: document.getElementById("btn-header-sleep"),
     headerSleepText: document.getElementById("header-sleep-text"),
+
+    mobileHeaderTitle: document.getElementById("mobile-header-title"),
+    btnMobileSettings: document.getElementById("btn-mobile-settings"),
+    btnMobileSpotify: document.getElementById("btn-mobile-spotify"),
+    mobileTabBtns: Array.from(document.querySelectorAll("[data-mobile-tab]")),
 
     pages: {
       home: document.getElementById("page-home"),
@@ -242,6 +250,7 @@ export function initMonochromeShell(ctx) {
   let activeHomeTab = "for-you";
   let activeLibTab = "liked";
   let activeSettingsTab = "appearance";
+  const pageScrollTop = new Map();
   let exploreData = null;
   let exploreLoading = false;
   let pickerTargetTrack = null;
@@ -343,6 +352,10 @@ export function initMonochromeShell(ctx) {
     }
   }
 
+  function currentScrollKey() {
+    return activePage === "home" ? `home:${activeHomeTab}` : activePage;
+  }
+
   function navigateTo(page, { recordHistory = true, homeTab = null } = {}) {
     if (page === "player") {
       activePage = "player";
@@ -352,7 +365,13 @@ export function initMonochromeShell(ctx) {
       return;
     }
 
+    const homeScroll = document.getElementById("home-scroll");
+    if (homeScroll && activePage !== "player") {
+      pageScrollTop.set(currentScrollKey(), homeScroll.scrollTop);
+    }
+
     const validPage = ui.pages[page] ? page : "home";
+    const nextHomeTab = homeTab || (validPage === "home" ? activeHomeTab : activeHomeTab);
     activePage = validPage;
 
     // Close detail overlays when switching top-level pages
@@ -370,12 +389,12 @@ export function initMonochromeShell(ctx) {
       ui.homeHeaderTabs.hidden = validPage !== "home";
     }
     document.body.classList.toggle("page-search", validPage === "search");
+    if (validPage === "home" && homeTab) {
+      setHomeTab(homeTab, false);
+    }
     updateSidebarActive(validPage);
-    const homeScroll = document.getElementById("home-scroll");
-    if (homeScroll) homeScroll.scrollTop = 0;
 
     if (validPage === "home") {
-      if (homeTab) setHomeTab(homeTab, false);
       renderJumpBackIn();
       applyHomeSectionVisibility();
       if (!exploreData && !exploreLoading) loadExploreFeed(false);
@@ -387,6 +406,18 @@ export function initMonochromeShell(ctx) {
       renderRecent();
     } else if (validPage === "settings") {
       syncSettingsControls();
+    }
+
+    if (homeScroll) {
+      const targetKey = validPage === "home" ? `home:${nextHomeTab}` : validPage;
+      const savedTop = pageScrollTop.get(targetKey) || 0;
+      if (document.body.classList.contains("is-mobile")) {
+        requestAnimationFrame(() => {
+          homeScroll.scrollTop = savedTop;
+        });
+      } else {
+        homeScroll.scrollTop = 0;
+      }
     }
 
     if (recordHistory) {
@@ -422,6 +453,31 @@ export function initMonochromeShell(ctx) {
       if (active) btn.setAttribute("aria-current", "page");
       else btn.removeAttribute("aria-current");
     });
+
+    // Keep Mobile Bottom Tab Bar & Header Title in sync
+    if (ui.mobileTabBtns.length) {
+      const activeMobileTab =
+        page === "home" && (activeHomeTab === "hot-new" || activeHomeTab === "picks")
+          ? "new"
+          : page === "recent"
+            ? "library"
+            : page;
+      ui.mobileTabBtns.forEach((btn) => {
+        const on = btn.dataset.mobileTab === activeMobileTab;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-selected", String(on));
+      });
+    }
+    if (ui.mobileHeaderTitle) {
+      const labels = {
+        home: activeHomeTab === "hot-new" || activeHomeTab === "picks" ? "Explore" : "Glass Flow",
+        library: "Library",
+        search: "Search",
+        recent: "Recently Played",
+        settings: "Settings",
+      };
+      ui.mobileHeaderTitle.textContent = labels[page] || "Glass Flow";
+    }
   }
 
   function goBackHistory() {
@@ -1619,6 +1675,10 @@ export function initMonochromeShell(ctx) {
         hint: "Canvas",
         run: () => {
           const next = updateSettings({ visualizer: !getSettings().visualizer });
+          if (next.visualizer) {
+            if (ctx.audio.enableMobileAnalyser) ctx.audio.enableMobileAnalyser();
+            else ctx.audio.ensureAnalyser(true);
+          }
           ctx.visualizer.configure({ enabled: next.visualizer, style: next.visualizerStyle });
           syncHeaderBadges();
           ctx.showToast(next.visualizer ? "Audio Visualizer On" : "Audio Visualizer Off");
@@ -1767,6 +1827,28 @@ export function initMonochromeShell(ctx) {
   });
   ui.btnSidebarSpotify?.addEventListener("click", () => {
     ctx.openSpotifyModal?.();
+  });
+
+  // Mobile native top bar & bottom navigation bar
+  ui.btnMobileSpotify?.addEventListener("click", () => {
+    ctx.openSpotifyModal?.();
+  });
+  ui.btnMobileSettings?.addEventListener("click", () => {
+    navigateTo("settings");
+  });
+  ui.mobileTabBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.mobileTab;
+      if (tab === "home") {
+        navigateTo("home", { homeTab: "for-you" });
+      } else if (tab === "new") {
+        navigateTo("home", { homeTab: "hot-new" });
+      } else if (tab === "library") {
+        navigateTo("library");
+      } else if (tab === "search") {
+        navigateTo("search");
+      }
+    });
   });
 
   ui.btnNavBack?.addEventListener("click", goBackHistory);
@@ -2004,7 +2086,10 @@ export function initMonochromeShell(ctx) {
   });
   ui.settingVisualizer?.addEventListener("change", () => {
     const next = updateSettings({ visualizer: ui.settingVisualizer.checked });
-    if (next.visualizer) ctx.audio.ensureAnalyser(true);
+    if (next.visualizer) {
+      if (ctx.audio.enableMobileAnalyser) ctx.audio.enableMobileAnalyser();
+      else ctx.audio.ensureAnalyser(true);
+    }
     ctx.visualizer.configure({ enabled: next.visualizer, style: next.visualizerStyle });
     syncHeaderBadges();
   });
@@ -2145,7 +2230,10 @@ export function initMonochromeShell(ctx) {
   });
   ui.btnStageViz?.addEventListener("click", () => {
     const next = updateSettings({ visualizer: !getSettings().visualizer });
-    if (next.visualizer) ctx.audio.ensureAnalyser(true);
+    if (next.visualizer) {
+      if (ctx.audio.enableMobileAnalyser) ctx.audio.enableMobileAnalyser();
+      else ctx.audio.ensureAnalyser(true);
+    }
     ctx.visualizer.configure({ enabled: next.visualizer, style: next.visualizerStyle });
     syncHeaderBadges();
     ctx.showToast(next.visualizer ? "Audio Visualizer On" : "Audio Visualizer Off");
@@ -2361,7 +2449,7 @@ export function initMonochromeShell(ctx) {
   syncSettingsControls();
   updateHistoryButtons();
   // Eagerly fetch Explore data so Home Spotlight, New Releases Albums & Featured Artists load immediately
-  if (!document.body.classList.contains("is-mobile") && !document.body.classList.contains("is-tv")) {
+  if (!document.body.classList.contains("is-tv")) {
     loadExploreFeed(false);
   }
 

@@ -126,11 +126,11 @@ export class AudioVisualizer {
     }
 
     if (this.style === "bars") {
-      const count = 64;
-      const totalW = Math.min(w * 0.88, 1220);
+      const count = w < 600 ? 32 : 64;
+      const totalW = Math.min(w * (w < 600 ? 0.92 : 0.88), 1220);
       const startX = (w - totalW) / 2;
       const gap = totalW / count;
-      const barW = Math.max(4, gap * 0.54);
+      const barW = Math.max(4, gap * 0.56);
       const baseY = h * 0.5;
 
       for (let i = 0; i < count; i++) {

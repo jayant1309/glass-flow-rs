@@ -186,6 +186,34 @@
           </button>
         </div>
 
+        <!-- Mobile Native Header Brand/Title & Quick Actions (hidden on Desktop/TV) -->
+        <div id="mobile-header-left" class="mobile-header-left" aria-hidden="true">
+          <span class="mobile-brand-dot" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <rect x="3" y="3" width="8.5" height="8.5" rx="2.2"/>
+              <rect x="12.5" y="12.5" width="8.5" height="8.5" rx="2.2" opacity="0.5"/>
+              <circle cx="16.75" cy="7.25" r="4.25" opacity="0.88"/>
+              <circle cx="7.25" cy="16.75" r="4.25" opacity="0.32"/>
+            </svg>
+          </span>
+          <span id="mobile-header-title" class="mobile-header-title">Glass Flow</span>
+        </div>
+
+        <!-- Mobile Quick Utility Actions (Account/Settings & Spotify Connect; hidden on Desktop/TV) -->
+        <div id="mobile-header-actions" class="mobile-header-actions">
+          <button id="btn-mobile-spotify" class="mobile-icon-btn" type="button" aria-label="Spotify Connect" title="Connect Spotify">
+            <svg class="spotify-dot-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.15a.75.75 0 0 1-.33-1.46c4.58-1.05 8.5-.6 11.66 1.33a.75.75 0 0 1 .25 1.03Zm1.22-2.72a.94.94 0 0 1-1.29.31c-3.23-1.99-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.37-1.33 9.79-.68 13.5 1.6a.94.94 0 0 1 .31 1.29Zm.11-2.84C14.04 8.56 7.66 8.35 3.96 9.47a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.3-1.04 15.77 1.61a1.12 1.12 0 0 1-1.17 1.93Z"/>
+            </svg>
+          </button>
+          <button id="btn-mobile-settings" class="mobile-icon-btn" type="button" aria-label="Settings" title="Settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+            </svg>
+          </button>
+        </div>
+
         <!-- Home / Now Playing Segmented Liquid Glass Switcher (visible on Mobile / TV / Fullscreen) -->
         <nav id="nav-switcher" class="nav-switcher liquid-glass" aria-label="Primary view">
           <div class="glass-sheen" aria-hidden="true"></div>
@@ -1283,7 +1311,10 @@
     <!-- Optional Live Audio Visualizer Canvas -->
     <canvas id="visualizer-canvas" class="visualizer-canvas" aria-hidden="true"></canvas>
 
-    <!-- Fullscreen Top Floating Utility Strip (Desktop Now Playing) -->
+    <!-- Mobile Fullscreen Drag Handle (swipe down to close Now Playing) -->
+    <div id="stage-sheet-handle" class="stage-sheet-handle" aria-hidden="true"><span></span></div>
+
+    <!-- Fullscreen Top Floating Utility Strip (Desktop & Mobile Now Playing) -->
     <div class="stage-top-controls" aria-label="Now Playing controls">
       <button id="btn-stage-exit" class="stage-pill-btn liquid-glass" type="button" title="Exit Now Playing (Esc / F)">
         <span class="glass-content stage-pill-inner">
@@ -1333,6 +1364,17 @@
   <section id="lyrics-panel" class="lyrics-panel liquid-glass" aria-label="Time-synced lyrics" aria-hidden="true">
     <div class="glass-sheen" aria-hidden="true"></div>
     <div class="lyrics-panel-inner glass-content">
+      <!-- Mobile Docked Track Header inside Lyrics (live mini cover flip on Next/Prev) -->
+      <div id="lyrics-mini-header" class="lyrics-mini-header">
+        <div id="lyrics-mini-art-wrap" class="lyrics-mini-art-wrap">
+          <img id="lyrics-mini-art" class="lyrics-mini-art" alt="" referrerpolicy="no-referrer" />
+        </div>
+        <div class="lyrics-mini-meta">
+          <div id="lyrics-mini-title" class="lyrics-mini-title">Nothing Playing</div>
+          <div id="lyrics-mini-artist" class="lyrics-mini-artist"></div>
+        </div>
+      </div>
+
       <div class="lyrics-toolbar">
         <span id="lyrics-badge" class="lyrics-badge">Synced Lyrics</span>
         <div class="lyrics-toolbar-actions">
@@ -1840,6 +1882,47 @@
       </form>
     </div>
   </div>
+
+  <!-- Mobile Sheet Scrim Backdrop (for Queue / More / Devices / Volume sheets) -->
+  <div id="mobile-sheet-backdrop" class="mobile-sheet-backdrop" hidden aria-hidden="true"></div>
+
+  <!-- Native Mobile Floating Liquid Glass Bottom Tab Bar (Home · Explore · Library · Search) -->
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav liquid-glass" aria-label="Mobile navigation" role="tablist">
+    <div class="glass-sheen" aria-hidden="true"></div>
+    <div class="mobile-bottom-nav-inner glass-content">
+      <button class="mobile-tab-btn is-active" type="button" role="tab" aria-selected="true" data-mobile-tab="home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5 12 3l9 7.5"></path>
+          <path d="M5.5 9.5V20a1 1 0 0 0 1 1h4v-6h3v6h4a1 1 0 0 0 1-1V9.5"></path>
+        </svg>
+        <span>Home</span>
+      </button>
+      <button class="mobile-tab-btn" type="button" role="tab" aria-selected="false" data-mobile-tab="new">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <polygon points="15.8 8.2 13.4 13.4 8.2 15.8 10.6 10.6 15.8 8.2"></polygon>
+        </svg>
+        <span>Explore</span>
+      </button>
+      <button class="mobile-tab-btn" type="button" role="tab" aria-selected="false" data-mobile-tab="library">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 6h12"></path>
+          <path d="M4 12h12"></path>
+          <path d="M4 18h8"></path>
+          <path d="M18 14v6"></path>
+          <circle cx="16.5" cy="20" r="1.5"></circle>
+        </svg>
+        <span>Library</span>
+      </button>
+      <button class="mobile-tab-btn" type="button" role="tab" aria-selected="false" data-mobile-tab="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7.2"></circle>
+          <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+        </svg>
+        <span>Search</span>
+      </button>
+    </div>
+  </nav>
 
   <!-- Toast Pill -->
   <div id="toast" class="toast liquid-glass" role="status" aria-live="polite" hidden>

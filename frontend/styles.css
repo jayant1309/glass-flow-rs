@@ -11132,3 +11132,1014 @@ body.is-windows-desktop *::-webkit-scrollbar-thumb:hover {
     transform: translate3d(0, 0, 0) scale(1);
   }
 }
+
+/* ==========================================================================
+   NATIVE MOBILE LIQUID GLASS DESIGN SYSTEM (Phases 1-3)
+   Strictly scoped to body.is-mobile:not(.is-tv) — Desktop & Fire TV untouched.
+   ========================================================================== */
+
+/* Hidden on Desktop & Fire TV by default */
+.mobile-header-left,
+.mobile-header-actions,
+.mobile-bottom-nav,
+.mobile-sheet-backdrop,
+.stage-sheet-handle,
+.lyrics-mini-header {
+  display: none;
+}
+
+/* ---- Phase 1: Native Mobile Shell, Slim Top Bar & Floating 4-Tab Nav ---- */
+body.is-mobile:not(.is-tv) {
+  --mobile-nav-h: 62px;
+  --mobile-mini-h: 62px;
+  --mobile-bottom-gap: calc(var(--safe-bottom) + 10px);
+  --mobile-mini-bottom: calc(var(--safe-bottom) + 80px);
+  --mobile-content-pad-bottom: calc(var(--safe-bottom) + 158px);
+  --card-size: min(292px, 76vw, 37dvh);
+  --card-radius: 26px;
+}
+
+body.is-mobile:not(.is-tv) .top-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc(var(--safe-top) + 56px);
+  padding: var(--safe-top) 14px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: transparent;
+  z-index: 66;
+  pointer-events: none;
+}
+
+body.is-mobile:not(.is-tv) .top-bar > * {
+  pointer-events: auto;
+}
+
+/* Hide desktop/old segmented switcher & header chips on mobile Home/Explore/Library */
+body.is-mobile:not(.is-tv) #nav-switcher,
+body.is-mobile:not(.is-tv) .header-history,
+body.is-mobile:not(.is-tv) .header-actions {
+  display: none !important;
+}
+
+body.is-mobile:not(.is-tv) .mobile-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+body.is-mobile:not(.is-tv) .mobile-brand-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-color, #ffffff);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition: color 520ms ease, background 520ms ease;
+}
+
+body.is-mobile:not(.is-tv) .mobile-brand-dot svg {
+  width: 16px;
+  height: 16px;
+}
+
+body.is-mobile:not(.is-tv) .mobile-header-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .mobile-header-title {
+  color: #09090d;
+}
+
+body.is-mobile:not(.is-tv) .mobile-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+body.is-mobile:not(.is-tv) .mobile-icon-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(20, 20, 26, 0.62);
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 18px rgba(0, 0, 0, 0.34);
+  transition: transform 140ms ease, background 180ms ease;
+}
+
+body.is-mobile:not(.is-tv) .mobile-icon-btn:active {
+  transform: scale(0.93);
+}
+
+body.is-mobile:not(.is-tv) .mobile-icon-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .mobile-icon-btn {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(9, 9, 11, 0.12);
+  color: #09090d;
+}
+
+/* Show full-width Search Pill inside top bar ONLY when on Search tab (or actively searching) */
+body.is-mobile:not(.is-tv):not(.page-search):not(.is-search-open) .top-bar .search-wrapper {
+  display: none !important;
+}
+
+body.is-mobile:not(.is-tv).page-search .top-bar .mobile-header-left,
+body.is-mobile:not(.is-tv).page-search .top-bar .mobile-header-actions,
+body.is-mobile:not(.is-tv).is-search-open .top-bar .mobile-header-left,
+body.is-mobile:not(.is-tv).is-search-open .top-bar .mobile-header-actions {
+  display: none !important;
+}
+
+body.is-mobile:not(.is-tv).page-search .top-bar .search-wrapper,
+body.is-mobile:not(.is-tv).is-search-open .top-bar .search-wrapper {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  max-width: none;
+}
+
+body.is-mobile:not(.is-tv) .search-pill {
+  height: 46px;
+  border-radius: 9999px;
+  background: rgba(22, 22, 28, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 10px 26px rgba(0, 0, 0, 0.32);
+}
+
+body.is-mobile:not(.is-tv) #search-input {
+  font-size: 15px;
+}
+
+body.is-mobile:not(.is-tv) .search-results {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  top: calc(var(--safe-top) + 60px);
+  max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 160px);
+  border-radius: 24px;
+  background: rgba(14, 14, 18, 0.94);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  z-index: 95;
+}
+
+/* Hide top bar cleanly while Fullscreen Now Playing sheet is active */
+body.is-mobile:not(.is-tv).view-player .top-bar {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, -12px, 0);
+  transition: opacity 220ms ease, transform 260ms var(--ease-fluid);
+}
+
+body.is-mobile:not(.is-tv).view-home .top-bar {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition: opacity 240ms ease, transform 280ms var(--ease-fluid);
+}
+
+/* Hide bottom nav on Fullscreen Now Playing */
+body.is-mobile:not(.is-tv) .mobile-bottom-nav {
+  display: block;
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: var(--mobile-bottom-gap);
+  height: var(--mobile-nav-h);
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgba(26, 26, 34, 0.78) 0%, rgba(12, 12, 16, 0.88) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  z-index: 82;
+  transition: transform 320ms var(--ease-fluid), opacity 240ms ease;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .mobile-bottom-nav {
+  background: rgba(255, 255, 255, 0.84);
+  border-color: rgba(9, 9, 11, 0.1);
+  box-shadow: 0 14px 36px rgba(9, 9, 11, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+body.is-mobile:not(.is-tv).view-player .mobile-bottom-nav {
+  transform: translate3d(0, 140%, 0);
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.is-mobile:not(.is-tv) .mobile-bottom-nav-inner {
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: center;
+  padding: 5px;
+  gap: 4px;
+}
+
+body.is-mobile:not(.is-tv) .mobile-tab-btn {
+  height: 52px;
+  min-width: 48px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: rgba(248, 250, 252, 0.62);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 240ms var(--ease-fluid), color 220ms ease, transform 140ms ease;
+}
+
+body.is-mobile:not(.is-tv) .mobile-tab-btn svg {
+  width: 21px;
+  height: 21px;
+}
+
+body.is-mobile:not(.is-tv) .mobile-tab-btn:active {
+  transform: scale(0.92);
+}
+
+body.is-mobile:not(.is-tv) .mobile-tab-btn.is-active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+body.is-mobile:not(.is-tv).has-artwork-accent .mobile-tab-btn.is-active {
+  background: linear-gradient(
+    180deg,
+    rgba(var(--accent-rgb), 0.28) 0%,
+    rgba(var(--accent-rgb), 0.16) 100%
+  );
+  border: 1px solid rgba(var(--accent-rgb), 0.36);
+  color: #ffffff;
+}
+
+body.is-mobile:not(.is-tv).has-artwork-accent .mobile-tab-btn.is-active svg {
+  color: var(--accent-color);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .mobile-tab-btn {
+  color: rgba(9, 9, 11, 0.56);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .mobile-tab-btn.is-active {
+  color: #09090d;
+  background: rgba(9, 9, 11, 0.09);
+}
+
+/* Adequate clearance above mini-player + bottom tab bar */
+body.is-mobile:not(.is-tv) .home-scroll,
+body.is-mobile:not(.is-tv) .playlist-detail-scroll {
+  padding: calc(var(--safe-top) + 64px) 14px var(--mobile-content-pad-bottom);
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+body.is-mobile:not(.is-tv) .home-view {
+  background: transparent;
+}
+
+/* Floating Home Mini-Player Pill directly above Bottom Nav */
+body.is-mobile:not(.is-tv).view-home .player-dock {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: var(--mobile-mini-bottom);
+  width: auto;
+  height: var(--mobile-mini-h);
+  transform: none;
+  border-radius: 22px;
+  padding: 0;
+  background: linear-gradient(180deg, rgba(28, 28, 36, 0.8) 0%, rgba(14, 14, 20, 0.9) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  overflow: hidden;
+  z-index: 84;
+  transition: transform 320ms var(--ease-fluid), border-radius 320ms var(--ease-fluid);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-home .player-dock {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(9, 9, 11, 0.1);
+}
+
+body.is-mobile:not(.is-tv).view-home .dock-inner {
+  padding: 0 8px 0 10px;
+  gap: 6px;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+body.is-mobile:not(.is-tv).view-home .now-playing-island {
+  order: 1;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+body.is-mobile:not(.is-tv).view-home .island-top {
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+}
+
+body.is-mobile:not(.is-tv).view-home .dock-art-wrap {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+}
+
+body.is-mobile:not(.is-tv).view-home #btn-like {
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+}
+
+body.is-mobile:not(.is-tv).view-home #btn-dock-add-playlist,
+body.is-mobile:not(.is-tv).view-home .more-anchor,
+body.is-mobile:not(.is-tv).view-home #btn-prev,
+body.is-mobile:not(.is-tv).view-home #btn-lyrics,
+body.is-mobile:not(.is-tv).view-home #btn-queue,
+body.is-mobile:not(.is-tv).view-home .volume-anchor,
+body.is-mobile:not(.is-tv).view-home #btn-devices,
+body.is-mobile:not(.is-tv).view-home .scrubber-time,
+body.is-mobile:not(.is-tv).view-home .scrubber-thumb {
+  display: none !important;
+}
+
+/* Slim edge progress bar running along bottom edge of Home mini-player pill */
+body.is-mobile:not(.is-tv).view-home .scrubber-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  margin: 0;
+  padding: 0;
+  pointer-events: none;
+}
+
+body.is-mobile:not(.is-tv).view-home .scrubber {
+  height: 3px;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+}
+
+body.is-mobile:not(.is-tv).view-home .scrubber-track {
+  height: 3px;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+body.is-mobile:not(.is-tv).view-home .dock-transport {
+  order: 2;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+body.is-mobile:not(.is-tv).view-home #btn-play {
+  width: 44px;
+  height: 44px;
+  background: var(--accent-color, #ffffff);
+  color: var(--accent-fg, #09090d);
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb, 255, 255, 255), 0.34);
+}
+
+body.is-mobile:not(.is-tv).view-home #btn-next {
+  width: 42px;
+  height: 42px;
+}
+
+/* ---- Phase 2: Visual Parity (Ambient, Aurora Mesh, Accent, Rounded Glass) ---- */
+body.is-mobile:not(.is-tv) .ambient-layer.is-visible {
+  opacity: 0.44;
+}
+
+body.is-mobile:not(.is-tv).view-home.is-paused .ambient-aurora-mesh,
+body.is-mobile:not(.is-tv).view-home:not(.has-played-session) .ambient-aurora-mesh {
+  opacity: 0.82;
+}
+
+body.is-mobile:not(.is-tv).view-home.is-playing .ambient-aurora-mesh {
+  opacity: 0.22;
+}
+
+body.is-mobile:not(.is-tv).view-home .ambient-canvas::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 0%, rgba(10, 10, 16, 0.18), rgba(4, 4, 8, 0.72) 78%);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-home .ambient-canvas::after {
+  background: rgba(250, 250, 252, 0.68);
+}
+
+body.is-mobile:not(.is-tv).has-artwork-accent .dock-btn-play {
+  background: var(--accent-color);
+  color: var(--accent-fg);
+  box-shadow: 0 6px 20px rgba(var(--accent-rgb), 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+
+body.is-mobile:not(.is-tv).has-artwork-accent .scrubber-fill,
+body.is-mobile:not(.is-tv).has-artwork-accent .scrubber-thumb {
+  background: var(--accent-color);
+  box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.5);
+}
+
+/* Scroll-linked detail header wash on mobile Album / Artist pages */
+body.is-mobile:not(.is-tv).view-home.detail-tint-active .top-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(var(--detail-tint-rgb, 24, 24, 34), 0.58) 0%,
+    rgba(var(--detail-tint-rgb, 24, 24, 34), 0.22) 72%,
+    transparent 100%
+  );
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  z-index: -1;
+}
+
+/* Soft rounded Liquid Glass cards & Android 48dp touch targets */
+body.is-mobile:not(.is-tv) .mini-glass-pill,
+body.is-mobile:not(.is-tv) .am-ghost-pill {
+  min-height: 40px;
+  padding: 0 15px;
+  font-size: 13px;
+  border-radius: 9999px;
+}
+
+body.is-mobile:not(.is-tv) .taste-chip {
+  min-height: 42px;
+  padding: 0 15px;
+  font-size: 13px;
+}
+
+body.is-mobile:not(.is-tv) .playlist-card-play {
+  width: 40px;
+  height: 40px;
+}
+
+body.is-mobile:not(.is-tv) .home-track-row,
+body.is-mobile:not(.is-tv) .mono-track-row {
+  min-height: 62px;
+  border-radius: 18px;
+}
+
+body.is-mobile:not(.is-tv) .am-pick-card,
+body.is-mobile:not(.is-tv) .am-latest-release,
+body.is-mobile:not(.is-tv) .settings-card {
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* ---- Phase 3: Fullscreen Now Playing Sheet, Visualizer & Unified Bottom Sheets ---- */
+body.is-mobile:not(.is-tv).view-player .stage {
+  animation: mobileSheetRise 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+@keyframes mobileSheetRise {
+  from {
+    opacity: 0.4;
+    transform: translate3d(0, 48px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+body.is-mobile:not(.is-tv).view-player .stage-sheet-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc(var(--safe-top) + 28px);
+  padding-top: calc(var(--safe-top) + 6px);
+  z-index: 90;
+  touch-action: none;
+}
+
+body.is-mobile:not(.is-tv).view-player .stage-sheet-handle span {
+  width: 40px;
+  height: 4.5px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.36);
+}
+
+/* Restore Stage Top Controls ONLY on Fullscreen Player (NEVER on Home!) */
+body.is-mobile:not(.is-tv).view-player .stage-top-controls {
+  display: flex !important;
+  position: fixed;
+  top: calc(var(--safe-top) + 18px);
+  left: 14px;
+  right: 14px;
+  z-index: 88;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: auto;
+}
+
+body.is-mobile:not(.is-tv).view-player #btn-stage-exit,
+body.is-mobile:not(.is-tv).view-player #btn-stage-cd,
+body.is-mobile:not(.is-tv).view-player #btn-stage-viz {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+body.is-mobile:not(.is-tv).view-player .stage-top-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Restore Add-to-Playlist button inside Fullscreen Now Playing dock */
+body.is-mobile:not(.is-tv).view-player #btn-dock-add-playlist {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 40px !important;
+  height: 40px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  opacity: 1 !important;
+  max-width: none !important;
+  flex-shrink: 0 !important;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+body.is-mobile:not(.is-tv).view-player #btn-dock-add-playlist svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+  margin: 0;
+}
+
+body.is-mobile:not(.is-tv).view-player #btn-like,
+body.is-mobile:not(.is-tv).view-player .island-more-btn {
+  width: 40px;
+  height: 40px;
+}
+
+body.is-mobile:not(.is-tv).view-player .dock-util-btn {
+  width: 48px;
+  height: 46px;
+}
+
+body.is-mobile:not(.is-tv).view-player #btn-prev,
+body.is-mobile:not(.is-tv).view-player #btn-next {
+  width: 50px;
+  height: 50px;
+}
+
+body.is-mobile:not(.is-tv).view-player #btn-play {
+  width: 64px;
+  height: 64px;
+}
+
+/* Keep visualizer crisp & centered behind Fullscreen artwork on mobile */
+body.is-mobile:not(.is-tv).opt-visualizer.view-player.is-playing .visualizer-canvas {
+  opacity: 0.92;
+}
+
+/* Mobile Docked Lyrics Mini Header with Live 3D Flip Cover */
+body.is-mobile:not(.is-tv).view-player.lyrics-open .lyrics-mini-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 2px 12px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+}
+
+body.is-mobile:not(.is-tv) .lyrics-mini-art-wrap {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.42);
+  transform-style: preserve-3d;
+}
+
+body.is-mobile:not(.is-tv) .lyrics-mini-art-wrap.is-flipping {
+  animation: mobileMiniFlip 460ms cubic-bezier(0.32, 0.08, 0.22, 1);
+}
+
+@keyframes mobileMiniFlip {
+  0% {
+    transform: perspective(500px) rotateY(0deg) scale(1);
+  }
+  45% {
+    transform: perspective(500px) rotateY(90deg) scale(0.92);
+  }
+  100% {
+    transform: perspective(500px) rotateY(0deg) scale(1);
+  }
+}
+
+body.is-mobile:not(.is-tv) .lyrics-mini-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+body.is-mobile:not(.is-tv) .lyrics-mini-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+body.is-mobile:not(.is-tv) .lyrics-mini-title {
+  font-size: 15px;
+  font-weight: 660;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.is-mobile:not(.is-tv) .lyrics-mini-artist {
+  font-size: 12.5px;
+  color: rgba(248, 250, 252, 0.66);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.is-mobile:not(.is-tv).view-player .lyrics-panel {
+  left: 12px;
+  right: 12px;
+  width: auto;
+  top: calc(var(--safe-top) + 68px);
+  bottom: calc(var(--safe-bottom) + 272px);
+  border-radius: 26px;
+  background: rgba(12, 12, 16, 0.56);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 10px 14px 12px;
+  opacity: 0;
+  transform: translate3d(0, 18px, 0) scale(0.98);
+  pointer-events: none;
+  transition: opacity 260ms ease, transform 320ms var(--ease-fluid);
+}
+
+body.is-mobile:not(.is-tv).view-player.lyrics-open .lyrics-panel {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+}
+
+/* Unified Scrim Backdrop & Fixed Native Bottom Sheets (Never Clip Inside Dock!) */
+body.is-mobile:not(.is-tv) .mobile-sheet-backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 120;
+  transition: opacity 240ms ease;
+}
+
+body.is-mobile:not(.is-tv) .mobile-sheet-backdrop[hidden] {
+  display: none !important;
+}
+
+body.is-mobile:not(.is-tv) .mobile-sheet-backdrop.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+body.is-mobile:not(.is-tv) .is-portaled-popover,
+body.is-mobile:not(.is-tv) #more-popover,
+body.is-mobile:not(.is-tv) #devices-popover,
+body.is-mobile:not(.is-tv) #volume-popover {
+  position: fixed !important;
+  left: 10px !important;
+  right: 10px !important;
+  top: auto !important;
+  bottom: calc(var(--safe-bottom) + 10px) !important;
+  width: auto !important;
+  max-height: 74dvh !important;
+  border-radius: 28px !important;
+  transform: none;
+  background: rgba(16, 16, 22, 0.96) !important;
+  backdrop-filter: blur(30px) saturate(165%) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(165%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow: 0 -12px 48px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
+  z-index: 140 !important;
+  overflow-y: auto;
+  animation: mobilePopoverIn 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.is-mobile:not(.is-tv) .is-portaled-popover::before,
+body.is-mobile:not(.is-tv) #queue-drawer::before {
+  content: "";
+  display: block !important;
+  position: relative !important;
+  inset: auto !important;
+  width: 40px !important;
+  height: 4.5px !important;
+  border-radius: 9999px !important;
+  background: rgba(255, 255, 255, 0.34) !important;
+  margin: 10px auto 4px !important;
+  padding: 0 !important;
+  opacity: 1 !important;
+  flex-shrink: 0 !important;
+  pointer-events: none;
+}
+
+body.is-mobile:not(.is-tv) #queue-drawer {
+  position: fixed !important;
+  left: 10px !important;
+  right: 10px !important;
+  top: auto !important;
+  bottom: calc(var(--safe-bottom) + 10px) !important;
+  width: auto !important;
+  max-height: 76dvh !important;
+  border-radius: 28px !important;
+  background: rgba(16, 16, 22, 0.96) !important;
+  backdrop-filter: blur(30px) saturate(165%) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(165%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  z-index: 140 !important;
+  transform: translate3d(0, 120%, 0);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.is-mobile:not(.is-tv) #queue-drawer.is-open {
+  transform: translate3d(0, 0, 0);
+}
+
+body.is-mobile:not(.is-tv) .popover-item {
+  min-height: 48px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+
+body.is-mobile:not(.is-tv) .quality-seg {
+  min-height: 42px;
+  font-size: 14px;
+}
+
+body.is-mobile:not(.is-tv) .remote-banner {
+  bottom: calc(var(--safe-bottom) + 150px);
+}
+
+@keyframes mobilePopoverIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 36px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Honor reduced motion across new mobile animations */
+@media (prefers-reduced-motion: reduce) {
+  body.is-mobile:not(.is-tv).view-player .stage,
+  body.is-mobile:not(.is-tv) .lyrics-mini-art-wrap.is-flipping,
+  body.is-mobile:not(.is-tv) .is-portaled-popover {
+    animation: none !important;
+  }
+  body.is-mobile:not(.is-tv) .ambient-aurora-mesh {
+    display: none !important;
+  }
+}
+
+/* ---- Mobile Grid, Header & Search Dedup Polish (390px+) ---- */
+body.is-mobile:not(.is-tv) #btn-hero-coverflow {
+  display: none !important;
+}
+
+body.is-mobile:not(.is-tv) .am-page-header {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+body.is-mobile:not(.is-tv) .am-page-title {
+  font-size: 28px;
+  line-height: 1.1;
+  margin: 0;
+}
+
+body.is-mobile:not(.is-tv) .am-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+/* Avoid duplicate Search bars: on dedicated Search tab, keep clean top-bar title + single big page bar */
+body.is-mobile:not(.is-tv).page-search:not(.is-search-open) .top-bar .mobile-header-left,
+body.is-mobile:not(.is-tv).page-search:not(.is-search-open) .top-bar .mobile-header-actions {
+  display: flex !important;
+}
+
+body.is-mobile:not(.is-tv).page-search:not(.is-search-open) .top-bar .search-wrapper {
+  display: none !important;
+}
+
+body.is-mobile:not(.is-tv) .search-page-bar {
+  margin-bottom: 18px;
+  border-radius: 9999px;
+}
+
+body.is-mobile:not(.is-tv) #search-genres-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+body.is-mobile:not(.is-tv) #search-genres-grid .search-genre-card,
+body.is-mobile:not(.is-tv) #search-genres-grid .genre-card {
+  min-height: 92px;
+  border-radius: 20px;
+  padding: 14px 16px;
+}
+
+/* 2-Column Clean Album & Playlist Grids on Mobile (Explore, Library, Curated, Artist) */
+body.is-mobile:not(.is-tv) .mono-album-grid,
+body.is-mobile:not(.is-tv) #hotnew-albums-grid,
+body.is-mobile:not(.is-tv) #home-playlists-shelf,
+body.is-mobile:not(.is-tv) #lib-playlists-grid,
+body.is-mobile:not(.is-tv) #artist-discog-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 12px !important;
+}
+
+body.is-mobile:not(.is-tv) .mono-album-card {
+  width: auto !important;
+  min-width: 0;
+  border-radius: 18px;
+}
+
+body.is-mobile:not(.is-tv) #home-tab-hot-new .am-page-title-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+
+body.is-mobile:not(.is-tv) #home-tab-hot-new .am-page-header {
+  position: relative;
+}
+
+body.is-mobile:not(.is-tv) #btn-hotnew-refresh {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+/* Library: clean horizontal action chips + scrollable subtabs + stacked filter input */
+body.is-mobile:not(.is-tv) #page-library .section-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+body.is-mobile:not(.is-tv) #page-library .section-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 8px;
+  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+body.is-mobile:not(.is-tv) #page-library .section-actions::-webkit-scrollbar {
+  display: none;
+}
+
+body.is-mobile:not(.is-tv) #page-library .section-actions > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 36px;
+  padding: 0 11px;
+  font-size: 11.5px;
+  border-radius: 9999px;
+}
+
+body.is-mobile:not(.is-tv) #page-library .section-actions #btn-lib-new-playlist {
+  order: -1;
+}
+
+body.is-mobile:not(.is-tv) #lib-playlists-grid .create-playlist-card,
+body.is-mobile:not(.is-tv) #lib-playlists-grid .mono-create-card {
+  min-height: 156px;
+}
+
+body.is-mobile:not(.is-tv) .lib-tabs-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+body.is-mobile:not(.is-tv) .lib-tabs-row .mono-subtabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+
+body.is-mobile:not(.is-tv) .lib-tabs-row .mono-subtabs::-webkit-scrollbar {
+  display: none;
+}
+
+body.is-mobile:not(.is-tv) .lib-tabs-row .mono-subtab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 36px;
+}
+
+body.is-mobile:not(.is-tv) .lib-tabs-row .mono-inline-search {
+  width: 100%;
+  min-height: 40px;
+}
+
+/* Hide redundant in-page H1 when top header already shows the tab name cleanly */
+body.is-mobile:not(.is-tv) #page-library > .am-page-header,
+body.is-mobile:not(.is-tv) #page-search > .am-page-header {
+  display: none;
+}

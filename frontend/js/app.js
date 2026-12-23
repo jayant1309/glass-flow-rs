@@ -286,6 +286,14 @@ const dom = {
   dockArtist: document.getElementById("dock-artist"),
   dockQualityBadge: document.getElementById("dock-quality-badge"),
   dockVinyl: document.getElementById("dock-vinyl"),
+  playerDock: document.getElementById("player-dock"),
+  mobileSheetBackdrop: document.getElementById("mobile-sheet-backdrop"),
+  stageSheetHandle: document.getElementById("stage-sheet-handle"),
+  lyricsMiniHeader: document.getElementById("lyrics-mini-header"),
+  lyricsMiniArtWrap: document.getElementById("lyrics-mini-art-wrap"),
+  lyricsMiniArt: document.getElementById("lyrics-mini-art"),
+  lyricsMiniTitle: document.getElementById("lyrics-mini-title"),
+  lyricsMiniArtist: document.getElementById("lyrics-mini-artist"),
 
   scrubber: document.getElementById("scrubber"),
   scrubberBuffered: document.getElementById("scrubber-buffered"),
@@ -949,17 +957,42 @@ function updateDockTrack(track) {
     dom.dockArt.hidden = true;
     dom.dockArtPlaceholder.hidden = false;
     dom.dockQualityBadge.hidden = true;
+    if (dom.lyricsMiniTitle) dom.lyricsMiniTitle.textContent = "Nothing Playing";
+    if (dom.lyricsMiniArtist) dom.lyricsMiniArtist.textContent = "";
+    if (dom.lyricsMiniArt) dom.lyricsMiniArt.removeAttribute("src");
     updateLikeButton(null);
     updateScrubberVisual(0, 0, 0);
     nowPlayingRail?.setTrack(null, false);
     return;
   }
 
+  const prevMiniKey = dom.lyricsMiniHeader?.dataset.trackKey || "";
+  const nextMiniKey = trackNormKey(track);
+
   dom.dockTitle.textContent = track.title || "Unknown Title";
   dom.dockArtist.textContent = track.artist || "Unknown Artist";
   dom.dockArt.hidden = false;
   dom.dockArtPlaceholder.hidden = true;
   applyThumbWithFallback(dom.dockArt, track.thumbnail, track.thumbnailFallback);
+  if (dom.lyricsMiniTitle) dom.lyricsMiniTitle.textContent = track.title || "Unknown Title";
+  if (dom.lyricsMiniArtist) dom.lyricsMiniArtist.textContent = track.artist || "Unknown Artist";
+  if (dom.lyricsMiniArt) {
+    applyThumbWithFallback(dom.lyricsMiniArt, track.thumbnail, track.thumbnailFallback);
+  }
+  if (dom.lyricsMiniHeader) {
+    dom.lyricsMiniHeader.dataset.trackKey = nextMiniKey;
+  }
+  if (
+    dom.lyricsMiniArtWrap &&
+    prevMiniKey &&
+    prevMiniKey !== nextMiniKey &&
+    state.lyricsOpen &&
+    document.body.classList.contains("is-mobile")
+  ) {
+    dom.lyricsMiniArtWrap.classList.remove("is-flipping");
+    void dom.lyricsMiniArtWrap.offsetWidth;
+    dom.lyricsMiniArtWrap.classList.add("is-flipping");
+  }
   updateDockQualityBadge(track);
   updateLikeButton(track);
   updateScrubberVisual(0, 0, track.duration || 0);
@@ -2924,13 +2957,19 @@ function setQueueOpen(open) {
   if (open) {
     upgradeTracksArtworkInDom(state.queue, dom.queueDrawer);
   }
+  syncMobileSheetBackdrop();
+}
+
+function syncMobileSheetBackdrop() {
+  if (!dom.mobileSheetBackdrop) return;
+  const isMobile = document.body.classList.contains("is-mobile") && !document.body.classList.contains("is-tv");
+  const anySheet = isMobile && (state.queueOpen || state.moreOpen || state.volumeOpen || state.devicesOpen);
+  dom.mobileSheetBackdrop.hidden = !anySheet;
+  dom.mobileSheetBackdrop.classList.toggle("is-visible", anySheet);
 }
 
 function portalDockPopovers() {
-  if (
-    document.body.classList.contains("is-mobile") ||
-    document.body.classList.contains("is-tv")
-  ) {
+  if (document.body.classList.contains("is-tv")) {
     return;
   }
   for (const el of [dom.morePopover, dom.volumePopover, dom.devicesPopover]) {
@@ -2942,6 +2981,15 @@ function portalDockPopovers() {
 }
 
 function positionDockPopover(popoverEl, triggerEl, align = "center") {
+  if (document.body.classList.contains("is-mobile")) {
+    if (popoverEl) {
+      popoverEl.style.left = "";
+      popoverEl.style.right = "";
+      popoverEl.style.top = "";
+      popoverEl.style.bottom = "";
+    }
+    return;
+  }
   if (!popoverEl || !triggerEl || !popoverEl.classList.contains("is-portaled-popover")) return;
   const dockEl = document.getElementById("player-dock");
   const dockRect = dockEl ? dockEl.getBoundingClientRect() : triggerEl.getBoundingClientRect();
@@ -2975,6 +3023,7 @@ function setMoreOpen(open) {
     if (state.queueOpen) setQueueOpen(false);
     positionDockPopover(dom.morePopover, dom.btnMore, "center");
   }
+  syncMobileSheetBackdrop();
 }
 
 function setVolumeOpen(open) {
@@ -2987,6 +3036,7 @@ function setVolumeOpen(open) {
     if (state.queueOpen) setQueueOpen(false);
     positionDockPopover(dom.volumePopover, dom.btnVolume, "center");
   }
+  syncMobileSheetBackdrop();
 }
 
 function setDevicesOpen(open) {
@@ -3006,6 +3056,7 @@ function setDevicesOpen(open) {
       triggerLanScan(false);
     }
   }
+  syncMobileSheetBackdrop();
 }
 
 function updateModePills() {
@@ -3947,6 +3998,150 @@ function bindUIEvents() {
     }
   });
 
+  // Mobile native gestures: backdrop dismiss, swipe-up mini-player, swipe-down Now Playing & sheets
+  dom.mobileSheetBackdrop?.addEventListener("click", () => {
+    if (state.queueOpen) setQueueOpen(false);
+    if (state.moreOpen) setMoreOpen(false);
+    if (state.volumeOpen) setVolumeOpen(false);
+    if (state.devicesOpen) setDevicesOpen(false);
+  });
+
+  dom.lyricsMiniHeader?.addEventListener("click", () => {
+    if (document.body.classList.contains("is-mobile") && state.lyricsOpen) {
+      setLyricsOpen(false);
+    }
+  });
+
+  function bindVerticalSwipe(targetEl, { direction, threshold = 48, canStart, onTrigger, applyDrag }) {
+    if (!targetEl) return;
+    let startX = 0;
+    let startY = 0;
+    let tracking = false;
+    let dragged = false;
+
+    targetEl.addEventListener(
+      "touchstart",
+      (e) => {
+        if (!document.body.classList.contains("is-mobile") || document.body.classList.contains("is-tv")) return;
+        if (e.touches.length !== 1) return;
+        if (canStart && !canStart(e)) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+        tracking = true;
+        dragged = false;
+      },
+      { passive: true }
+    );
+
+    targetEl.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!tracking || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - startX;
+        const dy = e.touches[0].clientY - startY;
+        if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy)) {
+          tracking = false;
+          applyDrag?.(0, true);
+          return;
+        }
+        const match = direction === "up" ? dy < -6 : dy > 6;
+        if (match && applyDrag) {
+          dragged = true;
+          applyDrag(dy, false);
+        }
+      },
+      { passive: true }
+    );
+
+    const end = (e) => {
+      if (!tracking) return;
+      tracking = false;
+      const touch = e.changedTouches?.[0];
+      const dy = touch ? touch.clientY - startY : 0;
+      const triggered = direction === "up" ? dy <= -threshold : dy >= threshold;
+      if (applyDrag) applyDrag(0, true);
+      if (triggered) {
+        onTrigger();
+      } else if (dragged && applyDrag) {
+        applyDrag(0, true);
+      }
+      dragged = false;
+    };
+    targetEl.addEventListener("touchend", end, { passive: true });
+    targetEl.addEventListener("touchcancel", end, { passive: true });
+  }
+
+  bindVerticalSwipe(dom.playerDock, {
+    direction: "up",
+    threshold: 38,
+    canStart: () => state.view === "home" && state.queue.length > 0,
+    onTrigger: () => {
+      monochromeShell ? monochromeShell.navigateTo("player") : setView("player");
+    },
+  });
+
+  bindVerticalSwipe(dom.stageSheetHandle, {
+    direction: "down",
+    threshold: 46,
+    canStart: () => state.view === "player",
+    applyDrag: (dy, reset) => {
+      if (!dom.stage) return;
+      if (reset) {
+        dom.stage.style.transition = "";
+        dom.stage.style.transform = "";
+      } else {
+        dom.stage.style.transition = "none";
+        dom.stage.style.transform = `translate3d(0, ${Math.max(0, dy).toFixed(0)}px, 0)`;
+      }
+    },
+    onTrigger: () => {
+      if (!monochromeShell?.goBackHistory?.()) setView("home");
+    },
+  });
+
+  bindVerticalSwipe(dom.queueDrawer, {
+    direction: "down",
+    threshold: 58,
+    canStart: () => {
+      const list = dom.queueList;
+      return state.queueOpen && (!list || list.scrollTop <= 2);
+    },
+    applyDrag: (dy, reset) => {
+      if (!dom.queueDrawer) return;
+      if (reset) {
+        dom.queueDrawer.style.transition = "";
+        dom.queueDrawer.style.transform = "";
+      } else {
+        dom.queueDrawer.style.transition = "none";
+        dom.queueDrawer.style.transform = `translate3d(0, ${Math.max(0, dy).toFixed(0)}px, 0)`;
+      }
+    },
+    onTrigger: () => setQueueOpen(false),
+  });
+
+  for (const [el, closeFn, isOpenFn] of [
+    [dom.morePopover, () => setMoreOpen(false), () => state.moreOpen],
+    [dom.devicesPopover, () => setDevicesOpen(false), () => state.devicesOpen],
+    [dom.volumePopover, () => setVolumeOpen(false), () => state.volumeOpen],
+  ]) {
+    bindVerticalSwipe(el, {
+      direction: "down",
+      threshold: 52,
+      canStart: () => isOpenFn(),
+      applyDrag: (dy, reset) => {
+        if (!el) return;
+        if (reset) {
+          el.style.transition = "";
+          el.style.transform = "";
+        } else {
+          el.style.transition = "none";
+          el.style.transform = `translate3d(0, ${Math.max(0, dy).toFixed(0)}px, 0)`;
+        }
+      },
+      onTrigger: closeFn,
+    });
+  }
+
   // Taste Tuner & Refresh Mix controls
   bindTasteArtistSearch();
   dom.btnTasteToggle.addEventListener("click", () => {
@@ -4044,7 +4239,7 @@ function bindUIEvents() {
       e.preventDefault();
       clearTimeout(searchTimer);
       const q = dom.searchInput.value.trim();
-      if (q && monochromeShell?.openSearchPage && !document.body.classList.contains("is-mobile") && !document.body.classList.contains("is-tv")) {
+      if (q && monochromeShell?.openSearchPage && !document.body.classList.contains("is-tv")) {
         closeSearch();
         monochromeShell.openSearchPage(q);
       } else {

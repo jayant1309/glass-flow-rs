@@ -23,6 +23,7 @@ export class AudioEngine {
     this.freqData = null;
     this.sourceConnected = false;
     this.userUnlocked = false;
+    this.mobileAnalyserAllowed = false;
     this._unlockCleanup = null;
 
     this.dspSettings = {
@@ -67,8 +68,12 @@ export class AudioEngine {
 
   _installGestureUnlock() {
     const unlock = () => {
-      if (document.body.classList.contains("is-mobile")) return;
       this.userUnlocked = true;
+      // On mobile, only attach WebAudio graph when the user enabled the visualizer (so
+      // background/remote playback without a tap is never silenced by a suspended AudioContext).
+      if (document.body.classList.contains("is-mobile") && !this.mobileAnalyserAllowed) {
+        return;
+      }
       const ready = this.ensureAnalyser(true);
       if (ready && this.audioCtx && this.audioCtx.state === "running") {
         this._unlockCleanup?.();
@@ -81,6 +86,12 @@ export class AudioEngine {
       window.removeEventListener("pointerdown", unlock, { capture: true });
       window.removeEventListener("keydown", unlock, { capture: true });
     };
+  }
+
+  enableMobileAnalyser() {
+    this.mobileAnalyserAllowed = true;
+    this.userUnlocked = true;
+    return this.ensureAnalyser(true);
   }
 
   _bindDeviceChangeRecovery() {
@@ -192,9 +203,9 @@ export class AudioEngine {
   }
 
   ensureAnalyser(force = false) {
-    // Skip WebAudio routing on mobile: Android doesn't render the equalizer and direct <audio>
-    // playback avoids suspended AudioContext silencing during background or remote control.
-    if (document.body.classList.contains("is-mobile")) return false;
+    // Keep direct <audio> playback on mobile unless the user explicitly enabled the visualizer,
+    // avoiding suspended AudioContext silencing during background or remote-triggered playback.
+    if (document.body.classList.contains("is-mobile") && !this.mobileAnalyserAllowed) return false;
 
     if (this.sourceConnected) {
       if (this.audioCtx && this.audioCtx.state !== "running" && this.audioCtx.state !== "closed") {
