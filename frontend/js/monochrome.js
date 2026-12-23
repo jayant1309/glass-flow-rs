@@ -1838,6 +1838,7 @@ export function initMonochromeShell(ctx) {
   });
   ui.mobileTabBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
+      window.__glassHaptic?.("tick");
       const tab = btn.dataset.mobileTab;
       if (tab === "home") {
         navigateTo("home", { homeTab: "for-you" });

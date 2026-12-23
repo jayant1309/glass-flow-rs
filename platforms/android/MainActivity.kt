@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.ViewCompat
@@ -24,6 +25,27 @@ class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         // Initialize bridge context for MediaPlaybackService and start standalone NewPipeExtractor bridge
         NewPipeBridge.initContext(applicationContext)
+        NewPipeBridge.setHapticHandler { kind ->
+            window.decorView.post {
+                val feedback = when (kind) {
+                    "confirm" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.CONFIRM
+                    } else {
+                        HapticFeedbackConstants.VIRTUAL_KEY
+                    }
+                    "tap" -> HapticFeedbackConstants.VIRTUAL_KEY
+                    else -> HapticFeedbackConstants.CLOCK_TICK
+                }
+                try {
+                    window.decorView.performHapticFeedback(
+                        feedback,
+                        HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+                    )
+                } catch (_: Throwable) {
+                    // Ignore on devices without vibrator
+                }
+            }
+        }
         NewPipeBridge.startOnce()
 
         // Acquire Wi-Fi multicast + low-latency locks so Android phones & Fire TV Sticks keep
@@ -184,6 +206,7 @@ class MainActivity : TauriActivity() {
         multicastLock = null
         wifiLock = null
         activeWebView = null
+        NewPipeBridge.setHapticHandler(null)
         super.onDestroy()
     }
 

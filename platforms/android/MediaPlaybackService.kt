@@ -5,11 +5,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -39,6 +44,7 @@ class MediaPlaybackService : Service() {
         private const val ACTION_PREV = "com.jayant.glassflow.action.PREV"
         private const val ACTION_TOGGLE = "com.jayant.glassflow.action.TOGGLE"
         private const val ACTION_NEXT = "com.jayant.glassflow.action.NEXT"
+        private const val ACTION_LIKE = "com.jayant.glassflow.action.LIKE"
         private const val ACTION_STOP = "com.jayant.glassflow.action.STOP"
 
         @Volatile
@@ -119,9 +125,44 @@ class MediaPlaybackService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var mediaSession: MediaSessionCompat
     private var wakeLock: PowerManager.WakeLock? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var resumeOnFocusGain: Boolean = false
+    private var noisyReceiverRegistered: Boolean = false
     private var currentData: PlaybackData? = null
     private var loadingArtUrl: String = ""
     private var isInForeground: Boolean = false
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                resumeOnFocusGain = false
+                sendLocalCommand("""{"action":"pause"}""")
+            }
+        }
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                resumeOnFocusGain = false
+                sendLocalCommand("""{"action":"pause"}""")
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (currentData?.isPlaying == true) {
+                    resumeOnFocusGain = true
+                    sendLocalCommand("""{"action":"pause"}""")
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    sendLocalCommand("""{"action":"play"}""")
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -153,6 +194,59 @@ class MediaPlaybackService : Service() {
         } catch (_: Throwable) {
             // Non-fatal
         }
+
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        try {
+            registerReceiver(
+                becomingNoisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            )
+            noisyReceiverRegistered = true
+        } catch (_: Throwable) {
+            // Non-fatal
+        }
+    }
+
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build()
+                    .also { audioFocusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+        } catch (_: Throwable) {
+            // Ignore on restricted OEM builds
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        } catch (_: Throwable) {
+            // Ignore
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -160,8 +254,10 @@ class MediaPlaybackService : Service() {
             ACTION_PREV -> sendLocalCommand("""{"action":"prev"}""")
             ACTION_TOGGLE -> sendLocalCommand("""{"action":"toggle"}""")
             ACTION_NEXT -> sendLocalCommand("""{"action":"next"}""")
+            ACTION_LIKE -> sendLocalCommand("""{"action":"toggle_like"}""")
             ACTION_STOP -> {
                 sendLocalCommand("""{"action":"pause"}""")
+                abandonAudioFocus()
                 releaseWakeLock()
                 stopSelf()
                 return START_NOT_STICKY
@@ -186,6 +282,15 @@ class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         activeInstance = null
+        if (noisyReceiverRegistered) {
+            try {
+                unregisterReceiver(becomingNoisyReceiver)
+            } catch (_: Throwable) {
+                // Ignore
+            }
+            noisyReceiverRegistered = false
+        }
+        abandonAudioFocus()
         releaseWakeLock()
         try {
             mediaSession.isActive = false
@@ -231,7 +336,12 @@ class MediaPlaybackService : Service() {
     private fun applyState(data: PlaybackData, forceForegroundStart: Boolean = false) {
         currentData = data
 
-        if (data.isPlaying) acquireWakeLock() else releaseWakeLock()
+        if (data.isPlaying) {
+            acquireWakeLock()
+            requestAudioFocus()
+        } else {
+            releaseWakeLock()
+        }
 
         val stateCode = if (data.isPlaying) {
             PlaybackStateCompat.STATE_PLAYING
@@ -347,11 +457,11 @@ class MediaPlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val smallIcon = android.R.drawable.ic_media_play
+        val smallIcon = R.drawable.ic_notif_glassflow
         val playPauseIcon = if (data.isPlaying) {
-            android.R.drawable.ic_media_pause
+            R.drawable.ic_notif_pause
         } else {
-            android.R.drawable.ic_media_play
+            R.drawable.ic_notif_play
         }
         val playPauseLabel = if (data.isPlaying) "Pause" else "Play"
 
@@ -366,7 +476,7 @@ class MediaPlaybackService : Service() {
             .setOnlyAlertOnce(true)
             .setOngoing(data.isPlaying)
             .addAction(
-                android.R.drawable.ic_media_previous,
+                R.drawable.ic_notif_prev,
                 "Previous",
                 serviceActionIntent(ACTION_PREV, 1)
             )
@@ -376,9 +486,14 @@ class MediaPlaybackService : Service() {
                 serviceActionIntent(ACTION_TOGGLE, 2)
             )
             .addAction(
-                android.R.drawable.ic_media_next,
+                R.drawable.ic_notif_next,
                 "Next",
                 serviceActionIntent(ACTION_NEXT, 3)
+            )
+            .addAction(
+                R.drawable.ic_notif_like,
+                "Like",
+                serviceActionIntent(ACTION_LIKE, 4)
             )
             .setStyle(
                 MediaStyle()

@@ -43,6 +43,7 @@ def patch_manifest(manifest_path: Path, include_local_network: bool = True) -> N
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.NEARBY_WIFI_DEVICES",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
     ]
     if include_local_network:
         perms.append("android.permission.ACCESS_LOCAL_NETWORK")
@@ -97,7 +98,99 @@ def patch_manifest(manifest_path: Path, include_local_network: bool = True) -> N
         svc.set(a("exported"), "false")
         svc.set(a("foregroundServiceType"), "mediaPlayback")
 
+    # Register FileProvider for secure in-app APK self-update installs
+    existing_providers = {
+        el.get(a("name")) for el in app_el.findall("provider")
+    }
+    if "androidx.core.content.FileProvider" not in existing_providers:
+        prov = ET.SubElement(app_el, "provider")
+        prov.set(a("name"), "androidx.core.content.FileProvider")
+        prov.set(a("authorities"), "${applicationId}.fileprovider")
+        prov.set(a("exported"), "false")
+        prov.set(a("grantUriPermissions"), "true")
+        meta = ET.SubElement(prov, "meta-data")
+        meta.set(a("name"), "android.support.FILE_PROVIDER_PATHS")
+        meta.set(a("resource"), "@xml/file_paths")
+
     tree.write(manifest_path, encoding="utf-8", xml_declaration=True)
+
+
+def write_file_paths_xml(android_dir: Path) -> None:
+    xml_dir = android_dir / "app/src/main/res/xml"
+    xml_dir.mkdir(parents=True, exist_ok=True)
+    content = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        "<paths>\n"
+        '    <files-path name="updates" path="updates/" />\n'
+        '    <cache-path name="updates_cache" path="updates/" />\n'
+        "</paths>\n"
+    )
+    (xml_dir / "file_paths.xml").write_text(content, encoding="utf-8")
+
+
+def write_notification_vectors(drawable_dir: Path) -> None:
+    drawable_dir.mkdir(parents=True, exist_ok=True)
+    vectors = {
+        "ic_notif_glassflow.xml": """<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:pathData="M5.2,3h4.1c1.2,0 2.2,1 2.2,2.2v4.1c0,1.2 -1,2.2 -2.2,2.2H5.2C4,11.5 3,10.5 3,9.3V5.2C3,4 4,3 5.2,3z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.88" android:pathData="M16.75,3A4.25,4.25 0 1,1 16.74,3z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M14.7,12.5h4.1c1.2,0 2.2,1 2.2,2.2v4.1c0,1.2 -1,2.2 -2.2,2.2h-4.1c-1.2,0 -2.2,-1 -2.2,-2.2v-4.1c0,-1.2 1,-2.2 2.2,-2.2z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.38" android:pathData="M7.25,12.5A4.25,4.25 0 1,1 7.24,12.5z" />
+</vector>
+""",
+        "ic_notif_prev.xml": """<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:pathData="M6,6h2v12H6V6zM9.5,12l8.5,6V6l-8.5,6z" />
+</vector>
+""",
+        "ic_notif_play.xml": """<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:pathData="M8,5.5v13l11,-6.5L8,5.5z" />
+</vector>
+""",
+        "ic_notif_pause.xml": """<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:pathData="M6.5,5h4v14h-4V5zM13.5,5h4v14h-4V5z" />
+</vector>
+""",
+        "ic_notif_next.xml": """<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:pathData="M16,6h2v12h-2V6zM6,18l8.5,-6L6,6v12z" />
+</vector>
+""",
+        "ic_notif_like.xml": """<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:pathData="M12,21.35l-1.45,-1.32C5.4,15.36 2,12.28 2,8.5 2,5.42 4.42,3 7.5,3c1.74,0 3.41,0.81 4.5,2.09C13.09,3.81 14.76,3 16.5,3 19.58,3 22,5.42 22,8.5c0,3.78 -3.4,6.86 -8.55,11.54L12,21.35z" />
+</vector>
+""",
+    }
+    for fname, xml in vectors.items():
+        (drawable_dir / fname).write_text(xml, encoding="utf-8")
 
 
 def patch_settings_or_root_gradle(android_dir: Path) -> None:
@@ -215,10 +308,12 @@ def main() -> None:
     for fname in ("NewPipeBridge.kt", "MediaPlaybackService.kt", "MainActivity.kt"):
         shutil.copy2(repo_root / "platforms/android" / fname, pkg_dir / fname)
 
-    # Copy Fire TV / Android TV 320x180 banner
+    # Copy Fire TV / Android TV 320x180 banner & branded notification vectors + FileProvider paths
     drawable_dir = android_dir / "app/src/main/res/drawable"
     drawable_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(repo_root / "src-tauri/icons/tv_banner.png", drawable_dir / "tv_banner.png")
+    write_notification_vectors(drawable_dir)
+    write_file_paths_xml(android_dir)
 
     print(f"Applied Glass Flow Android + Fire TV overlay to {android_dir}")
 

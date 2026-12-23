@@ -139,14 +139,44 @@ fn pick_windows_asset(assets: &[Value]) -> Option<(String, String)> {
     best.map(|(_, n, u)| (n, u))
 }
 
+fn pick_android_asset(assets: &[Value]) -> Option<(String, String)> {
+    let mut best: Option<(u8, String, String)> = None;
+    for asset in assets {
+        let name = asset.get("name").and_then(Value::as_str).unwrap_or("");
+        let url = asset
+            .get("browser_download_url")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if name.is_empty() || url.is_empty() {
+            continue;
+        }
+        let lower = name.to_lowercase();
+        if !lower.ends_with(".apk") {
+            continue;
+        }
+        let mut score: u8 = 20;
+        if lower.contains("universal") {
+            score += 10;
+        }
+        if lower.contains("glass-flow") || lower.contains("glassflow") {
+            score += 5;
+        }
+        if best.as_ref().is_none_or(|b| score > b.0) {
+            best = Some((score, name.to_string(), url.to_string()));
+        }
+    }
+    best.map(|(_, n, u)| (n, u))
+}
+
 pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
     let repo = update_repo();
     let is_macos = cfg!(target_os = "macos");
     let is_windows = cfg!(target_os = "windows");
-    let supported = is_macos || is_windows;
+    let is_android = cfg!(target_os = "android");
+    let supported = is_macos || is_windows || is_android;
     let platform = std::env::consts::OS.to_string();
 
-    if !is_macos && !is_windows {
+    if !supported {
         return UpdateCheckResponse {
             supported: false,
             platform,
@@ -160,7 +190,7 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
             asset_name: None,
             download_url: None,
             html_url: None,
-            message: "Auto-update checks are enabled for macOS and Windows desktop builds."
+            message: "Auto-update checks are enabled for macOS, Windows, and Android builds."
                 .to_string(),
         };
     }
@@ -270,6 +300,8 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
     let asset = val.get("assets").and_then(Value::as_array).and_then(|a| {
         if is_windows {
             pick_windows_asset(a)
+        } else if is_android {
+            pick_android_asset(a)
         } else {
             pick_macos_asset(a)
         }
@@ -722,12 +754,73 @@ pub async fn install_desktop_update(
     Ok("Installing update and restarting Glass Flow...".to_string())
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "android")]
+pub async fn install_desktop_update(
+    client: &Client,
+    req: &UpdateInstallRequest,
+) -> Result<String, String> {
+    let lower_name = req.asset_name.to_lowercase();
+    let lower_url = req.download_url.to_lowercase();
+    if !lower_name.ends_with(".apk") && !lower_url.ends_with(".apk") {
+        return Err("Android update asset must be an .apk file.".to_string());
+    }
+
+    let data_dir_resp = client
+        .get("http://127.0.0.1:17429/data-dir")
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Android bridge: {e}"))?;
+    let data_dir_json: Value = data_dir_resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Android data-dir response: {e}"))?;
+    let base_dir = data_dir_json
+        .get("dir")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+
+    let updates_dir = base_dir.join("updates");
+    std::fs::create_dir_all(&updates_dir)
+        .map_err(|e| format!("Failed to create Android updates dir: {e}"))?;
+    let apk_path = updates_dir.join("glass-flow-update.apk");
+    download_release_asset(client, &req.download_url, &apk_path).await?;
+
+    let install_resp = client
+        .post("http://127.0.0.1:17429/install-apk")
+        .json(&serde_json::json!({ "path": apk_path.to_string_lossy() }))
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to launch Android installer: {e}"))?;
+
+    let status = install_resp.status();
+    let body: Value = install_resp.json().await.unwrap_or_else(|_| serde_json::json!({}));
+    if body.get("needsPermission").and_then(Value::as_bool) == Some(true) {
+        return Ok(
+            "Allow 'Install unknown apps' for Glass Flow, then tap Update again.".to_string(),
+        );
+    }
+    if !status.is_success() || body.get("ok").and_then(Value::as_bool) != Some(true) {
+        let err = body
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("Android rejected APK install intent");
+        return Err(err.to_string());
+    }
+
+    Ok("Opening Android installer...".to_string())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
 pub async fn install_desktop_update(
     _client: &Client,
     _req: &UpdateInstallRequest,
 ) -> Result<String, String> {
-    Err("Auto-update install is currently supported on macOS and Windows only.".to_string())
+    Err("Auto-update install is supported on macOS, Windows, and Android.".to_string())
 }
 
 #[cfg(test)]
@@ -751,6 +844,22 @@ mod tests {
         assert!(!is_allowed_download_url("https://github.com/evil/repo/releases/download/v1/bad.dmg"));
         assert!(!is_allowed_download_url("https://evil.example.com/update.dmg"));
         assert!(!is_allowed_download_url("http://objects.githubusercontent.com/some/asset.zip"));
+    }
+
+    #[test]
+    fn picks_android_universal_apk() {
+        let assets = vec![
+            serde_json::json!({ "name": "Glass-Flow-macOS.dmg", "browser_download_url": "https://example.com/mac.dmg" }),
+            serde_json::json!({ "name": "app-arm64.apk", "browser_download_url": "https://example.com/arm64.apk" }),
+            serde_json::json!({ "name": "glass-flow-android-firetv-universal.apk", "browser_download_url": "https://example.com/universal.apk" }),
+        ];
+        assert_eq!(
+            pick_android_asset(&assets),
+            Some((
+                "glass-flow-android-firetv-universal.apk".to_string(),
+                "https://example.com/universal.apk".to_string()
+            ))
+        );
     }
 
     #[test]

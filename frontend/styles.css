@@ -11456,8 +11456,29 @@ body.is-mobile:not(.is-tv).view-home .player-dock {
 }
 
 :root[data-theme="paper"] body.is-mobile:not(.is-tv).view-home .player-dock {
-  background: rgba(255, 255, 255, 0.88);
-  border-color: rgba(9, 9, 11, 0.1);
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(9, 9, 11, 0.12);
+  box-shadow: 0 12px 32px rgba(9, 9, 11, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-home .dock-title,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-home #btn-like,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-home #btn-next {
+  color: #09090d;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-home .dock-artist {
+  color: rgba(9, 9, 11, 0.68);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-home #btn-play {
+  background: #09090d;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(9, 9, 11, 0.22);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-home .scrubber-track {
+  background: rgba(9, 9, 11, 0.12);
 }
 
 body.is-mobile:not(.is-tv).view-home .dock-inner {
@@ -12139,7 +12160,91 @@ body.is-mobile:not(.is-tv) .lib-tabs-row .mono-inline-search {
 }
 
 /* Hide redundant in-page H1 when top header already shows the tab name cleanly */
+body.is-mobile:not(.is-tv) #page-library > .mono-page-header,
 body.is-mobile:not(.is-tv) #page-library > .am-page-header,
 body.is-mobile:not(.is-tv) #page-search > .am-page-header {
   display: none;
+}
+
+/* ---- Phase 5: Light Theme (Paper) Contrast, Compact 360px & Settings Polish ---- */
+:root[data-theme="paper"] body.is-mobile:not(.is-tv)::before {
+  background: linear-gradient(
+    180deg,
+    rgba(250, 250, 252, 0.92) 0%,
+    rgba(250, 250, 252, 0.56) 66%,
+    transparent 100%
+  );
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .search-pill {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(9, 9, 11, 0.12);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .mobile-brand-dot {
+  background: rgba(9, 9, 11, 0.08);
+  border-color: rgba(9, 9, 11, 0.14);
+  color: #09090d;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .is-portaled-popover,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) #queue-drawer {
+  background: rgba(250, 250, 252, 0.97) !important;
+  border-color: rgba(9, 9, 11, 0.12) !important;
+  box-shadow: 0 -10px 36px rgba(9, 9, 11, 0.18) !important;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .is-portaled-popover::before,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) #queue-drawer::before {
+  background: rgba(9, 9, 11, 0.24) !important;
+}
+
+body.is-mobile:not(.is-tv) #page-settings .settings-subtabs,
+body.is-mobile:not(.is-tv) #page-settings .mono-subtabs {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+body.is-mobile:not(.is-tv) #page-settings .settings-subtabs::-webkit-scrollbar,
+body.is-mobile:not(.is-tv) #page-settings .mono-subtabs::-webkit-scrollbar {
+  display: none;
+}
+
+body.is-mobile:not(.is-tv) #page-settings .mono-subtab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 38px;
+}
+
+body.is-mobile:not(.is-tv) #page-settings .settings-row {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@media (max-width: 375px) {
+  body.is-mobile:not(.is-tv) {
+    --card-size: min(248px, 72vw, 33dvh);
+  }
+  body.is-mobile:not(.is-tv).view-home .dock-inner {
+    padding: 0 6px 0 8px;
+    gap: 4px;
+  }
+  body.is-mobile:not(.is-tv).view-home #btn-like {
+    width: 36px;
+    height: 36px;
+  }
+  body.is-mobile:not(.is-tv).view-home #btn-play {
+    width: 40px;
+    height: 40px;
+  }
+  body.is-mobile:not(.is-tv).view-home #btn-next {
+    width: 38px;
+    height: 38px;
+  }
+  body.is-mobile:not(.is-tv) .mobile-tab-btn {
+    font-size: 10.5px;
+  }
 }

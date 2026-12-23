@@ -157,6 +157,8 @@ jobs:
     name: Android & Fire TV Stick (Universal APK)
     if: (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android') && !endsWith(github.ref_name, '-win')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -264,3 +266,9 @@ jobs:
         with:
           name: glass-flow-android-firetv-apk
           path: dist/glass-flow-android-firetv-universal.apk
+
+      - name: Publish GitHub Release asset (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/glass-flow-android-firetv-universal.apk

@@ -3682,6 +3682,13 @@ function handleIncomingCommand(cmd) {
     case "prev":
       playPrev();
       break;
+    case "toggle_like": {
+      const cur = getActiveTrack();
+      if (cur && dom.btnLike) {
+        dom.btnLike.click();
+      }
+      break;
+    }
     case "seek":
       if (typeof cmd.position === "number") {
         audio.seek(Math.max(0, cmd.position));
@@ -4840,7 +4847,42 @@ function handleBackAction() {
   return false;
 }
 
+function triggerHaptic(kind = "tick") {
+  if (
+    !document.body.classList.contains("is-mobile") ||
+    document.body.classList.contains("is-tv")
+  ) {
+    return;
+  }
+  if (typeof navigator.vibrate === "function") {
+    try {
+      navigator.vibrate(kind === "confirm" ? 16 : 8);
+    } catch {
+      // Ignore unsupported vibrate
+    }
+  }
+  fetch("/api/platform/haptic", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+window.__glassHaptic = triggerHaptic;
 window.__glassHandleBack = () => handleBackAction();
+
+document.addEventListener(
+  "click",
+  (e) => {
+    if (!document.body.classList.contains("is-mobile")) return;
+    const btn = e.target.closest?.("#btn-play, #btn-like, #btn-next, #btn-prev, #btn-stage-viz, #btn-stage-cd");
+    if (!btn) return;
+    const kind = btn.id === "btn-like" || btn.id === "btn-play" ? "confirm" : "tick";
+    triggerHaptic(kind);
+  },
+  { passive: true }
+);
 
 async function syncAndroidSafeInsets() {
   try {

@@ -1,6 +1,11 @@
 package com.jayant.glassflow
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -13,6 +18,7 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.stream.AudioStream
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -40,8 +46,15 @@ object NewPipeBridge {
     @Volatile
     private var safeBottomDp: Int = 0
 
+    @Volatile
+    private var hapticHandler: ((String) -> Unit)? = null
+
     fun initContext(ctx: Context) {
         appContext = ctx.applicationContext
+    }
+
+    fun setHapticHandler(handler: ((String) -> Unit)?) {
+        hapticHandler = handler
     }
 
     fun updateInsets(topDp: Int, bottomDp: Int) {
@@ -198,6 +211,74 @@ object NewPipeBridge {
                 "/data-dir" -> {
                     val dir = appContext?.filesDir?.absolutePath ?: ""
                     writeJson(sock, 200, JSONObject().put("dir", dir).toString())
+                }
+                "/haptic" -> {
+                    val kind = try {
+                        if (bodyStr.isNotBlank()) JSONObject(bodyStr).optString("kind", "tick") else "tick"
+                    } catch (_: Throwable) {
+                        "tick"
+                    }
+                    try {
+                        hapticHandler?.invoke(kind)
+                    } catch (_: Throwable) {
+                        // Ignore on unsupported devices
+                    }
+                    writeJson(sock, 200, """{"ok":true}""")
+                }
+                "/install-apk" -> {
+                    val ctx = appContext
+                    if (ctx == null) {
+                        writeJson(sock, 502, """{"ok":false,"error":"App context unavailable"}""")
+                        return
+                    }
+                    try {
+                        val payload = if (bodyStr.isNotBlank()) JSONObject(bodyStr) else JSONObject()
+                        val rawPath = payload.optString("path", "").trim()
+                        if (rawPath.isEmpty()) {
+                            writeJson(sock, 400, """{"ok":false,"error":"Missing APK path"}""")
+                            return
+                        }
+                        val target = File(rawPath).canonicalFile
+                        val allowedFiles = File(ctx.filesDir, "updates").canonicalFile
+                        val allowedCache = File(ctx.cacheDir, "updates").canonicalFile
+                        val insideAllowed = target.path.startsWith(allowedFiles.path + File.separator) ||
+                            target.path.startsWith(allowedCache.path + File.separator)
+                        if (!insideAllowed || !target.isFile || !target.name.endsWith(".apk", ignoreCase = true)) {
+                            writeJson(sock, 400, """{"ok":false,"error":"Invalid APK update path"}""")
+                            return
+                        }
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            !ctx.packageManager.canRequestPackageInstalls()
+                        ) {
+                            val permIntent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:${ctx.packageName}")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            ctx.startActivity(permIntent)
+                            writeJson(
+                                sock,
+                                200,
+                                """{"ok":false,"needsPermission":true,"error":"Grant install unknown apps permission"}"""
+                            )
+                            return
+                        }
+
+                        val authority = "${ctx.packageName}.fileprovider"
+                        val apkUri = FileProvider.getUriForFile(ctx, authority, target)
+                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(apkUri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        ctx.startActivity(installIntent)
+                        writeJson(sock, 200, """{"ok":true}""")
+                    } catch (t: Throwable) {
+                        val err = JSONObject()
+                            .put("ok", false)
+                            .put("error", t.message ?: t.javaClass.simpleName)
+                        writeJson(sock, 502, err.toString())
+                    }
                 }
                 "/media-state" -> {
                     try {

@@ -137,6 +137,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/connect/command", post(api_connect_command))
         .route("/api/connect/commands", get(api_connect_commands))
         .route("/api/platform/insets", get(api_platform_insets))
+        .route("/api/platform/haptic", post(api_platform_haptic))
         .route("/api/window/action", post(api_window_action))
         .route("/api/update/check", get(api_update_check))
         .route("/api/update/install", post(api_update_install))
@@ -1541,6 +1542,35 @@ async fn api_platform_insets(State(state): State<Arc<AppState>>) -> impl IntoRes
     #[cfg(not(target_os = "android"))]
     let _ = state;
     Json(json!({ "top": 0, "bottom": 0 }))
+}
+
+async fn api_platform_haptic(
+    State(state): State<Arc<AppState>>,
+    body: Option<Json<serde_json::Value>>,
+) -> impl IntoResponse {
+    #[cfg(target_os = "android")]
+    {
+        let kind = body
+            .as_ref()
+            .and_then(|Json(v)| v.get("kind"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("tick");
+        let safe_kind = match kind {
+            "confirm" | "tap" | "tick" => kind,
+            _ => "tick",
+        };
+        let _ = state
+            .connect
+            .lan_client()
+            .post("http://127.0.0.1:17429/haptic")
+            .json(&json!({ "kind": safe_kind }))
+            .timeout(Duration::from_millis(400))
+            .send()
+            .await;
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = (state, body);
+    Json(json!({ "ok": true }))
 }
 
 async fn api_connect_events(
