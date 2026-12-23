@@ -8,7 +8,7 @@
  *     live blurs, zero visible `860px/78px/24px` ↔ `760px/76px/9999px` dock snap), then clears
  *     1 → 0 (Phase 2).
  *  2. Strictly ONE `.np-hero-morph` cover (z-index 200) glides continuously above the frosted veil
- *     using center-preserving GPU `transform` with a subtle mid-flight depth push.
+ *     on a single uninterrupted GPU `transform` curve (zero mid-flight velocity drop or pause).
  *  3. Source and destination cover slots hide via `.is-hero-hidden`; destination paints for 1 rAF
  *     underneath before a 75ms linear release dissolve (zero alpha dip or empty-box flash).
  *  4. Rapid mid-flight reversals capture live morph coordinates + veil opacity so toggles never
@@ -289,17 +289,17 @@ export function runVeilViewTransition({
 
   const fadeInDuration = domAlreadyTarget
     ? 0
-    : Math.max(85, Math.round((toPlayer ? 175 : 165) * (1 - startVeilOpacity)));
+    : Math.max(85, Math.round((toPlayer ? 170 : 155) * (1 - startVeilOpacity)));
   const fadeOutDuration = domAlreadyTarget
-    ? Math.max(160, Math.round(300 * Math.max(0.35, startVeilOpacity)))
+    ? Math.max(160, Math.round(280 * Math.max(0.35, startVeilOpacity)))
     : toPlayer
-      ? 330
-      : 300;
+      ? 310
+      : 280;
   const flightDuration = domAlreadyTarget
-    ? Math.max(260, fadeOutDuration + 50)
+    ? Math.max(260, fadeOutDuration + 40)
     : toPlayer
-      ? 560
-      : 500;
+      ? 520
+      : 470;
 
   if (hasCover) {
     const baseW = Math.max(fromRect.width, toRect.width);
@@ -314,19 +314,11 @@ export function runVeilViewTransition({
     const toCx = toRect.left + toRect.width / 2;
     const toCy = toRect.top + toRect.height / 2;
 
-    const depthScale = toPlayer ? 1.036 : 1.028;
-    const midLiftY = toPlayer ? -8 : -5;
-    const midCx = fromCx + (toCx - fromCx) * 0.48;
-    const midCy = fromCy + (toCy - fromCy) * 0.48 + midLiftY;
-    const midSx = (fromSx + (toSx - fromSx) * 0.48) * depthScale;
-    const midSy = (fromSy + (toSy - fromSy) * 0.48) * depthScale;
-
     const fallbackRadius = toPlayer ? 26 : 16;
     const targetVisualRadius = resolveVisualRadius(currentDestEl(), fallbackRadius);
     const baseRadius = Math.max(14, Math.min(34, targetVisualRadius / Math.max(0.45, toSx)));
 
     const fromTransform = makeCenterTransform(fromCx, fromCy, fromSx, fromSy, baseW, baseH);
-    const midTransform = makeCenterTransform(midCx, midCy, midSx, midSy, baseW, baseH);
     const toTransform = makeCenterTransform(toCx, toCy, toSx, toSy, baseW, baseH);
 
     morph = document.createElement("div");
@@ -353,21 +345,15 @@ export function runVeilViewTransition({
 
     requestAnimationFrame(() => {
       if (finished || !morph) return;
+      // Single continuous curve (no midpoint keyframe) so velocity never drops to zero mid-flight.
       morphAnim = morph.animate(
         [
           {
             transform: fromTransform,
-            offset: 0,
-            easing: "cubic-bezier(0.32, 0, 0.24, 1)",
-          },
-          {
-            transform: midTransform,
-            offset: 0.44,
-            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+            easing: "cubic-bezier(0.28, 0.68, 0.2, 1)",
           },
           {
             transform: toTransform,
-            offset: 1,
           },
         ],
         {

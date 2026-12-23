@@ -701,17 +701,17 @@ function setView(view) {
       getDestEl: hasHero ? () => carousel.getActiveCardEl() : null,
       onSwap: () => {
         applyViewDom("player");
-        if (hasHero) carousel.prepareHeroEntrance();
-        wakeCoverNeighbors();
       },
       onRevealStart: () => {
-        if (hasHero) carousel.animateFan(1, 340);
+        if (hasHero) carousel.animateFan(1, 320);
       },
       onRevealDest: () => {
         if (hasHero) carousel.setHeroHidden(false);
       },
       onDone: () => {
         carousel.resetHeroState();
+        // Defer neighbor image decode until transition settles so peak swap never hitches.
+        wakeCoverNeighbors();
       },
     });
   } else {
