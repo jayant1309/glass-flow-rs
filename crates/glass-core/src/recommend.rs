@@ -4,7 +4,7 @@ use crate::spotify::SpotifyService;
 use crate::types::{
     ArtistDetail, ArtistSummary, BecauseYouListenedShelf, ExploreAlbum, ExploreResponse,
     PersonalizedHomeResponse, PlaylistDetail, RecommendHomeRequest, SmartRadioRequest,
-    TasteArtistSeed, Track, UnifiedSearchResponse,
+    TasteArtistSeed, TasteTrackSeed, Track, UnifiedSearchResponse,
 };
 use crate::youtube::{parse_duration_text, validate_video_id, YouTubeService};
 use futures_util::future::join_all;
@@ -416,6 +416,55 @@ fn parse_deezer_artists(val: &Value) -> Vec<DeezerArtist> {
             Some(DeezerArtist { id, name, picture })
         })
         .collect()
+}
+
+fn normalize_title_only(title: &str) -> String {
+    let stripped = BRACKET_RE.replace_all(title, " ");
+    let no_feat = BARE_FEAT_RE.replace(&stripped, "");
+    let lower = no_feat.to_lowercase();
+    let cleaned = NON_ALNUM_RE.replace_all(&lower, " ");
+    MULTI_WS_RE.replace_all(&cleaned, " ").trim().to_string()
+}
+
+/// Cross-validates a Deezer artist graph against the user's known artists, seed song titles,
+/// and YouTube Music radio neighbors so namesake collisions (e.g. Kenyan "Karun" vs Indian
+/// indie "Karun") cannot poison Home Quick Picks or Daily Mixes.
+fn is_deezer_graph_consistent(
+    graph: &DeezerArtistGraph,
+    known_artists: &HashSet<String>,
+    ytm_neighbor_artists: &HashSet<String>,
+    seed_titles_by_artist: &HashMap<String, HashSet<String>>,
+    has_rich_ytm: bool,
+) -> bool {
+    if !has_rich_ytm {
+        return true;
+    }
+    let self_norm = normalize_artist(&graph.artist.name);
+
+    // 1. Direct seed song title match in Deezer top tracks confirms exact artist identity.
+    if let Some(titles) = seed_titles_by_artist.get(&self_norm) {
+        if graph
+            .top_tracks
+            .iter()
+            .any(|t| titles.contains(&normalize_title_only(&t.title)))
+        {
+            return true;
+        }
+    }
+
+    // 2. Otherwise require at least 1 overlapping neighbor/related artist (excluding self).
+    let has_neighbor_overlap = graph
+        .related
+        .iter()
+        .map(|a| normalize_artist(&a.name))
+        .chain(graph.radio_tracks.iter().map(|t| normalize_artist(&t.artist)))
+        .any(|norm| {
+            !norm.is_empty()
+                && norm != self_norm
+                && (known_artists.contains(&norm) || ytm_neighbor_artists.contains(&norm))
+        });
+
+    has_neighbor_overlap
 }
 
 fn hash_jitter(key: &str, seed: u64) -> f64 {
@@ -1761,26 +1810,26 @@ impl RecommendService {
         // If user already has local seeds, kick off graph fetches in parallel with Spotify Home!
         let has_local_seeds = !initial_artists.is_empty() || !req.track_seeds.is_empty();
 
-        // Pick up to 2 track seeds from distinct primary artists for wider mood coverage
-        let mut distinct_track_seeds = Vec::with_capacity(2);
+        // Pick up to 4 track seeds from distinct primary artists for strong multi-mood YTM coverage
+        let mut distinct_track_seeds = Vec::with_capacity(4);
         let mut seen_track_artists = HashSet::new();
         for ts in &req.track_seeds {
             let norm = normalize_artist(&ts.artist);
             if norm.is_empty() || seen_track_artists.insert(norm) {
                 distinct_track_seeds.push(ts);
-                if distinct_track_seeds.len() >= 2 {
+                if distinct_track_seeds.len() >= 4 {
                     break;
                 }
             }
         }
-        if distinct_track_seeds.len() < 2 {
+        if distinct_track_seeds.len() < 4 {
             for ts in &req.track_seeds {
                 if !distinct_track_seeds
                     .iter()
                     .any(|picked| picked.title == ts.title && picked.artist == ts.artist)
                 {
                     distinct_track_seeds.push(ts);
-                    if distinct_track_seeds.len() >= 2 {
+                    if distinct_track_seeds.len() >= 4 {
                         break;
                     }
                 }
@@ -1899,13 +1948,56 @@ impl RecommendService {
             .map(|a| normalize_artist(&a.name))
             .collect();
 
-        // Find highest-consensus related artists (recommended by multiple of the user's seed artists!)
+        // Build YTM neighbor set & seed titles to verify Deezer artist identities
+        let mut ytm_neighbor_artists: HashSet<String> = HashSet::new();
+        let mut total_ytm_tracks = 0usize;
+        for (_, ytm_tracks) in &local_ytm_tracks {
+            total_ytm_tracks += ytm_tracks.len();
+            for tr in ytm_tracks {
+                let norm = normalize_artist(&tr.artist);
+                if !norm.is_empty() {
+                    ytm_neighbor_artists.insert(norm);
+                }
+            }
+        }
+        let has_rich_ytm = total_ytm_tracks >= 10 && ytm_neighbor_artists.len() >= 2;
+        let mut seed_titles_by_artist: HashMap<String, HashSet<String>> = HashMap::new();
+        for ts in &req.track_seeds {
+            let a_norm = normalize_artist(&ts.artist);
+            let t_norm = normalize_title_only(&ts.title);
+            if !a_norm.is_empty() && !t_norm.is_empty() {
+                seed_titles_by_artist
+                    .entry(a_norm)
+                    .or_default()
+                    .insert(t_norm);
+            }
+        }
+
+        // Filter out colliding Deezer artist graphs (keeping weights strictly paired with graphs)
+        let mut verified_graphs: Vec<DeezerArtistGraph> = Vec::with_capacity(graphs.len());
+        let mut verified_weights: Vec<f64> = Vec::with_capacity(graphs.len());
+        for (idx, g) in graphs.into_iter().enumerate() {
+            if is_deezer_graph_consistent(
+                &g,
+                &known_artists,
+                &ytm_neighbor_artists,
+                &seed_titles_by_artist,
+                has_rich_ytm,
+            ) {
+                let w = effective_artists
+                    .get(idx)
+                    .map(|a| a.weight.clamp(0.5, 25.0))
+                    .unwrap_or(2.0);
+                verified_graphs.push(g);
+                verified_weights.push(w);
+            }
+        }
+        let graphs = verified_graphs;
+
+        // Find highest-consensus related artists (recommended by multiple verified seed artists!)
         let mut related_votes: HashMap<u64, (DeezerArtist, f64, usize, String)> = HashMap::new();
         for (idx, g) in graphs.iter().enumerate() {
-            let seed_w = effective_artists
-                .get(idx)
-                .map(|a| a.weight.clamp(0.5, 25.0))
-                .unwrap_or(2.0);
+            let seed_w = verified_weights.get(idx).copied().unwrap_or(2.0);
             for (rank_i, rel) in g.related.iter().enumerate() {
                 let norm = normalize_artist(&rel.name);
                 if disliked_artists.contains(&norm) || known_artists.contains(&norm) {
@@ -1948,11 +2040,8 @@ impl RecommendService {
         // 1. Build Main "Recommended For You" Feed (28 tracks)
         let mut all_entries: Vec<(Track, f64, bool)> = Vec::new();
         for (idx, g) in graphs.iter().enumerate() {
-            let seed_w = effective_artists
-                .get(idx)
-                .map(|a| a.weight.clamp(1.0, 20.0))
-                .unwrap_or(3.0);
-            let base = 12.0 + seed_w.ln_1p() * 5.0;
+            let seed_w = verified_weights.get(idx).copied().unwrap_or(3.0).clamp(1.0, 20.0);
+            let base = 11.5 + seed_w.ln_1p() * 4.5;
 
             for (pos, mut tr) in g.radio_tracks.iter().cloned().enumerate() {
                 let is_disc = !known_artists.contains(&normalize_artist(&tr.artist));
@@ -1969,18 +2058,19 @@ impl RecommendService {
         }
 
         for (tracks, rel_score) in &discovery_batches {
-            let base = 13.0 + rel_score.ln_1p() * 4.5;
+            let base = 11.5 + rel_score.ln_1p() * 4.0;
             for (pos, tr) in tracks.iter().cloned().enumerate() {
                 all_entries.push((tr, (base - pos as f64 * 0.5).max(3.0), true));
             }
         }
 
+        // YouTube Music radio captures indie/regional scenes far more accurately than Deezer alone
         for (seed_tr, ytm_tracks) in &local_ytm_tracks {
-            let base = 14.5 + seed_tr.weight.clamp(0.5, 15.0).ln_1p() * 4.0;
+            let base = 17.5 + seed_tr.weight.clamp(0.5, 15.0).ln_1p() * 4.0;
             for (pos, mut tr) in ytm_tracks.iter().cloned().enumerate() {
                 let is_disc = !known_artists.contains(&normalize_artist(&tr.artist));
                 tr.reason = Some(format!("Because you played {}", seed_tr.title));
-                all_entries.push((tr, (base - pos as f64 * 0.3).max(2.5), is_disc));
+                all_entries.push((tr, (base - pos as f64 * 0.3).max(3.0), is_disc));
             }
         }
 
@@ -2113,6 +2203,96 @@ impl RecommendService {
             }
         }
 
+        // Fill remaining Daily Mix slots from YTM seed radios so indie/regional users always get accurate mixes
+        let non_empty_ytm: Vec<&(TasteTrackSeed, Vec<Track>)> = local_ytm_tracks
+            .iter()
+            .filter(|(_, tracks)| !tracks.is_empty())
+            .collect();
+        if daily_mixes.len() < 2 && !non_empty_ytm.is_empty() {
+            let needed = 2 - daily_mixes.len();
+            let chunk_size = (non_empty_ytm.len() + needed - 1) / needed;
+            for (chunk_idx, chunk) in non_empty_ytm.chunks(chunk_size.max(1)).enumerate() {
+                if daily_mixes.len() >= 2 {
+                    break;
+                }
+                let mut mix_entries: Vec<(Track, f64, bool)> = Vec::new();
+                let mut seed_names: Vec<String> = Vec::new();
+                for (seed_tr, tracks) in chunk {
+                    let primary = ARTIST_SPLIT_RE
+                        .split(&seed_tr.artist)
+                        .next()
+                        .unwrap_or(&seed_tr.artist)
+                        .trim()
+                        .to_string();
+                    if !primary.is_empty()
+                        && !seed_names
+                            .iter()
+                            .any(|s| normalize_artist(s) == normalize_artist(&primary))
+                    {
+                        seed_names.push(primary);
+                    }
+                    for (pos, tr) in tracks.iter().cloned().enumerate() {
+                        let is_disc = !known_artists.contains(&normalize_artist(&tr.artist));
+                        mix_entries.push((tr, 17.0 - pos as f64 * 0.25, is_disc));
+                    }
+                }
+                let mix_tracks = rank_and_diversify(
+                    fuse_candidates(mix_entries),
+                    &RankConfig {
+                        recent_keys: recent_keys.clone(),
+                        disliked_keys: disliked_keys.clone(),
+                        disliked_artists: disliked_artists.clone(),
+                        known_artists: known_artists.clone(),
+                        max_per_artist: 2,
+                        max_seed_artist: 3,
+                        min_artist_gap: 2,
+                        discovery_ratio: 0.30,
+                        refresh_seed: req.refresh_seed.wrapping_add(11 + chunk_idx as u64),
+                        limit: 24,
+                        ..Default::default()
+                    },
+                );
+                if mix_tracks.len() >= 6 {
+                    let mut sub_artists = seed_names;
+                    for tr in &mix_tracks {
+                        if sub_artists.len() >= 3 {
+                            break;
+                        }
+                        let primary = ARTIST_SPLIT_RE
+                            .split(&tr.artist)
+                            .next()
+                            .unwrap_or(&tr.artist)
+                            .trim()
+                            .to_string();
+                        if !sub_artists
+                            .iter()
+                            .any(|s| normalize_artist(s) == normalize_artist(&primary))
+                        {
+                            sub_artists.push(primary);
+                        }
+                    }
+                    let mix_num = daily_mixes.len() + 1;
+                    let cover = mix_tracks
+                        .first()
+                        .map(|t| t.thumbnail.clone())
+                        .unwrap_or_default();
+                    daily_mixes.push(PlaylistDetail {
+                        id: format!("daily-mix-{mix_num}"),
+                        name: format!("Daily Mix {mix_num}"),
+                        subtitle: format!("{} and more", sub_artists.join(", ")),
+                        cover,
+                        track_count: mix_tracks.len(),
+                        url: String::new(),
+                        source: "daily-mix".to_string(),
+                        artist: None,
+                        artist_id: None,
+                        year: None,
+                        tracks: mix_tracks,
+                    });
+                }
+            }
+        }
+
         // Discover Weekly: strictly unplayed fresh discovery tracks (max 1 per artist)
         let discover_pool: Vec<ScoredCandidate> = fused_main
             .into_iter()
@@ -2185,6 +2365,50 @@ impl RecommendService {
                 Some(BecauseYouListenedShelf {
                     seed_artist: g.artist.name.clone(),
                     subtitle: format!("Artists & tracks connected to {}", g.artist.name),
+                    tracks: shelf_tracks,
+                })
+            } else {
+                None
+            }
+        } else if !non_empty_ytm.is_empty() {
+            let pick_idx = (req.refresh_seed as usize) % non_empty_ytm.len();
+            let (seed_tr, tracks) = non_empty_ytm[pick_idx];
+            let seed_primary = ARTIST_SPLIT_RE
+                .split(&seed_tr.artist)
+                .next()
+                .unwrap_or(&seed_tr.artist)
+                .trim()
+                .to_string();
+            let shelf_entries: Vec<(Track, f64, bool)> = tracks
+                .iter()
+                .enumerate()
+                .map(|(pos, tr)| {
+                    let mut c = tr.clone();
+                    c.reason = Some(format!("Similar to {seed_primary}"));
+                    let is_disc = normalize_artist(&c.artist) != normalize_artist(&seed_primary);
+                    (c, 16.0 - pos as f64 * 0.3, is_disc)
+                })
+                .collect();
+            let shelf_tracks = rank_and_diversify(
+                fuse_candidates(shelf_entries),
+                &RankConfig {
+                    recent_keys: recent_keys.clone(),
+                    disliked_keys: disliked_keys.clone(),
+                    disliked_artists: disliked_artists.clone(),
+                    seed_artist: Some(seed_primary.clone()),
+                    max_per_artist: 2,
+                    max_seed_artist: 2,
+                    min_artist_gap: 2,
+                    discovery_ratio: 0.5,
+                    refresh_seed: req.refresh_seed,
+                    limit: 12,
+                    ..Default::default()
+                },
+            );
+            if shelf_tracks.len() >= 4 {
+                Some(BecauseYouListenedShelf {
+                    seed_artist: seed_primary.clone(),
+                    subtitle: format!("Artists & tracks connected to {seed_primary}"),
                     tracks: shelf_tracks,
                 })
             } else {
@@ -2624,6 +2848,37 @@ mod tests {
         assert_eq!(ranked.len(), 3);
         assert_eq!(ranked[2].title, "Stale Hit");
         assert_eq!(ranked[0].title, "Night Vibe");
+    }
+
+    #[test]
+    fn rejects_colliding_deezer_artist_graph_without_ytm_or_title_overlap() {
+        let wrong_karun = DeezerArtistGraph {
+            artist: DeezerArtist { id: 4750006, name: "Karun".into(), picture: String::new() },
+            related: vec![
+                DeezerArtist { id: 1, name: "Ayra Starr".into(), picture: String::new() },
+                DeezerArtist { id: 2, name: "Tiwa Savage".into(), picture: String::new() },
+            ],
+            radio_tracks: vec![mk_track(None, "Magic", "Mannywellz", 200, "", "deezer")],
+            top_tracks: vec![mk_track(None, "Hit Me Up", "Karun", 190, "", "deezer")],
+        };
+        let real_lifafa = DeezerArtistGraph {
+            artist: DeezerArtist { id: 7062449, name: "Lifafa".into(), picture: String::new() },
+            related: vec![DeezerArtist { id: 3, name: "Peter Cat Recording Co.".into(), picture: String::new() }],
+            radio_tracks: vec![mk_track(None, "Wahin Ka Wahin", "Lifafa", 210, "", "deezer")],
+            top_tracks: vec![mk_track(None, "Laash", "Lifafa", 220, "", "deezer")],
+        };
+        let known: HashSet<String> = ["karun", "nanku", "lifafa"].iter().map(|s| s.to_string()).collect();
+        let ytm_neighbors: HashSet<String> = ["arpit bala", "sufr", "aditya rikhari", "peter cat recording co"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mut seed_titles: HashMap<String, HashSet<String>> = HashMap::new();
+        seed_titles.insert("karun".into(), ["mrignaini"].iter().map(|s| s.to_string()).collect());
+
+        assert!(!is_deezer_graph_consistent(&wrong_karun, &known, &ytm_neighbors, &seed_titles, true));
+        assert!(is_deezer_graph_consistent(&real_lifafa, &known, &ytm_neighbors, &seed_titles, true));
+        // Must still accept when YTM has no rich signal (cold start / offline fallback)
+        assert!(is_deezer_graph_consistent(&wrong_karun, &known, &ytm_neighbors, &seed_titles, false));
     }
 
     #[test]
