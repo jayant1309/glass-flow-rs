@@ -4080,35 +4080,44 @@ function bindUIEvents() {
 
   bindVerticalSwipe(dom.playerDock, {
     direction: "up",
-    threshold: 38,
+    threshold: 26,
     canStart: () => state.view === "home" && state.queue.length > 0,
     onTrigger: () => {
       monochromeShell ? monochromeShell.navigateTo("player") : setView("player");
     },
   });
 
-  bindVerticalSwipe(dom.stageSheetHandle, {
-    direction: "down",
-    threshold: 46,
-    canStart: () => state.view === "player",
-    applyDrag: (dy, reset) => {
-      if (!dom.stage) return;
-      if (reset) {
-        dom.stage.style.transition = "";
-        dom.stage.style.transform = "";
-      } else {
-        dom.stage.style.transition = "none";
-        dom.stage.style.transform = `translate3d(0, ${Math.max(0, dy).toFixed(0)}px, 0)`;
-      }
-    },
-    onTrigger: () => {
-      if (!monochromeShell?.goBackHistory?.()) setView("home");
-    },
-  });
+  const dismissNowPlayingDrag = (dy, reset) => {
+    if (!dom.stage) return;
+    if (reset) {
+      dom.stage.style.transition = "";
+      dom.stage.style.transform = "";
+    } else {
+      dom.stage.style.transition = "none";
+      dom.stage.style.transform = `translate3d(0, ${Math.max(0, dy).toFixed(0)}px, 0)`;
+    }
+  };
+  const dismissNowPlaying = () => {
+    if (!monochromeShell?.goBackHistory?.()) setView("home");
+  };
+
+  for (const el of [dom.stageSheetHandle, dom.carouselViewport, dom.playerDock]) {
+    bindVerticalSwipe(el, {
+      direction: "down",
+      threshold: 52,
+      canStart: (e) => {
+        if (state.view !== "player") return false;
+        if (el === dom.playerDock && e.target.closest?.(".scrubber, button, input")) return false;
+        return true;
+      },
+      applyDrag: dismissNowPlayingDrag,
+      onTrigger: dismissNowPlaying,
+    });
+  }
 
   bindVerticalSwipe(dom.queueDrawer, {
     direction: "down",
-    threshold: 58,
+    threshold: 42,
     canStart: () => {
       const list = dom.queueList;
       return state.queueOpen && (!list || list.scrollTop <= 2);
@@ -4133,7 +4142,7 @@ function bindUIEvents() {
   ]) {
     bindVerticalSwipe(el, {
       direction: "down",
-      threshold: 52,
+      threshold: 42,
       canStart: () => isOpenFn(),
       applyDrag: (dy, reset) => {
         if (!el) return;

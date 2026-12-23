@@ -31,6 +31,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object NewPipeBridge {
     private const val PORT = 17429
+    private const val EXTRACTOR_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private val started = AtomicBoolean(false)
     private val executor = Executors.newCachedThreadPool()
 
@@ -79,10 +81,7 @@ object NewPipeBridge {
                 else -> reqBuilder.get()
             }
 
-            reqBuilder.header(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            )
+            reqBuilder.header("User-Agent", EXTRACTOR_UA)
             for ((k, vals) in request.headers()) {
                 for (v in vals) {
                     reqBuilder.addHeader(k, v)
@@ -338,6 +337,9 @@ object NewPipeBridge {
             else -> chosen.format?.suffix?.uppercase() ?: "AAC"
         }
         val bitrate = chosen.averageBitrate.takeIf { it > 0 } ?: 128
+        val headers = JSONObject()
+            .put("User-Agent", EXTRACTOR_UA)
+            .put("Referer", "https://www.youtube.com/")
 
         return JSONObject()
             .put("ok", true)
@@ -347,6 +349,7 @@ object NewPipeBridge {
             .put("bitrateKbps", bitrate)
             .put("duration", extractor.length.coerceAtLeast(0))
             .put("title", extractor.name ?: "")
+            .put("httpHeaders", headers)
     }
 
     private fun pickStream(streams: List<AudioStream>, quality: String): AudioStream {

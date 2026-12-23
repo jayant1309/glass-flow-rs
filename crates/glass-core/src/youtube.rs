@@ -1308,8 +1308,15 @@ impl YouTubeService {
         }
 
         let info = if let Some(bridge_url) = external_extractor_url() {
-            // Android / Fire TV Stick standalone Kotlin NewPipeExtractor bridge
-            extract_stream_via_bridge(client, &bridge_url, video_id, q).await?
+            // Android / Fire TV Stick standalone Kotlin NewPipeExtractor bridge,
+            // with direct InnerTube fallback if NewPipeExtractor hits a YouTube change.
+            match extract_stream_via_bridge(client, &bridge_url, video_id, q).await {
+                Ok(stream) => stream,
+                Err(bridge_err) => match try_innertube_player(client, video_id, q).await {
+                    Some(stream) => stream,
+                    None => return Err(bridge_err),
+                },
+            }
         } else {
             // Circuit-breaker: skip InnerTube player probe for 10 min after a LOGIN_REQUIRED miss
             let skip_player = {

@@ -69,11 +69,9 @@ export class AudioEngine {
   _installGestureUnlock() {
     const unlock = () => {
       this.userUnlocked = true;
-      // On mobile, only attach WebAudio graph when the user enabled the visualizer (so
-      // background/remote playback without a tap is never silenced by a suspended AudioContext).
-      if (document.body.classList.contains("is-mobile") && !this.mobileAnalyserAllowed) {
-        return;
-      }
+      // Always keep direct <audio> playback on Android WebView so AudioContext suspension
+      // or CORS never silences playback.
+      if (document.body.classList.contains("is-mobile")) return;
       const ready = this.ensureAnalyser(true);
       if (ready && this.audioCtx && this.audioCtx.state === "running") {
         this._unlockCleanup?.();
@@ -89,9 +87,8 @@ export class AudioEngine {
   }
 
   enableMobileAnalyser() {
-    this.mobileAnalyserAllowed = true;
-    this.userUnlocked = true;
-    return this.ensureAnalyser(true);
+    // Keep direct <audio> on mobile WebView for reliable playback; visualizer uses smooth fallback motion.
+    return false;
   }
 
   _bindDeviceChangeRecovery() {
@@ -203,9 +200,9 @@ export class AudioEngine {
   }
 
   ensureAnalyser(force = false) {
-    // Keep direct <audio> playback on mobile unless the user explicitly enabled the visualizer,
-    // avoiding suspended AudioContext silencing during background or remote-triggered playback.
-    if (document.body.classList.contains("is-mobile") && !this.mobileAnalyserAllowed) return false;
+    // Always keep direct <audio> playback on Android WebView so AudioContext suspension
+    // never silences playback during backgrounding, visualizer toggles, or remote control.
+    if (document.body.classList.contains("is-mobile")) return false;
 
     if (this.sourceConnected) {
       if (this.audioCtx && this.audioCtx.state !== "running" && this.audioCtx.state !== "closed") {

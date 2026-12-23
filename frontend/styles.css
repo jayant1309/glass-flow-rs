@@ -11670,33 +11670,95 @@ body.is-mobile:not(.is-tv) .settings-card {
 
 /* ---- Phase 3: Fullscreen Now Playing Sheet, Visualizer & Unified Bottom Sheets ---- */
 body.is-mobile:not(.is-tv).view-player .stage {
-  animation: mobileSheetRise 340ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, opacity;
+  animation: mobileSheetRise 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes mobileSheetRise {
   from {
-    opacity: 0.4;
-    transform: translate3d(0, 48px, 0) scale(0.985);
+    opacity: 0.65;
+    transform: translate3d(0, 26px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
+}
+
+/* Native Android GPU Smoothness: keep light blur ONLY on the 2 small floating bars,
+   never stack 5+ live backdrop-filters across full-screen sheets/scrims/icons. */
+body.is-mobile:not(.is-tv) .mobile-bottom-nav,
+body.is-mobile:not(.is-tv).view-home .player-dock {
+  backdrop-filter: blur(12px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(140%) !important;
+}
+
+body.is-mobile:not(.is-tv) .mobile-icon-btn,
+body.is-mobile:not(.is-tv) .search-results,
+body.is-mobile:not(.is-tv).view-home.detail-tint-active .top-bar::before,
+body.is-mobile:not(.is-tv).view-player .lyrics-panel,
+body.is-mobile:not(.is-tv) .mobile-sheet-backdrop,
+body.is-mobile:not(.is-tv) .is-portaled-popover,
+body.is-mobile:not(.is-tv) #more-popover,
+body.is-mobile:not(.is-tv) #devices-popover,
+body.is-mobile:not(.is-tv) #volume-popover,
+body.is-mobile:not(.is-tv) #queue-drawer {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body.is-mobile:not(.is-tv) .mobile-icon-btn {
+  background: rgba(24, 24, 32, 0.86);
+}
+
+body.is-mobile:not(.is-tv) .mobile-sheet-backdrop {
+  background: rgba(0, 0, 0, 0.66);
+}
+
+body.is-mobile:not(.is-tv).view-player .lyrics-panel {
+  background: rgba(12, 12, 18, 0.86);
+}
+
+/* Static multi-radial aurora glow on mobile (zero per-frame blur/repaint cost while scrolling) */
+body.is-mobile:not(.is-tv) .aurora-blob {
+  animation: none !important;
+  will-change: auto;
+}
+
+/* Reliable touch gestures: prevent Android WebView scroll from stealing carousel & sheet swipes */
+body.is-mobile:not(.is-tv) .carousel-viewport {
+  touch-action: none !important;
+}
+
+body.is-mobile:not(.is-tv) .carousel-stage.is-dragging {
+  transition: none !important;
+}
+
+body.is-mobile:not(.is-tv).view-home #player-dock {
+  touch-action: none;
+}
+
+body.is-mobile:not(.is-tv).view-player #player-dock {
+  touch-action: pan-x;
+}
+
+body.is-mobile:not(.is-tv) #queue-drawer .queue-header,
+body.is-mobile:not(.is-tv) .is-portaled-popover::before {
+  touch-action: none;
 }
 
 body.is-mobile:not(.is-tv).view-player .stage-sheet-handle {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  height: calc(var(--safe-top) + 28px);
-  padding-top: calc(var(--safe-top) + 6px);
-  z-index: 90;
+  height: calc(var(--safe-top) + 46px);
+  padding-top: calc(var(--safe-top) + 8px);
+  z-index: 92;
   touch-action: none;
+  pointer-events: auto;
 }
 
 body.is-mobile:not(.is-tv).view-player .stage-sheet-handle span {
@@ -11910,8 +11972,8 @@ body.is-mobile:not(.is-tv) #volume-popover {
   border-radius: 28px !important;
   transform: none;
   background: rgba(16, 16, 22, 0.96) !important;
-  backdrop-filter: blur(30px) saturate(165%) !important;
-  -webkit-backdrop-filter: blur(30px) saturate(165%) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: 1px solid rgba(255, 255, 255, 0.16) !important;
   box-shadow: 0 -12px 48px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
   z-index: 140 !important;
@@ -11946,8 +12008,8 @@ body.is-mobile:not(.is-tv) #queue-drawer {
   max-height: 76dvh !important;
   border-radius: 28px !important;
   background: rgba(16, 16, 22, 0.96) !important;
-  backdrop-filter: blur(30px) saturate(165%) !important;
-  -webkit-backdrop-filter: blur(30px) saturate(165%) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: 1px solid rgba(255, 255, 255, 0.16) !important;
   z-index: 140 !important;
   transform: translate3d(0, 120%, 0);
@@ -12063,10 +12125,23 @@ body.is-mobile:not(.is-tv) #artist-discog-grid {
   gap: 12px !important;
 }
 
-body.is-mobile:not(.is-tv) .mono-album-card {
+body.is-mobile:not(.is-tv) .mono-album-grid > .mono-album-card {
   width: auto !important;
   min-width: 0;
   border-radius: 18px;
+}
+
+body.is-mobile:not(.is-tv) .am-cover-shelf > .mono-album-card,
+body.is-mobile:not(.is-tv) .am-cover-shelf > .playlist-card {
+  width: 148px !important;
+  flex-shrink: 0 !important;
+  border-radius: 16px;
+}
+
+body.is-mobile:not(.is-tv) .am-pick-card {
+  width: 224px !important;
+  flex-shrink: 0 !important;
+  border-radius: 20px;
 }
 
 body.is-mobile:not(.is-tv) #home-tab-hot-new .am-page-title-group {

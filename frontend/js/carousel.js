@@ -1053,6 +1053,7 @@ export class CoverFlowCarousel {
       // Capture clicked card BEFORE setPointerCapture redirects pointerup's e.target to viewportEl!
       this.pointerDownCard = e.target.closest?.(".cf-card") || null;
       this.dragStartX = e.clientX;
+      this.dragStartY = e.clientY;
       this.dragStartPos = this.position;
       this.lastDragX = e.clientX;
       this.lastDragTime = performance.now();
@@ -1072,6 +1073,23 @@ export class CoverFlowCarousel {
       const now = performance.now();
       const dt = Math.max(1, now - this.lastDragTime) / 1000;
       const dx = e.clientX - this.dragStartX;
+      const dy = e.clientY - (this.dragStartY || 0);
+      if (
+        document.body.classList.contains("is-mobile") &&
+        this.movedDistance < 12 &&
+        Math.abs(dy) > 16 &&
+        Math.abs(dy) > Math.abs(dx) * 1.4
+      ) {
+        // Yield vertical pull-down gesture to Now Playing sheet dismiss
+        this.isDragging = false;
+        this.stageEl.classList.remove("is-dragging");
+        try {
+          this.viewportEl.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        return;
+      }
       this.movedDistance = Math.max(this.movedDistance, Math.abs(dx));
 
       const dragScale = this.cachedCardWidth * 0.78;
