@@ -519,22 +519,33 @@ function collectTasteSeeds(nowMs) {
 
   positiveTracks.sort((a, b) => b.weight - a.weight);
 
-  // Pick trackSeeds from distinct primary artists first so YTM radio spans multiple vibes
-  const diverseTrackSeeds = [];
-  const seenSeedArtists = new Set();
+  // Pick best track for each top artistSeed first so YTM radio spans ALL of the user's top moods
+  // (prevents one big playlist from crowding out other favorite artists).
+  const bestByArtist = new Map();
   for (const pt of positiveTracks) {
     const ak = normArtist(pt.artist);
-    if (ak && !seenSeedArtists.has(ak)) {
-      seenSeedArtists.add(ak);
-      diverseTrackSeeds.push(pt);
-      if (diverseTrackSeeds.length >= 6) break;
+    if (ak && !bestByArtist.has(ak)) {
+      bestByArtist.set(ak, pt);
     }
   }
-  if (diverseTrackSeeds.length < 6) {
+  const diverseTrackSeeds = [];
+  const seenSeedArtists = new Set();
+  for (const aSeed of artistSeeds) {
+    const ak = normArtist(aSeed.name);
+    const match = ak ? bestByArtist.get(ak) : null;
+    if (match && !seenSeedArtists.has(ak)) {
+      seenSeedArtists.add(ak);
+      diverseTrackSeeds.push(match);
+      if (diverseTrackSeeds.length >= 8) break;
+    }
+  }
+  if (diverseTrackSeeds.length < 8) {
     for (const pt of positiveTracks) {
-      if (!diverseTrackSeeds.includes(pt)) {
+      const ak = normArtist(pt.artist);
+      if (ak && !seenSeedArtists.has(ak)) {
+        seenSeedArtists.add(ak);
         diverseTrackSeeds.push(pt);
-        if (diverseTrackSeeds.length >= 6) break;
+        if (diverseTrackSeeds.length >= 8) break;
       }
     }
   }
@@ -591,6 +602,10 @@ export function buildHomeTastePayload(savedPlaylists = [], refreshSeed = 0) {
   const nowMs = Date.now();
   const { artistSeeds, trackSeeds, dislikedKeys, dislikedArtists } = collectTasteSeeds(nowMs);
   const recentKeys = profile.recentPlays.slice(0, 40).map((r) => r.key);
+  const likedKeys = Object.values(profile.tracks)
+    .filter((t) => t && t.liked && t.key)
+    .slice(0, 260)
+    .map((t) => t.key);
   const dislikedArtistSet = new Set(dislikedArtists.map((a) => normArtist(a)));
   const boostArtists = collectSoftBoostArtists(nowMs, dislikedArtistSet);
   const cooldownKeys = Object.entries(profile.shownCooldown)
@@ -610,6 +625,7 @@ export function buildHomeTastePayload(savedPlaylists = [], refreshSeed = 0) {
     artistSeeds,
     trackSeeds,
     recentKeys,
+    likedKeys,
     cooldownKeys,
     boostArtists,
     discoveryRatio,

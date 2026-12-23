@@ -2150,26 +2150,45 @@ impl RecommendService {
         // If user already has local seeds, kick off graph fetches in parallel with Spotify Home!
         let has_local_seeds = !initial_artists.is_empty() || !req.track_seeds.is_empty();
 
-        // Pick up to 4 track seeds from distinct primary artists for strong multi-mood YTM coverage
-        let mut distinct_track_seeds = Vec::with_capacity(4);
+        // Pick up to 6 track seeds anchored by top artistSeeds order so multi-mood libraries stay balanced
+        let mut distinct_track_seeds = Vec::with_capacity(6);
         let mut seen_track_artists = HashSet::new();
-        for ts in &req.track_seeds {
-            let norm = normalize_artist(&ts.artist);
-            if norm.is_empty() || seen_track_artists.insert(norm) {
+        for a in initial_artists.iter().take(10) {
+            let a_norm = normalize_artist(&a.name);
+            if a_norm.is_empty() || seen_track_artists.contains(&a_norm) {
+                continue;
+            }
+            if let Some(ts) = req
+                .track_seeds
+                .iter()
+                .find(|t| normalize_artist(&t.artist) == a_norm)
+            {
+                seen_track_artists.insert(a_norm);
                 distinct_track_seeds.push(ts);
-                if distinct_track_seeds.len() >= 4 {
+                if distinct_track_seeds.len() >= 6 {
                     break;
                 }
             }
         }
-        if distinct_track_seeds.len() < 4 {
+        if distinct_track_seeds.len() < 6 {
+            for ts in &req.track_seeds {
+                let norm = normalize_artist(&ts.artist);
+                if norm.is_empty() || seen_track_artists.insert(norm) {
+                    distinct_track_seeds.push(ts);
+                    if distinct_track_seeds.len() >= 6 {
+                        break;
+                    }
+                }
+            }
+        }
+        if distinct_track_seeds.len() < 6 {
             for ts in &req.track_seeds {
                 if !distinct_track_seeds
                     .iter()
                     .any(|picked| picked.title == ts.title && picked.artist == ts.artist)
                 {
                     distinct_track_seeds.push(ts);
-                    if distinct_track_seeds.len() >= 4 {
+                    if distinct_track_seeds.len() >= 6 {
                         break;
                     }
                 }
@@ -2278,6 +2297,7 @@ impl RecommendService {
         }
 
         let recent_keys: HashSet<String> = req.recent_keys.iter().cloned().collect();
+        let liked_keys: HashSet<String> = req.liked_keys.iter().cloned().collect();
         let disliked_keys: HashSet<String> = req.disliked_keys.iter().cloned().collect();
         let disliked_artists: HashSet<String> = req
             .disliked_artists
@@ -2470,9 +2490,9 @@ impl RecommendService {
             }
         }
 
-        // 2. Build Taste-Clustered Daily Mixes (1..3) + Discover Weekly
+        // 2. Build Taste-Clustered Daily Mixes (up to 4) + Discover Weekly
         let mut daily_mixes = Vec::new();
-        let clusters = cluster_seed_artists(&graphs, 3);
+        let clusters = cluster_seed_artists(&graphs, 4);
         for (c_idx, member_indices) in clusters.iter().enumerate() {
             let mut mix_entries: Vec<(Track, f64, bool)> = Vec::new();
             let mut seed_names: Vec<String> = Vec::new();
@@ -2547,16 +2567,18 @@ impl RecommendService {
             }
         }
 
-        // Fill remaining Daily Mix slots from YTM seed radios so indie/regional users always get accurate mixes
+        // Fill remaining Daily Mix slots (up to 4 total) from YTM seed radios so multi-mood
+        // and indie/regional listeners each get distinct mixes across their top tastes.
         let non_empty_ytm: Vec<&(TasteTrackSeed, Vec<Track>)> = local_ytm_tracks
             .iter()
             .filter(|(_, tracks)| !tracks.is_empty())
             .collect();
-        if daily_mixes.len() < 2 && !non_empty_ytm.is_empty() {
-            let needed = 2 - daily_mixes.len();
+        let max_daily_mixes = 4usize;
+        if daily_mixes.len() < max_daily_mixes && !non_empty_ytm.is_empty() {
+            let needed = max_daily_mixes - daily_mixes.len();
             let chunk_size = (non_empty_ytm.len() + needed - 1) / needed;
             for (chunk_idx, chunk) in non_empty_ytm.chunks(chunk_size.max(1)).enumerate() {
-                if daily_mixes.len() >= 2 {
+                if daily_mixes.len() >= max_daily_mixes {
                     break;
                 }
                 let mut mix_entries: Vec<(Track, f64, bool)> = Vec::new();
@@ -2637,7 +2659,7 @@ impl RecommendService {
             }
         }
 
-        // Discover Weekly: strictly unplayed fresh discovery tracks (max 1 per artist)
+        // Discover Weekly: strictly unplayed AND unliked fresh discovery tracks (max 1 per artist)
         let discover_pool: Vec<ScoredCandidate> = fused_main
             .into_iter()
             .filter(|c| c.is_discovery)
@@ -2646,6 +2668,7 @@ impl RecommendService {
             discover_pool,
             &RankConfig {
                 recent_keys: recent_keys.clone(),
+                exclude_keys: liked_keys,
                 disliked_keys: disliked_keys.clone(),
                 disliked_artists: disliked_artists.clone(),
                 known_artists: known_artists.clone(),
@@ -3203,6 +3226,32 @@ mod tests {
         assert_eq!(ranked.len(), 3);
         assert_eq!(ranked[2].title, "Stale Hit");
         assert_eq!(ranked[0].title, "Night Vibe");
+    }
+
+    #[test]
+    fn excludes_liked_keys_from_discover_weekly_beyond_recent_window() {
+        let entries = vec![
+            (mk_track(None, "Aarzu", "Noor", 188, "", "ytmusic"), 20.0, true),
+            (mk_track(None, "Fresh Song 1", "New Artist 1", 200, "", "ytmusic"), 15.0, true),
+            (mk_track(None, "Fresh Song 2", "New Artist 2", 200, "", "ytmusic"), 14.0, true),
+        ];
+        let mut liked_keys = HashSet::new();
+        liked_keys.insert(normalize_track_key("Aarzu", "Noor"));
+
+        let ranked = rank_and_diversify(
+            fuse_candidates(entries),
+            &RankConfig {
+                exclude_keys: liked_keys,
+                max_per_artist: 1,
+                min_artist_gap: 1,
+                discovery_ratio: 1.0,
+                strict_unplayed: true,
+                limit: 10,
+                ..Default::default()
+            },
+        );
+        assert!(ranked.iter().all(|t| t.title != "Aarzu"));
+        assert_eq!(ranked.len(), 2);
     }
 
     #[test]
