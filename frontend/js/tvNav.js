@@ -138,6 +138,17 @@ export function detectPlatform() {
   document.body.classList.toggle("is-tv", isTv);
   document.body.classList.toggle("is-mobile", isMobile);
 
+  if (isWindowsDesktop) {
+    document.querySelectorAll(".sidebar-kbd, #search-kbd, .shortcut-row kbd").forEach((el) => {
+      if (el.textContent?.includes("⌘")) {
+        el.textContent = el.textContent.replace(/⌘/g, "Ctrl+");
+      }
+    });
+    document.querySelectorAll("[title*='⌘']").forEach((el) => {
+      el.setAttribute("title", el.getAttribute("title").replace(/⌘/g, "Ctrl+"));
+    });
+  }
+
   return { isMacDesktop, isWindowsDesktop, isAndroid, isTv, isMobile };
 }
 

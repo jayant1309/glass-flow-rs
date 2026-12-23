@@ -1593,6 +1593,9 @@ export function initMonochromeShell(ctx) {
   }
 
   function closeCommandPalette() {
+    if (ui.cmdInput && document.activeElement === ui.cmdInput) {
+      ui.cmdInput.blur();
+    }
     if (ui.cmdPalette) ui.cmdPalette.hidden = true;
   }
 

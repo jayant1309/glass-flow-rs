@@ -7,7 +7,7 @@
 }
 
 :root {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Inter", system-ui, sans-serif;
   --text-primary: rgba(255, 255, 255, 0.96);
   --text-secondary: rgba(255, 255, 255, 0.68);
   --text-muted: rgba(255, 255, 255, 0.44);
@@ -3943,7 +3943,7 @@ body.is-mobile .remote-banner {
 }
 
 :root[data-font="inter"] {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Inter", system-ui, sans-serif;
 }
 
 :root[data-font="rounded"] {
@@ -4496,6 +4496,14 @@ body.sidebar-collapsed .sidebar-foot-item {
   border-radius: 5px;
   border: 1px solid var(--mono-border-strong);
   color: var(--fg-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sidebar-foot-item .sidebar-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ==========================================================================
@@ -10630,4 +10638,31 @@ body.view-player.is-playing:not(.opt-cd-spin) .cf-card.is-active:not(.is-flippin
   body.view-home .player-dock {
     border-radius: 26px;
   }
+}
+
+/* Smooth sleek thin scrollbars on Windows WebView2 (matches macOS overlay style) */
+body.is-windows-desktop *::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+body.is-windows-desktop *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+body.is-windows-desktop *::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 9999px;
+}
+
+body.is-windows-desktop *::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.34);
+}
+
+:root[data-theme="paper"] body.is-windows-desktop *::-webkit-scrollbar-thumb {
+  background: rgba(9, 9, 11, 0.18);
+}
+
+:root[data-theme="paper"] body.is-windows-desktop *::-webkit-scrollbar-thumb:hover {
+  background: rgba(9, 9, 11, 0.32);
 }

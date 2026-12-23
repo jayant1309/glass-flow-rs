@@ -1,6 +1,24 @@
 {
   "bundle": {
+    "publisher": "Jayant",
+    "category": "Music",
+    "shortDescription": "Liquid Glass Music Player",
+    "longDescription": "Glass Flow is a desktop music player featuring Cover Flow, live synced lyrics, dynamic artwork tinting, and Glass Connect LAN remote control.",
     "targets": ["nsis", "msi"],
-    "externalBin": ["binaries/yt-dlp"]
+    "externalBin": ["binaries/yt-dlp"],
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "both",
+        "installerIcon": "icons/icon.ico",
+        "languages": ["English"],
+        "displayLanguageSelector": false,
+        "compression": "lzma"
+      }
+    }
   }
 }

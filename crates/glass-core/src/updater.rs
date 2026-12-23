@@ -111,12 +111,42 @@ fn pick_macos_asset(assets: &[Value]) -> Option<(String, String)> {
     best.map(|(_, n, u)| (n, u))
 }
 
+fn pick_windows_asset(assets: &[Value]) -> Option<(String, String)> {
+    let mut best: Option<(u8, String, String)> = None;
+    for asset in assets {
+        let name = asset.get("name").and_then(Value::as_str).unwrap_or("");
+        let url = asset
+            .get("browser_download_url")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if name.is_empty() || url.is_empty() {
+            continue;
+        }
+        let lower = name.to_lowercase();
+        let is_exe = lower.ends_with(".exe");
+        let is_msi = lower.ends_with(".msi");
+        if !is_exe && !is_msi {
+            continue;
+        }
+        let mut score: u8 = if is_exe { 20 } else { 15 };
+        if lower.contains("setup") {
+            score += 5;
+        }
+        if best.as_ref().is_none_or(|b| score > b.0) {
+            best = Some((score, name.to_string(), url.to_string()));
+        }
+    }
+    best.map(|(_, n, u)| (n, u))
+}
+
 pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
     let repo = update_repo();
-    let supported = cfg!(target_os = "macos");
+    let is_macos = cfg!(target_os = "macos");
+    let is_windows = cfg!(target_os = "windows");
+    let supported = is_macos;
     let platform = std::env::consts::OS.to_string();
 
-    if !supported {
+    if !is_macos && !is_windows {
         return UpdateCheckResponse {
             supported: false,
             platform,
@@ -130,7 +160,8 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
             asset_name: None,
             download_url: None,
             html_url: None,
-            message: "Auto-update is currently enabled for macOS only.".to_string(),
+            message: "Auto-update checks are enabled for macOS and Windows desktop builds."
+                .to_string(),
         };
     }
 
@@ -236,10 +267,13 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
         .and_then(Value::as_str)
         .map(ToString::to_string);
 
-    let asset = val
-        .get("assets")
-        .and_then(Value::as_array)
-        .and_then(|a| pick_macos_asset(a));
+    let asset = val.get("assets").and_then(Value::as_array).and_then(|a| {
+        if is_windows {
+            pick_windows_asset(a)
+        } else {
+            pick_macos_asset(a)
+        }
+    });
     let (asset_name, download_url) = match asset {
         Some((n, u)) => (Some(n), Some(u)),
         None => (None, None),
@@ -248,16 +282,20 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
     let newer = !latest_version.is_empty() && is_newer_version(CURRENT_VERSION, &latest_version);
     let message = if newer {
         if download_url.is_some() {
-            format!("Update v{latest_version} is ready to install.")
+            if is_windows {
+                format!("Update v{latest_version} is available — download the new Windows Setup installer.")
+            } else {
+                format!("Update v{latest_version} is ready to install.")
+            }
         } else {
-            format!("Version v{latest_version} is out (no macOS installer asset attached).")
+            format!("Version v{latest_version} is out (no {platform} installer asset attached).")
         }
     } else {
         format!("Glass Flow is up to date (v{CURRENT_VERSION}).")
     };
 
     UpdateCheckResponse {
-        supported: true,
+        supported,
         platform,
         repo,
         current_version: CURRENT_VERSION.to_string(),
@@ -523,5 +561,21 @@ mod tests {
         assert!(!is_allowed_download_url("https://github.com/evil/repo/releases/download/v1/bad.dmg"));
         assert!(!is_allowed_download_url("https://evil.example.com/update.dmg"));
         assert!(!is_allowed_download_url("http://objects.githubusercontent.com/some/asset.zip"));
+    }
+
+    #[test]
+    fn picks_windows_setup_installer_over_msi() {
+        let assets = vec![
+            serde_json::json!({ "name": "Glass-Flow-macOS.dmg", "browser_download_url": "https://example.com/mac.dmg" }),
+            serde_json::json!({ "name": "Glass-Flow-Windows-x64.msi", "browser_download_url": "https://example.com/win.msi" }),
+            serde_json::json!({ "name": "Glass-Flow-Windows-x64-Setup.exe", "browser_download_url": "https://example.com/setup.exe" }),
+        ];
+        assert_eq!(
+            pick_windows_asset(&assets),
+            Some((
+                "Glass-Flow-Windows-x64-Setup.exe".to_string(),
+                "https://example.com/setup.exe".to_string()
+            ))
+        );
     }
 }

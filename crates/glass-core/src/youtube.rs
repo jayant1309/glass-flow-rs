@@ -1947,8 +1947,12 @@ fn parse_extracted_json(info: &Value, video_id: &str, quality: &str) -> Result<S
 
 async fn extract_stream_via_yt_dlp(video_id: &str, quality: &str) -> Result<StreamInfo, String> {
     let bin = find_yt_dlp_binary().ok_or_else(|| {
-        "yt-dlp fallback binary not found. Install yt-dlp (brew install yt-dlp) or set YT_DLP_PATH."
-            .to_string()
+        if cfg!(target_os = "windows") {
+            "yt-dlp fallback binary not found. Install yt-dlp (winget install yt-dlp.yt-dlp) or set YT_DLP_PATH."
+        } else {
+            "yt-dlp fallback binary not found. Install yt-dlp (brew install yt-dlp) or set YT_DLP_PATH."
+        }
+        .to_string()
     })?;
 
     let mut cmd = Command::new(&bin);
