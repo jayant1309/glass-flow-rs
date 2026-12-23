@@ -195,7 +195,7 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
         };
     }
 
-    let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let api_url = format!("https://api.github.com/repos/{repo}/releases?per_page=15");
     let resp = match client
         .get(&api_url)
         .header("User-Agent", format!("GlassFlow/{CURRENT_VERSION}"))
@@ -260,7 +260,7 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
         };
     }
 
-    let val: Value = match resp.json().await {
+    let parsed: Value = match resp.json().await {
         Ok(v) => v,
         Err(e) => {
             return UpdateCheckResponse {
@@ -281,6 +281,36 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
         }
     };
 
+    let pick_for_platform = |rel: &Value| -> Option<(String, String)> {
+        let assets = rel.get("assets").and_then(Value::as_array)?;
+        if is_windows {
+            pick_windows_asset(assets)
+        } else if is_android {
+            pick_android_asset(assets)
+        } else {
+            pick_macos_asset(assets)
+        }
+    };
+
+    let val: Value = if let Some(list) = parsed.as_array() {
+        let published: Vec<&Value> = list
+            .iter()
+            .filter(|r| {
+                !r.get("draft").and_then(Value::as_bool).unwrap_or(false)
+                    && !r.get("prerelease").and_then(Value::as_bool).unwrap_or(false)
+            })
+            .collect();
+        published
+            .iter()
+            .copied()
+            .find(|r| pick_for_platform(r).is_some())
+            .or_else(|| published.first().copied())
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}))
+    } else {
+        parsed
+    };
+
     let tag = val.get("tag_name").and_then(Value::as_str).unwrap_or("");
     let latest_version = tag.trim().trim_start_matches(['v', 'V']).to_string();
     let release_name = val.get("name").and_then(Value::as_str).map(ToString::to_string);
@@ -297,15 +327,7 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
         .and_then(Value::as_str)
         .map(ToString::to_string);
 
-    let asset = val.get("assets").and_then(Value::as_array).and_then(|a| {
-        if is_windows {
-            pick_windows_asset(a)
-        } else if is_android {
-            pick_android_asset(a)
-        } else {
-            pick_macos_asset(a)
-        }
-    });
+    let asset = pick_for_platform(&val);
     let (asset_name, download_url) = match asset {
         Some((n, u)) => (Some(n), Some(u)),
         None => (None, None),

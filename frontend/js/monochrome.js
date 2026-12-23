@@ -2009,9 +2009,20 @@ export function initMonochromeShell(ctx) {
       if (!res.ok || !data.ok) {
         throw new Error(data.detail || "Update install failed");
       }
-      if (ui.updateStatusText) ui.updateStatusText.textContent = data.message || "Restarting...";
+      const msg = data.message || "Installing update & restarting...";
+      if (ui.updateStatusText) ui.updateStatusText.textContent = msg;
       hideUpdateBanner();
-      ctx.showToast("Installing update & restarting...");
+      ctx.showToast(msg);
+      if (msg.toLowerCase().includes("unknown apps")) {
+        if (ui.btnUpdateInstall) {
+          ui.btnUpdateInstall.disabled = false;
+          ui.btnUpdateInstall.textContent = "Install Update";
+        }
+        if (ui.btnUpdateBannerInstall) {
+          ui.btnUpdateBannerInstall.disabled = false;
+          ui.btnUpdateBannerInstall.textContent = "Update";
+        }
+      }
     } catch (err) {
       if (ui.updateStatusText) ui.updateStatusText.textContent = err.message || "Update failed";
       ctx.showToast(err.message || "Update failed");

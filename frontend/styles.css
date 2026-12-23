@@ -12031,6 +12031,25 @@ body.is-mobile:not(.is-tv) .quality-seg {
   font-size: 14px;
 }
 
+body.is-mobile:not(.is-tv) .update-banner {
+  top: calc(var(--safe-top) + 60px);
+  left: 12px;
+  right: 12px;
+  padding: 8px 10px 8px 16px;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(16, 16, 22, 0.96);
+}
+
+body.is-mobile:not(.is-tv) .update-banner-inner {
+  justify-content: space-between;
+}
+
+body.is-mobile:not(.is-tv) .update-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 body.is-mobile:not(.is-tv) .remote-banner {
   bottom: calc(var(--safe-bottom) + 150px);
 }
