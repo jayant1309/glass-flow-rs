@@ -14,6 +14,7 @@ import {
   applyThumbWithFallback,
   fetchDeezerAlbum,
   fetchExplore,
+  fetchSpotifyPlaylist,
   formatTime,
 } from "./api.js";
 import { clearDetailHeaderTint, closeDetailOverlay } from "./artworkAccent.js";
@@ -40,6 +41,7 @@ import {
   getFollowedArtists,
   getSavedAlbums,
   getSettings,
+  importCustomPlaylistWithTracks,
   importLibraryOrPlaylistText,
   removeTrackFromCustomPlaylist,
   renameCustomPlaylist,
@@ -138,6 +140,8 @@ export function initMonochromeShell(ctx) {
     libPlaylistsGrid: document.getElementById("lib-playlists-grid"),
     btnLibNewPlaylist: document.getElementById("btn-lib-new-playlist"),
     btnLibImportFile: document.getElementById("btn-lib-import-file"),
+    btnLibImportSpotify: document.getElementById("btn-lib-import-spotify"),
+    btnSpotifyModalImportLink: document.getElementById("btn-spotify-modal-import-link"),
     libSubtabs: Array.from(document.querySelectorAll("[data-lib-tab]")),
     libFilterInput: document.getElementById("lib-filter-input"),
     libTabContent: document.getElementById("lib-tab-content"),
@@ -1400,6 +1404,39 @@ export function initMonochromeShell(ctx) {
     return pl;
   }
 
+  async function promptImportSpotifyPlaylist() {
+    const raw = await openPromptModal({
+      title: "Import Spotify playlist",
+      message: "Paste any public Spotify playlist link, URI, or ID (no login needed).",
+      placeholder: "https://open.spotify.com/playlist/...",
+      confirmText: "Import",
+    });
+    if (!raw || !raw.trim()) return null;
+    ctx.showToast("Loading Spotify playlist...");
+    try {
+      const data = await fetchSpotifyPlaylist(raw.trim());
+      const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+      if (!tracks.length) {
+        ctx.showToast("No tracks found in that playlist (is it public?)");
+        return null;
+      }
+      const pl = importCustomPlaylistWithTracks(data.name || "Spotify Playlist", tracks, {
+        cover: data.cover || "",
+        subtitle: data.subtitle || "Imported from Spotify",
+        spotifyUrl: data.url || raw.trim(),
+        source: "spotify",
+      });
+      renderSidebarPlaylists();
+      if (activePage === "library") renderLibrary();
+      openCustomPlaylist(pl);
+      ctx.showToast(`Imported "${pl.name}" (${pl.tracks.length} song${pl.tracks.length === 1 ? "" : "s"})`);
+      return pl;
+    } catch (err) {
+      ctx.showToast(err?.message || "Could not import Spotify playlist");
+      return null;
+    }
+  }
+
   function openPlaylistPicker(track) {
     if (!track || !track.title || !ui.pickerModal) {
       ctx.showToast("Play or select a track first");
@@ -1479,6 +1516,7 @@ export function initMonochromeShell(ctx) {
       { group: "Playback", label: "Toggle Up Next Queue", hint: "Q", run: () => document.getElementById("btn-queue")?.click() },
       { group: "Playback", label: "Connect to a Wi-Fi Device", hint: "Glass Connect", run: () => document.getElementById("btn-devices")?.click() },
       { group: "Playback", label: "Create New Playlist", hint: "Library", run: () => promptNewPlaylist() },
+      { group: "Playback", label: "Import Public Spotify Playlist Link", hint: "Spotify", run: () => promptImportSpotifyPlaylist() },
 
       { group: "Sleep Timer", label: "Sleep Timer: 15 minutes", hint: "Timer", run: () => setSleepTimer("15") },
       { group: "Sleep Timer", label: "Sleep Timer: 30 minutes", hint: "Timer", run: () => setSleepTimer("30") },
@@ -1671,6 +1709,12 @@ export function initMonochromeShell(ctx) {
 
   ui.btnLibNewPlaylist?.addEventListener("click", promptNewPlaylist);
   ui.btnLibImportFile?.addEventListener("click", () => ui.fileImportInput?.click());
+  ui.btnLibImportSpotify?.addEventListener("click", promptImportSpotifyPlaylist);
+  ui.btnSpotifyModalImportLink?.addEventListener("click", () => {
+    const modal = document.getElementById("spotify-modal");
+    if (modal) modal.hidden = true;
+    promptImportSpotifyPlaylist();
+  });
   function setLibTab(tab) {
     activeLibTab = tab;
     ui.libSubtabs.forEach((b) => {

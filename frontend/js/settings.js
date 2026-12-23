@@ -210,6 +210,44 @@ export function createCustomPlaylist(name) {
   return pl;
 }
 
+export function importCustomPlaylistWithTracks(name, tracks = [], meta = {}) {
+  const clean = String(name || "").trim() || `Playlist #${customPlaylists.length + 1}`;
+  const seen = new Set();
+  const normalized = [];
+  for (const track of tracks || []) {
+    if (!track || !track.title) continue;
+    const artist = String(track.artist || "Unknown Artist").trim() || "Unknown Artist";
+    const key = `${track.title.toLowerCase()}|${artist.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push({
+      id: track.id || null,
+      spotifyId: track.spotifyId || null,
+      title: String(track.title).trim(),
+      artist,
+      duration: Math.round(Number(track.duration) || 0),
+      thumbnail: track.thumbnail || "",
+      thumbnailFallback: track.thumbnailFallback || track.thumbnail || "",
+      artHydrated: Boolean(track.thumbnail),
+      source: track.source || meta.source || "spotify",
+    });
+  }
+  const cover = meta.cover || normalized.find((t) => t.thumbnail)?.thumbnail || "";
+  const pl = {
+    id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: clean,
+    subtitle: meta.subtitle || "Imported from Spotify",
+    cover,
+    source: "local",
+    spotifyUrl: meta.spotifyUrl || "",
+    createdAt: Date.now(),
+    tracks: normalized,
+  };
+  customPlaylists.unshift(pl);
+  saveCustomPlaylists();
+  return pl;
+}
+
 export function renameCustomPlaylist(id, nextName) {
   const clean = String(nextName || "").trim();
   if (!clean) return null;

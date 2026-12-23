@@ -25,6 +25,7 @@ import {
   getSpotifyRedirectUri,
   getValidSpotifyToken,
   handleSpotifyCallback,
+  isLocalhostHostname,
   startSpotifyLogin,
 } from "./spotifyAuth.js";
 import {
@@ -191,6 +192,8 @@ const dom = {
   btnSpotifyDisconnect: document.getElementById("btn-spotify-disconnect"),
   spotifyOauthForm: document.getElementById("spotify-oauth-form"),
   spotifyRedirectUri: document.getElementById("spotify-redirect-uri"),
+  btnSpotifyCopyUri: document.getElementById("btn-spotify-copy-uri"),
+  spotifyLocalhostWarn: document.getElementById("spotify-localhost-warn"),
   spotifyClientIdInput: document.getElementById("spotify-client-id-input"),
 
   homeView: document.getElementById("home-view"),
@@ -2401,14 +2404,14 @@ function updateSpotifyConnectUI(profile) {
   if (profile && profile.name) {
     dom.btnSpotifyConnect?.classList.add("is-connected");
     if (dom.spotifyPillLabel) dom.spotifyPillLabel.textContent = profile.name;
-    dom.spotifyConnectedBox.hidden = false;
-    dom.spotifyConnectedName.textContent = profile.name;
-    dom.spotifyOauthForm.hidden = true;
+    if (dom.spotifyConnectedBox) dom.spotifyConnectedBox.hidden = false;
+    if (dom.spotifyConnectedName) dom.spotifyConnectedName.textContent = profile.name;
+    if (dom.spotifyOauthForm) dom.spotifyOauthForm.hidden = true;
   } else {
     dom.btnSpotifyConnect?.classList.remove("is-connected");
     if (dom.spotifyPillLabel) dom.spotifyPillLabel.textContent = "Connect Spotify";
-    dom.spotifyConnectedBox.hidden = true;
-    dom.spotifyOauthForm.hidden = false;
+    if (dom.spotifyConnectedBox) dom.spotifyConnectedBox.hidden = true;
+    if (dom.spotifyOauthForm) dom.spotifyOauthForm.hidden = false;
   }
 }
 
@@ -4129,10 +4132,28 @@ function bindUIEvents() {
   });
 
   // Spotify Connect PKCE Modal
-  dom.spotifyRedirectUri.textContent = getSpotifyRedirectUri();
+  const syncSpotifyModalMeta = () => {
+    if (dom.spotifyRedirectUri) {
+      dom.spotifyRedirectUri.textContent = getSpotifyRedirectUri();
+    }
+    if (dom.spotifyLocalhostWarn) {
+      dom.spotifyLocalhostWarn.hidden = !isLocalhostHostname();
+    }
+  };
+  syncSpotifyModalMeta();
   dom.spotifyClientIdInput.value = getSavedClientId();
 
+  dom.btnSpotifyCopyUri?.addEventListener("click", async () => {
+    const uri = getSpotifyRedirectUri();
+    try {
+      await navigator.clipboard.writeText(uri);
+      showToast(`Copied ${uri}`);
+    } catch {
+      showToast(`Redirect URI: ${uri}`);
+    }
+  });
   dom.btnSpotifyConnect?.addEventListener("click", () => {
+    syncSpotifyModalMeta();
     dom.spotifyModal.hidden = false;
   });
   dom.btnSpotifyModalClose.addEventListener("click", () => {
@@ -4712,6 +4733,12 @@ async function init() {
     openPlaylistDetailObject: (pl, opts) => openLocalPlaylistDetail(pl, opts),
     openPlaylistById: (urlOrId, opts) => openPlaylistDetail(urlOrId, opts),
     openSpotifyModal: () => {
+      if (dom.spotifyRedirectUri) {
+        dom.spotifyRedirectUri.textContent = getSpotifyRedirectUri();
+      }
+      if (dom.spotifyLocalhostWarn) {
+        dom.spotifyLocalhostWarn.hidden = !isLocalhostHostname();
+      }
       if (dom.spotifyModal) dom.spotifyModal.hidden = false;
     },
     upgradeArtwork: (tracks, containerEl) => upgradeTracksArtworkInDom(tracks, containerEl),

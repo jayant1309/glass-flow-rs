@@ -559,6 +559,13 @@
                 <div class="section-header">
                   <h2>My Playlists</h2>
                   <div class="section-actions">
+                    <button id="btn-lib-import-spotify" class="mono-btn-ghost" type="button" title="Import any public Spotify playlist by link">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                      </svg>
+                      <span>Import Spotify Link</span>
+                    </button>
                     <button id="btn-lib-import-file" class="mono-btn-ghost" type="button">
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -1507,9 +1514,19 @@
           </p>
           <ol class="modal-steps">
             <li>Open <strong>developer.spotify.com/dashboard</strong> and create a free app.</li>
-            <li>Add Redirect URI: <code id="spotify-redirect-uri">http://127.0.0.1:17420/</code></li>
+            <li>
+              Add exact Redirect URI (keep trailing <code>/</code>, use <code>127.0.0.1</code>, not <code>localhost</code>):
+              <span class="spotify-uri-row">
+                <code id="spotify-redirect-uri">http://127.0.0.1:17420/</code>
+                <button id="btn-spotify-copy-uri" class="spotify-uri-copy-btn" type="button">Copy</button>
+              </span>
+            </li>
+            <li>In Dev Mode, add your Spotify email under <strong>User Management</strong>.</li>
             <li>Paste your <strong>Client ID</strong> below and click Authorize.</li>
           </ol>
+          <p id="spotify-localhost-warn" class="spotify-localhost-warn" hidden>
+            Spotify rejects <code>localhost</code>. Open Glass Flow via <code>127.0.0.1</code> instead.
+          </p>
           <input
             id="spotify-client-id-input"
             class="modal-input"
@@ -1519,6 +1536,9 @@
             spellcheck="false"
           />
           <button type="submit" class="pd-btn-primary modal-submit-btn">Authorize with Spotify</button>
+          <button id="btn-spotify-modal-import-link" class="pd-btn-secondary liquid-glass spotify-modal-alt-btn" type="button">
+            <span class="glass-content">Or paste a public playlist link (no login)</span>
+          </button>
         </form>
       </div>
     </div>

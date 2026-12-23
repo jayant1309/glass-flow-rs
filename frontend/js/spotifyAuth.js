@@ -1,5 +1,6 @@
 const AUTH_STORAGE_KEY = "glass_spotify_auth_v1";
-const VERIFIER_KEY = "glass_spotify_pkce_verifier";
+const PKCE_STATE_KEY = "glass_spotify_pkce_state_v2";
+const PKCE_TTL_MS = 10 * 60 * 1000;
 const SCOPES = [
   "user-read-private",
   "playlist-read-private",
@@ -10,6 +11,10 @@ const SCOPES = [
 
 function getRedirectUri() {
   return `${window.location.origin}/`;
+}
+
+export function isLocalhostHostname() {
+  return window.location.hostname === "localhost";
 }
 
 function loadAuth() {
@@ -27,6 +32,55 @@ function saveAuth(data) {
   } catch {
     // Ignore
   }
+}
+
+function savePkceState(payload) {
+  try {
+    localStorage.setItem(PKCE_STATE_KEY, JSON.stringify(payload));
+  } catch {
+    // Fallback to sessionStorage if localStorage quota fails
+    try {
+      sessionStorage.setItem(PKCE_STATE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function loadAndClearPkceState() {
+  let raw = null;
+  try {
+    raw = localStorage.getItem(PKCE_STATE_KEY);
+    localStorage.removeItem(PKCE_STATE_KEY);
+  } catch {
+    // Ignore
+  }
+  if (!raw) {
+    try {
+      raw = sessionStorage.getItem(PKCE_STATE_KEY);
+      sessionStorage.removeItem(PKCE_STATE_KEY);
+    } catch {
+      // Ignore
+    }
+  }
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    if (parsed.ts && Date.now() - parsed.ts > PKCE_TTL_MS) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function cleanOauthParamsFromUrl(url) {
+  url.searchParams.delete("code");
+  url.searchParams.delete("state");
+  url.searchParams.delete("error");
+  url.searchParams.delete("error_description");
+  const qs = url.searchParams.toString();
+  window.history.replaceState({}, "", `${url.pathname}${qs ? `?${qs}` : ""}${url.hash || ""}`);
 }
 
 function randomString(len = 64) {
@@ -62,10 +116,26 @@ export function getSpotifyRedirectUri() {
 export async function startSpotifyLogin(clientId) {
   const cleanId = (clientId || "").trim();
   if (!cleanId) throw new Error("Please enter your Spotify Client ID.");
+  if (!/^[a-fA-F0-9]{20,40}$/.test(cleanId)) {
+    throw new Error("Invalid Spotify Client ID (expected the 32-character hex ID from your app dashboard).");
+  }
+  if (isLocalhostHostname()) {
+    throw new Error("Spotify blocks 'localhost'. Open Glass Flow on http://127.0.0.1:" + (window.location.port || "17420") + "/ instead.");
+  }
 
   const verifier = randomString(64);
+  const state = randomString(24);
   const challenge = await sha256Base64Url(verifier);
-  sessionStorage.setItem(VERIFIER_KEY, verifier);
+  const redirectUri = getRedirectUri();
+
+  // Persist PKCE verifier & state in localStorage so WKWebView/WebView2 redirects never lose them
+  savePkceState({
+    verifier,
+    state,
+    clientId: cleanId,
+    redirectUri,
+    ts: Date.now(),
+  });
 
   const auth = loadAuth();
   saveAuth({ ...auth, clientId: cleanId });
@@ -73,9 +143,10 @@ export async function startSpotifyLogin(clientId) {
   const params = new URLSearchParams({
     client_id: cleanId,
     response_type: "code",
-    redirect_uri: getRedirectUri(),
+    redirect_uri: redirectUri,
     code_challenge_method: "S256",
     code_challenge: challenge,
+    state,
     scope: SCOPES,
   });
 
@@ -85,26 +156,32 @@ export async function startSpotifyLogin(clientId) {
 export async function handleSpotifyCallback() {
   const url = new URL(window.location.href);
   const code = url.searchParams.get("code");
+  const returnedState = url.searchParams.get("state");
   const error = url.searchParams.get("error");
+  const errorDesc = url.searchParams.get("error_description");
 
   if (error) {
-    url.searchParams.delete("error");
-    window.history.replaceState({}, "", url.pathname);
-    return { ok: false, error };
+    loadAndClearPkceState();
+    cleanOauthParamsFromUrl(url);
+    return { ok: false, error: errorDesc ? `${error}: ${errorDesc}` : error };
   }
 
   if (!code) return { ok: false, handled: false };
 
-  const verifier = sessionStorage.getItem(VERIFIER_KEY);
+  const pkce = loadAndClearPkceState();
   const auth = loadAuth();
-  const clientId = auth.clientId;
+  const clientId = pkce?.clientId || auth.clientId;
+  const verifier = pkce?.verifier || "";
+  const redirectUri = pkce?.redirectUri || getRedirectUri();
 
-  url.searchParams.delete("code");
-  url.searchParams.delete("state");
-  window.history.replaceState({}, "", url.pathname);
+  // Preserve non-OAuth query params (e.g., ?desktop=macos / ?desktop=windows)
+  cleanOauthParamsFromUrl(url);
 
   if (!verifier || !clientId) {
-    return { ok: false, error: "Missing PKCE verifier" };
+    return { ok: false, error: "Login session expired — please click Authorize again." };
+  }
+  if (pkce?.state && returnedState && pkce.state !== returnedState) {
+    return { ok: false, error: "OAuth state mismatch — please try connecting again." };
   }
 
   try {
@@ -112,7 +189,7 @@ export async function handleSpotifyCallback() {
       client_id: clientId,
       grant_type: "authorization_code",
       code,
-      redirect_uri: getRedirectUri(),
+      redirect_uri: redirectUri,
       code_verifier: verifier,
     });
     const resp = await fetch("https://accounts.spotify.com/api/token", {
@@ -120,11 +197,11 @@ export async function handleSpotifyCallback() {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body,
     });
-    if (!resp.ok) {
-      return { ok: false, error: "Spotify token exchange failed" };
+    const tokenData = await resp.json().catch(() => ({}));
+    if (!resp.ok || !tokenData.access_token) {
+      const detail = tokenData.error_description || tokenData.error || `HTTP ${resp.status}`;
+      return { ok: false, error: `Token exchange failed (${detail})` };
     }
-    const tokenData = await resp.json();
-    sessionStorage.removeItem(VERIFIER_KEY);
     saveAuth({
       clientId,
       accessToken: tokenData.access_token,
@@ -132,8 +209,8 @@ export async function handleSpotifyCallback() {
       expiresAt: Date.now() + (tokenData.expires_in || 3600) * 1000 - 60_000,
     });
     return { ok: true, handled: true };
-  } catch {
-    return { ok: false, error: "Network error exchanging Spotify token" };
+  } catch (err) {
+    return { ok: false, error: err?.message || "Network error exchanging Spotify token" };
   }
 }
 
@@ -162,6 +239,7 @@ export async function getValidSpotifyToken() {
     });
     if (!resp.ok) return null;
     const tokenData = await resp.json();
+    if (!tokenData.access_token) return null;
     saveAuth({
       ...auth,
       accessToken: tokenData.access_token,
