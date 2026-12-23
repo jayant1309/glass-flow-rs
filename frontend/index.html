@@ -1826,6 +1826,15 @@
     <span id="toast-text" class="glass-content"></span>
   </div>
 
+  <!-- Dismissible Update Available Banner (macOS Auto-Updater) -->
+  <div id="update-banner" class="update-banner liquid-glass" role="status" aria-live="polite" hidden>
+    <div class="update-banner-inner glass-content">
+      <span id="update-banner-text" class="update-banner-text">Update available</span>
+      <button id="btn-update-banner-install" class="update-banner-btn" type="button">Update</button>
+      <button id="btn-update-banner-dismiss" class="update-banner-dismiss" type="button" aria-label="Dismiss update notification">×</button>
+    </div>
+  </div>
+
   <!-- Same-Origin Audio Element -->
   <audio id="audio-el" preload="metadata"></audio>
 

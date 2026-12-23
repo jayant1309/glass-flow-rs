@@ -10978,3 +10978,99 @@ body.is-windows-desktop *::-webkit-scrollbar-thumb:hover {
 :root[data-theme="paper"] body.is-windows-desktop *::-webkit-scrollbar-thumb:hover {
   background: rgba(9, 9, 11, 0.32);
 }
+
+/* Dismissible Liquid Glass Update Banner */
+.update-banner {
+  position: fixed;
+  top: 72px;
+  right: 20px;
+  z-index: 260;
+  border-radius: 9999px;
+  padding: 6px 8px 6px 16px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  animation: updateBannerIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.update-banner[hidden] {
+  display: none !important;
+}
+
+.update-banner-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.update-banner-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.update-banner-btn {
+  border: 0;
+  border-radius: 9999px;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  background: var(--accent, #ffffff);
+  color: #09090b;
+  transition: transform 140ms ease, opacity 140ms ease;
+}
+
+.update-banner-btn:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+}
+
+.update-banner-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+  transform: none;
+}
+
+.update-banner-dismiss {
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.update-banner-dismiss:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-primary);
+}
+
+:root[data-theme="paper"] .update-banner {
+  box-shadow: 0 12px 28px rgba(9, 9, 11, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+:root[data-theme="paper"] .update-banner-btn {
+  color: #ffffff;
+  background: var(--accent, #111118);
+}
+
+:root[data-theme="paper"] .update-banner-dismiss:hover {
+  background: rgba(9, 9, 11, 0.08);
+}
+
+@keyframes updateBannerIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}

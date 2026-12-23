@@ -196,6 +196,10 @@ export function initMonochromeShell(ctx) {
     updateStatusText: document.getElementById("update-status-text"),
     btnUpdateCheck: document.getElementById("btn-update-check"),
     btnUpdateInstall: document.getElementById("btn-update-install"),
+    updateBanner: document.getElementById("update-banner"),
+    updateBannerText: document.getElementById("update-banner-text"),
+    btnUpdateBannerInstall: document.getElementById("btn-update-banner-install"),
+    btnUpdateBannerDismiss: document.getElementById("btn-update-banner-dismiss"),
 
     settingsSpotifyStatus: document.getElementById("settings-spotify-status"),
     btnSettingsSpotify: document.getElementById("btn-settings-spotify"),
@@ -1751,45 +1755,22 @@ export function initMonochromeShell(ctx) {
   });
 
   // macOS Auto-Updater (GitHub Releases)
+  const DISMISSED_UPDATE_KEY = "glass_dismissed_update_ver";
   let pendingUpdate = null;
-  async function checkUpdates({ silent = false } = {}) {
-    if (!silent && ui.btnUpdateCheck) {
-      ui.btnUpdateCheck.disabled = true;
-      ui.btnUpdateCheck.textContent = "Checking...";
+
+  function showUpdateBanner(info) {
+    if (!ui.updateBanner || !info?.latestVersion) return;
+    if (ui.updateBannerText) {
+      ui.updateBannerText.textContent = `Glass Flow v${info.latestVersion} available`;
     }
-    try {
-      const res = await fetch("/api/update/check");
-      const info = await res.json();
-      if (ui.updateCurrentVersion && info.currentVersion) {
-        ui.updateCurrentVersion.textContent = `v${info.currentVersion}`;
-      }
-      if (ui.updateStatusText) {
-        ui.updateStatusText.textContent = info.message || "Checked for updates.";
-      }
-      if (info.updateAvailable && info.downloadUrl) {
-        pendingUpdate = info;
-        if (ui.btnUpdateInstall) ui.btnUpdateInstall.hidden = false;
-        ctx.showToast(`Glass Flow v${info.latestVersion} available — open Settings to install`);
-      } else {
-        pendingUpdate = null;
-        if (ui.btnUpdateInstall) ui.btnUpdateInstall.hidden = true;
-        if (!silent) ctx.showToast(info.message || "You're up to date");
-      }
-    } catch {
-      if (ui.updateStatusText) {
-        ui.updateStatusText.textContent = "Could not check for updates right now.";
-      }
-      if (!silent) ctx.showToast("Could not reach GitHub Releases");
-    } finally {
-      if (ui.btnUpdateCheck) {
-        ui.btnUpdateCheck.disabled = false;
-        ui.btnUpdateCheck.textContent = "Check for updates";
-      }
-    }
+    ui.updateBanner.hidden = false;
   }
 
-  ui.btnUpdateCheck?.addEventListener("click", () => checkUpdates({ silent: false }));
-  ui.btnUpdateInstall?.addEventListener("click", async () => {
+  function hideUpdateBanner() {
+    if (ui.updateBanner) ui.updateBanner.hidden = true;
+  }
+
+  async function installPendingUpdate() {
     if (!pendingUpdate?.downloadUrl) return;
     const ok = await openConfirmModal({
       title: `Install Glass Flow v${pendingUpdate.latestVersion}?`,
@@ -1800,6 +1781,10 @@ export function initMonochromeShell(ctx) {
     if (ui.btnUpdateInstall) {
       ui.btnUpdateInstall.disabled = true;
       ui.btnUpdateInstall.textContent = "Downloading...";
+    }
+    if (ui.btnUpdateBannerInstall) {
+      ui.btnUpdateBannerInstall.disabled = true;
+      ui.btnUpdateBannerInstall.textContent = "Downloading...";
     }
     if (ui.updateStatusText) {
       ui.updateStatusText.textContent = `Downloading v${pendingUpdate.latestVersion}...`;
@@ -1818,6 +1803,7 @@ export function initMonochromeShell(ctx) {
         throw new Error(data.detail || "Update install failed");
       }
       if (ui.updateStatusText) ui.updateStatusText.textContent = data.message || "Restarting...";
+      hideUpdateBanner();
       ctx.showToast("Installing update & restarting...");
     } catch (err) {
       if (ui.updateStatusText) ui.updateStatusText.textContent = err.message || "Update failed";
@@ -1826,6 +1812,62 @@ export function initMonochromeShell(ctx) {
         ui.btnUpdateInstall.disabled = false;
         ui.btnUpdateInstall.textContent = "Install & Restart";
       }
+      if (ui.btnUpdateBannerInstall) {
+        ui.btnUpdateBannerInstall.disabled = false;
+        ui.btnUpdateBannerInstall.textContent = "Update";
+      }
+    }
+  }
+
+  async function checkUpdates({ silent = false } = {}) {
+    if (!silent && ui.btnUpdateCheck) {
+      ui.btnUpdateCheck.disabled = true;
+      ui.btnUpdateCheck.textContent = "Checking...";
+    }
+    try {
+      const res = await fetch("/api/update/check");
+      const info = await res.json();
+      if (ui.updateCurrentVersion && info.currentVersion) {
+        ui.updateCurrentVersion.textContent = `v${info.currentVersion}`;
+      }
+      if (ui.updateStatusText) {
+        ui.updateStatusText.textContent = info.message || "Checked for updates.";
+      }
+      if (info.updateAvailable && info.downloadUrl) {
+        pendingUpdate = info;
+        if (ui.btnUpdateInstall) ui.btnUpdateInstall.hidden = false;
+        const dismissedVer = (() => {
+          try { return localStorage.getItem(DISMISSED_UPDATE_KEY) || ""; } catch { return ""; }
+        })();
+        if (!silent || dismissedVer !== info.latestVersion) {
+          showUpdateBanner(info);
+        }
+      } else {
+        pendingUpdate = null;
+        if (ui.btnUpdateInstall) ui.btnUpdateInstall.hidden = true;
+        hideUpdateBanner();
+        if (!silent) ctx.showToast(info.message || "You're up to date");
+      }
+    } catch {
+      if (ui.updateStatusText) {
+        ui.updateStatusText.textContent = "Could not check for updates right now.";
+      }
+      if (!silent) ctx.showToast("Could not reach GitHub Releases");
+    } finally {
+      if (ui.btnUpdateCheck) {
+        ui.btnUpdateCheck.disabled = false;
+        ui.btnUpdateCheck.textContent = "Check for updates";
+      }
+    }
+  }
+
+  ui.btnUpdateCheck?.addEventListener("click", () => checkUpdates({ silent: false }));
+  ui.btnUpdateInstall?.addEventListener("click", () => installPendingUpdate());
+  ui.btnUpdateBannerInstall?.addEventListener("click", () => installPendingUpdate());
+  ui.btnUpdateBannerDismiss?.addEventListener("click", () => {
+    hideUpdateBanner();
+    if (pendingUpdate?.latestVersion) {
+      try { localStorage.setItem(DISMISSED_UPDATE_KEY, pendingUpdate.latestVersion); } catch { /* ignore */ }
     }
   });
 
