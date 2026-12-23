@@ -38,22 +38,27 @@ jobs:
         run: npm ci || npm install
 
       - name: Build macOS bundle
-        run: npx tauri build --bundles app,dmg
+        run: npx tauri build --bundles app
 
-      - name: Bundle yt-dlp into macOS app & zip for auto-updater
+      - name: Bundle yt-dlp, deep-sign app, and package zip & dmg
         run: |
           APP=$(ls -d target/release/bundle/macos/*.app src-tauri/target/release/bundle/macos/*.app 2>/dev/null | head -n1)
-          if [ -n "$APP" ]; then
-            curl -L --fail -o "$APP/Contents/MacOS/yt-dlp" "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
-            chmod +x "$APP/Contents/MacOS/yt-dlp"
-            codesign --force --sign - "$APP/Contents/MacOS/yt-dlp"
-            codesign --force --deep --sign - "$APP"
-            codesign --verify --deep --strict "$APP"
-            mkdir -p dist-release
-            ditto -c -k --sequesterRsrc --keepParent "$APP" "dist-release/Glass-Flow-macOS-arm64.zip"
-            DMG=$(ls target/release/bundle/dmg/*.dmg src-tauri/target/release/bundle/dmg/*.dmg 2>/dev/null | head -n1 || true)
-            if [ -n "$DMG" ]; then cp "$DMG" "dist-release/Glass-Flow-macOS.dmg"; fi
+          if [ -z "$APP" ]; then
+            echo "ERROR: No .app bundle produced"
+            exit 1
           fi
+          curl -L --fail -o "$APP/Contents/MacOS/yt-dlp" "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+          chmod +x "$APP/Contents/MacOS/yt-dlp"
+          codesign --force --sign - "$APP/Contents/MacOS/yt-dlp"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          mkdir -p dist-release
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist-release/Glass-Flow-macOS-arm64.zip"
+          STAGE=$(mktemp -d)
+          cp -R "$APP" "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "Glass Flow" -srcfolder "$STAGE" -ov -format UDZO "dist-release/Glass-Flow-macOS.dmg"
+          rm -rf "$STAGE"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
