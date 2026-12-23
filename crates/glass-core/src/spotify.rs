@@ -389,12 +389,10 @@ impl SpotifyService {
         hydrate_count: usize,
     ) -> Result<PlaylistDetail, String> {
         if let Some(token) = access_token.filter(|t| !t.trim().is_empty()) {
-            let fields = "id,name,description,images,owner(display_name),tracks(total,items(track(id,name,duration_ms,artists(name),album(images))))";
             if let Ok(resp) = client
                 .get(format!("https://api.spotify.com/v1/playlists/{playlist_id}"))
-                .query(&[("fields", fields)])
                 .bearer_auth(token)
-                .timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(12))
                 .send()
                 .await
             {
@@ -405,48 +403,98 @@ impl SpotifyService {
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .to_string();
-                        let mut tracks = Vec::new();
-                        if let Some(items) = data.pointer("/tracks/items").and_then(Value::as_array) {
-                            for entry in items {
-                                if let Some(mut tr) = extract_webapi_track(entry.get("track")) {
-                                    if tr.thumbnail.is_empty() {
-                                        tr.thumbnail = cover.clone();
-                                        tr.thumbnail_fallback = cover.clone();
+                        let (mut tracks, mut next_url, root_total) =
+                            extract_playlist_tracks_from_root(&data, &cover);
+
+                        // Spotify 2026 API may omit embedded items on the root playlist object;
+                        // explicitly try /items if empty before following pagination or falling back.
+                        if tracks.is_empty() && next_url.is_none() {
+                            if let Ok(ir) = client
+                                .get(format!(
+                                    "https://api.spotify.com/v1/playlists/{playlist_id}/items"
+                                ))
+                                .query(&[("limit", "100")])
+                                .bearer_auth(token)
+                                .timeout(Duration::from_secs(10))
+                                .send()
+                                .await
+                            {
+                                if ir.status().is_success() {
+                                    if let Ok(ival) = ir.json::<Value>().await {
+                                        let (page_tracks, page_next, _) =
+                                            extract_playlist_items_page(&ival, &cover);
+                                        tracks.extend(page_tracks);
+                                        next_url = page_next;
                                     }
-                                    tracks.push(tr);
                                 }
                             }
                         }
-                        let total = data
-                            .pointer("/tracks/total")
-                            .and_then(Value::as_u64)
-                            .map(|n| n as usize)
-                            .unwrap_or(tracks.len());
-                        return Ok(PlaylistDetail {
-                            id: data
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .unwrap_or(playlist_id)
-                                .to_string(),
-                            name: {
-                                let n = clean_text(data.get("name").and_then(Value::as_str));
-                                if n.is_empty() { "Spotify Playlist".into() } else { n }
-                            },
-                            subtitle: {
-                                let s = clean_text(
-                                    data.pointer("/owner/display_name").and_then(Value::as_str),
-                                );
-                                if s.is_empty() { "Spotify".into() } else { s }
-                            },
-                            cover,
-                            track_count: total,
-                            url: format!("https://open.spotify.com/playlist/{playlist_id}"),
-                            source: "spotify-personal".to_string(),
-                            artist: None,
-                            artist_id: None,
-                            year: None,
-                            tracks,
-                        });
+
+                        // Follow pagination up to 500 tracks total (5 extra pages)
+                        let mut pages = 0usize;
+                        while let Some(url) = next_url.take() {
+                            if pages >= 5 || tracks.len() >= 500 {
+                                break;
+                            }
+                            if !url.starts_with("https://api.spotify.com/") {
+                                break;
+                            }
+                            pages += 1;
+                            let Ok(pr) = client
+                                .get(&url)
+                                .bearer_auth(token)
+                                .timeout(Duration::from_secs(10))
+                                .send()
+                                .await
+                            else {
+                                break;
+                            };
+                            if !pr.status().is_success() {
+                                break;
+                            }
+                            let Ok(pval) = pr.json::<Value>().await else {
+                                break;
+                            };
+                            let (page_tracks, page_next, _) =
+                                extract_playlist_items_page(&pval, &cover);
+                            if page_tracks.is_empty() {
+                                break;
+                            }
+                            tracks.extend(page_tracks);
+                            next_url = page_next;
+                        }
+                        tracks.truncate(500);
+
+                        // Never return an empty Web API playlist without trying the public embed scrape
+                        // (Spotify Dev Mode / 2026 API migration can redact playlist contents).
+                        if !tracks.is_empty() {
+                            let total = root_total.unwrap_or(tracks.len()).max(tracks.len());
+                            return Ok(PlaylistDetail {
+                                id: data
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(playlist_id)
+                                    .to_string(),
+                                name: {
+                                    let n = clean_text(data.get("name").and_then(Value::as_str));
+                                    if n.is_empty() { "Spotify Playlist".into() } else { n }
+                                },
+                                subtitle: {
+                                    let s = clean_text(
+                                        data.pointer("/owner/display_name").and_then(Value::as_str),
+                                    );
+                                    if s.is_empty() { "Spotify".into() } else { s }
+                                },
+                                cover,
+                                track_count: total,
+                                url: format!("https://open.spotify.com/playlist/{playlist_id}"),
+                                source: "spotify-personal".to_string(),
+                                artist: None,
+                                artist_id: None,
+                                year: None,
+                                tracks,
+                            });
+                        }
                     }
                 }
             }
@@ -504,42 +552,85 @@ impl SpotifyService {
         );
 
         let mut user_playlists = Vec::new();
+        let mut seen_pl_ids = HashSet::new();
         if let Ok(r) = pl_res {
             if r.status().is_success() {
                 if let Ok(val) = r.json::<Value>().await {
-                    if let Some(items) = val.get("items").and_then(Value::as_array) {
-                        for item in items {
-                            let Some(id) = item.get("id").and_then(Value::as_str) else {
-                                continue;
-                            };
-                            let cover = item
-                                .pointer("/images/0/url")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string();
-                            let name = {
-                                let n = clean_text(item.get("name").and_then(Value::as_str));
-                                if n.is_empty() { "Untitled Playlist".into() } else { n }
-                            };
-                            let sub = {
-                                let s = clean_text(
-                                    item.pointer("/owner/display_name").and_then(Value::as_str),
-                                );
-                                if s.is_empty() { "Your Playlist".into() } else { s }
-                            };
-                            let count = item
-                                .pointer("/tracks/total")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(0) as usize;
-                            user_playlists.push(PlaylistSummary {
-                                id: id.to_string(),
-                                name,
-                                subtitle: sub,
-                                cover,
-                                track_count: count,
-                                url: format!("https://open.spotify.com/playlist/{id}"),
-                                source: "spotify-personal".to_string(),
-                            });
+                    let parse_pl_page =
+                        |page: &Value,
+                         out: &mut Vec<PlaylistSummary>,
+                         seen: &mut HashSet<String>| {
+                            if let Some(items) = page.get("items").and_then(Value::as_array) {
+                                for item in items {
+                                    let Some(id) = item.get("id").and_then(Value::as_str) else {
+                                        continue;
+                                    };
+                                    if !seen.insert(id.to_string()) {
+                                        continue;
+                                    }
+                                    let cover = item
+                                        .pointer("/images/0/url")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string();
+                                    let name = {
+                                        let n = clean_text(item.get("name").and_then(Value::as_str));
+                                        if n.is_empty() { "Untitled Playlist".into() } else { n }
+                                    };
+                                    let sub = {
+                                        let s = clean_text(
+                                            item.pointer("/owner/display_name").and_then(Value::as_str),
+                                        );
+                                        if s.is_empty() { "Your Playlist".into() } else { s }
+                                    };
+                                    // Support both Spotify 2026 `/items/total` and legacy `/tracks/total`
+                                    let count = item
+                                        .pointer("/items/total")
+                                        .or_else(|| item.pointer("/tracks/total"))
+                                        .and_then(Value::as_u64)
+                                        .unwrap_or(0) as usize;
+                                    out.push(PlaylistSummary {
+                                        id: id.to_string(),
+                                        name,
+                                        subtitle: sub,
+                                        cover,
+                                        track_count: count,
+                                        url: format!("https://open.spotify.com/playlist/{id}"),
+                                        source: "spotify-personal".to_string(),
+                                    });
+                                }
+                            }
+                        };
+                    parse_pl_page(&val, &mut user_playlists, &mut seen_pl_ids);
+                    let mut next_pl_url = val
+                        .get("next")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string);
+                    let mut pl_pages = 0usize;
+                    while let Some(url) = next_pl_url.take() {
+                        if pl_pages >= 3 || user_playlists.len() >= 200 {
+                            break;
+                        }
+                        if !url.starts_with("https://api.spotify.com/") {
+                            break;
+                        }
+                        pl_pages += 1;
+                        if let Ok(pr) = client
+                            .get(&url)
+                            .bearer_auth(access_token)
+                            .timeout(Duration::from_secs(10))
+                            .send()
+                            .await
+                        {
+                            if pr.status().is_success() {
+                                if let Ok(pval) = pr.json::<Value>().await {
+                                    parse_pl_page(&pval, &mut user_playlists, &mut seen_pl_ids);
+                                    next_pl_url = pval
+                                        .get("next")
+                                        .and_then(Value::as_str)
+                                        .map(ToString::to_string);
+                                }
+                            }
                         }
                     }
                 }
@@ -571,27 +662,60 @@ impl SpotifyService {
         if let Ok(r) = saved_res {
             if r.status().is_success() {
                 if let Ok(val) = r.json::<Value>().await {
-                    if let Some(items) = val.get("items").and_then(Value::as_array) {
-                        for entry in items {
-                            if let Some(tr) = extract_webapi_track(entry.get("track")) {
-                                if let Some(ref sid) = tr.spotify_id {
-                                    if seen_liked_sids.insert(sid.clone()) {
-                                        liked_tracks.push(tr.clone());
+                    let mut ingest_liked_page = |page: &Value| {
+                        if let Some(items) = page.get("items").and_then(Value::as_array) {
+                            for entry in items {
+                                let raw_track =
+                                    entry.get("track").or_else(|| entry.get("item"));
+                                if let Some(tr) = extract_webapi_track(raw_track) {
+                                    if let Some(ref sid) = tr.spotify_id {
+                                        if seen_liked_sids.insert(sid.clone()) {
+                                            liked_tracks.push(tr.clone());
+                                        }
+                                        if top_tracks.len() < 20 && seen_sids.insert(sid.clone()) {
+                                            top_tracks.push(tr);
+                                        }
+                                    } else {
+                                        liked_tracks.push(tr);
                                     }
-                                    if top_tracks.len() < 20 && seen_sids.insert(sid.clone()) {
-                                        top_tracks.push(tr);
-                                    }
-                                } else {
-                                    liked_tracks.push(tr);
                                 }
                             }
+                        }
+                    };
+                    ingest_liked_page(&val);
+
+                    // Paginate remaining Liked Songs in parallel (50/page, up to 1,000 tracks)
+                    let total_liked = val
+                        .get("total")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as usize;
+                    let capped_total = total_liked.min(1000);
+                    if capped_total > 50 {
+                        let offsets: Vec<usize> = (50..capped_total).step_by(50).collect();
+                        let extra_futs = offsets.into_iter().map(|offset| async move {
+                            let resp = client
+                                .get("https://api.spotify.com/v1/me/tracks")
+                                .query(&[("limit", "50"), ("offset", &offset.to_string())])
+                                .bearer_auth(access_token)
+                                .timeout(Duration::from_secs(10))
+                                .send()
+                                .await
+                                .ok()?;
+                            if !resp.status().is_success() {
+                                return None;
+                            }
+                            resp.json::<Value>().await.ok()
+                        });
+                        let pages = futures_util::future::join_all(extra_futs).await;
+                        for page in pages.into_iter().flatten() {
+                            ingest_liked_page(&page);
                         }
                     }
                 }
             }
         }
         top_tracks.truncate(24);
-        liked_tracks.truncate(50);
+        liked_tracks.truncate(1000);
 
         let profile_name = {
             let n = clean_text(me.get("display_name").and_then(Value::as_str));
@@ -780,9 +904,82 @@ fn extract_webapi_track(val: Option<&Value>) -> Option<Track> {
     })
 }
 
+fn extract_playlist_items_page(val: &Value, cover: &str) -> (Vec<Track>, Option<String>, Option<usize>) {
+    let mut tracks = Vec::new();
+    if let Some(items) = val.get("items").and_then(Value::as_array) {
+        for entry in items {
+            let raw = entry.get("item").or_else(|| entry.get("track"));
+            if let Some(mut tr) = extract_webapi_track(raw) {
+                if tr.thumbnail.is_empty() {
+                    tr.thumbnail = cover.to_string();
+                    tr.thumbnail_fallback = cover.to_string();
+                }
+                tracks.push(tr);
+            }
+        }
+    }
+    let next = val
+        .get("next")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let total = val
+        .get("total")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    (tracks, next, total)
+}
+
+fn extract_playlist_tracks_from_root(
+    data: &Value,
+    cover: &str,
+) -> (Vec<Track>, Option<String>, Option<usize>) {
+    // Support both Spotify 2026 Web API (`/items/items[].item`) and legacy (`/tracks/items[].track`)
+    if let Some(obj) = data.get("items").filter(|v| v.is_object()) {
+        return extract_playlist_items_page(obj, cover);
+    }
+    if let Some(obj) = data.get("tracks").filter(|v| v.is_object()) {
+        return extract_playlist_items_page(obj, cover);
+    }
+    (Vec::new(), None, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_both_legacy_and_2026_spotify_playlist_item_shapes() {
+        let legacy = serde_json::json!({
+            "tracks": {
+                "total": 2,
+                "next": null,
+                "items": [
+                    { "track": { "id": "abc", "name": "Old Shape", "duration_ms": 180000, "artists": [{ "name": "Artist 1" }] } }
+                ]
+            }
+        });
+        let (t1, _, tot1) = extract_playlist_tracks_from_root(&legacy, "https://img/cover.jpg");
+        assert_eq!(tot1, Some(2));
+        assert_eq!(t1.len(), 1);
+        assert_eq!(t1[0].title, "Old Shape");
+        assert_eq!(t1[0].thumbnail, "https://img/cover.jpg");
+
+        let modern = serde_json::json!({
+            "items": {
+                "total": 120,
+                "next": "https://api.spotify.com/v1/playlists/xyz/items?offset=100",
+                "items": [
+                    { "item": { "id": "def", "name": "New Shape", "duration_ms": 205000, "artists": [{ "name": "Artist 2" }] } }
+                ]
+            }
+        });
+        let (t2, next2, tot2) = extract_playlist_tracks_from_root(&modern, "https://img/c2.jpg");
+        assert_eq!(tot2, Some(120));
+        assert_eq!(next2.as_deref(), Some("https://api.spotify.com/v1/playlists/xyz/items?offset=100"));
+        assert_eq!(t2.len(), 1);
+        assert_eq!(t2[0].title, "New Shape");
+    }
 
     #[test]
     fn parses_spotify_playlist_urls_and_ids() {
