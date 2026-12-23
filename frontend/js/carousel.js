@@ -101,6 +101,9 @@ export class CoverFlowCarousel {
     this.wheelLockMinAbs = 0;
     this.cachedCardWidth = 280;
     this._flipAnim = null;
+    this._flipAnims = [];
+    this._flipRig = null;
+    this._flipHiddenIdx = -1;
     this._flipTimer = null;
     this._flipEl = null;
     this._flipGen = 0;
@@ -496,6 +499,16 @@ export class CoverFlowCarousel {
       clearTimeout(this._flipTimer);
       this._flipTimer = null;
     }
+    if (Array.isArray(this._flipAnims) && this._flipAnims.length) {
+      for (const anim of this._flipAnims) {
+        try {
+          anim.cancel();
+        } catch {
+          // Ignore
+        }
+      }
+      this._flipAnims = [];
+    }
     if (this._flipAnim) {
       try {
         this._flipAnim.cancel();
@@ -504,6 +517,11 @@ export class CoverFlowCarousel {
       }
       this._flipAnim = null;
     }
+    if (this._flipRig) {
+      this._flipRig.remove();
+      this._flipRig = null;
+    }
+    this._flipHiddenIdx = -1;
     if (this._flipEl) {
       this._flipEl.classList.remove("is-flipping");
       this._flipEl.style.visibility = "";
@@ -517,6 +535,34 @@ export class CoverFlowCarousel {
     }
   }
 
+  _buildFlipFace(className, track, preferredSrc = "") {
+    const face = document.createElement("div");
+    face.className = `cf-flip-face ${className}`;
+
+    const img = document.createElement("img");
+    img.className = "cf-flip-art";
+    img.referrerPolicy = "no-referrer";
+    img.draggable = false;
+    img.decoding = "sync";
+    img.alt = `${track?.title || "Track"} by ${track?.artist || "Artist"}`;
+    const primary = preferredSrc || track?.thumbnail || track?.thumbnailFallback || "";
+    const fallback = track?.thumbnailFallback || "";
+    if (primary) {
+      applyThumbWithFallback(img, primary, fallback);
+    }
+
+    const shade = document.createElement("div");
+    shade.className = "cf-flip-shade";
+
+    const sheen = document.createElement("div");
+    sheen.className = "cf-flip-sheen";
+
+    face.appendChild(img);
+    face.appendChild(shade);
+    face.appendChild(sheen);
+    return { face, img, shade, sheen };
+  }
+
   _triggerSplitCoverFlip(prevIdx, nextIdx) {
     const nextTrack = this.tracks[nextIdx];
     if (!nextTrack || !this.stageEl) return;
@@ -524,14 +570,6 @@ export class CoverFlowCarousel {
     this._cancelFlip();
     const gen = this._flipGen;
     const dir = nextIdx >= prevIdx ? 1 : -1;
-
-    // Preload incoming cover immediately so it is decoded before the midpoint swap
-    const newSrc = nextTrack.thumbnail || nextTrack.thumbnailFallback || "";
-    if (newSrc) {
-      const pre = new Image();
-      pre.referrerPolicy = "no-referrer";
-      pre.src = newSrc;
-    }
 
     const oldCardObj = this.mounted.get(prevIdx) || null;
     const oldTrack = this.tracks[prevIdx] || null;
@@ -543,8 +581,18 @@ export class CoverFlowCarousel {
       return;
     }
 
-    // Ensure nextIdx is mounted cleanly with its OWN bound artwork (never mutate artEl.src behind applyThumbWithFallback!)
-    // Preserve idle-tuck state so side cards never pop out mid-flip during track switch.
+    // Grab the exact currently displayed outgoing art URL before rebinding/moving cards
+    const prevDisplayedSrc =
+      oldCardObj.artEl?.currentSrc ||
+      oldCardObj.artEl?.getAttribute("src") ||
+      oldTrack.thumbnail ||
+      oldTrack.thumbnailFallback ||
+      "";
+    if (oldCardObj.artEl) {
+      oldCardObj.artEl.style.transform = "";
+    }
+
+    // Move carousel model to nextIdx right away while preserving idle-tuck if active
     const preserveIdleTuck = !this.splitLyricsOpen && !this.splitQueueOpen && this.tuckProgress > 0.45;
     this.position = nextIdx;
     this.velocity = 0;
@@ -563,90 +611,122 @@ export class CoverFlowCarousel {
     }
     this._bindCardTrack(nextCardObj, nextTrack, nextIdx);
 
-    const centerTransform = nextCardObj.el.style.transform || "translate3d(0,0,0)";
-    const flipOutMs = 240;
-    const flipInMs = 340;
+    const nextDisplayedSrc =
+      nextCardObj.artEl?.complete && nextCardObj.artEl?.naturalWidth > 0
+        ? nextCardObj.artEl.currentSrc || nextCardObj.artEl.getAttribute("src") || ""
+        : "";
+    const baseTransform = nextCardObj.el.style.transform || "translate3d(0px, 0px, 0px) scale(1)";
 
-    // Phase 1: keep outgoing card visible on top, hide incoming card until edge-on midpoint
-    oldCardObj.el.style.display = "";
-    oldCardObj.el.style.visibility = "visible";
-    oldCardObj.el.style.opacity = "1";
-    oldCardObj.el.style.zIndex = "1100";
-    oldCardObj.el.style.transform = centerTransform;
+    // Build one double-sided 3D sleeve rig directly inside .carousel-stage (uses its single perspective)
+    const rig = document.createElement("div");
+    rig.className = "cf-flip-rig";
+    rig.style.transform = baseTransform;
+
+    const mover = document.createElement("div");
+    mover.className = "cf-flip-mover";
+
+    const front = this._buildFlipFace("is-front", oldTrack, prevDisplayedSrc);
+    const back = this._buildFlipFace("is-back", nextTrack, nextDisplayedSrc);
+
+    mover.appendChild(front.face);
+    mover.appendChild(back.face);
+    rig.appendChild(mover);
+
+    // Hide underlying real cards cleanly so no duplicate shadow or bleed appears behind the turning sleeve
+    oldCardObj.el.style.visibility = "hidden";
     oldCardObj.el.classList.add("is-flipping");
-    oldCardObj.el.classList.remove("is-split-hidden");
-
     nextCardObj.el.style.visibility = "hidden";
-    this._flipEl = oldCardObj.el;
+    nextCardObj.el.classList.add("is-flipping");
+    this._flipEl = nextCardObj.el;
+    this._flipHiddenIdx = prevIdx;
+    this._flipRig = rig;
+    this.stageEl.appendChild(rig);
 
-    const animOut = oldCardObj.el.animate(
-      [
-        {
-          transform: `${centerTransform} perspective(1100px) rotateY(0deg) scale(1)`,
-          filter: "brightness(1) blur(0px)",
-        },
-        {
-          transform: `${centerTransform} perspective(1100px) rotateY(${dir * 90}deg) scale(0.93)`,
-          filter: "brightness(0.68) blur(4px)",
-        },
-      ],
-      {
-        duration: flipOutMs,
-        easing: "cubic-bezier(0.4, 0, 1, 1)",
-        fill: "forwards",
-      }
-    );
-    this._flipAnim = animOut;
+    const allowBlur = !document.body.classList.contains("opt-disable-blur");
+    const durationMs = 560;
+    const easing = "cubic-bezier(0.36, 0.04, 0.16, 1)";
 
-    const startPhase2 = () => {
-      if (this._flipGen !== gen) return;
-      if (this._flipTimer) {
-        clearTimeout(this._flipTimer);
-        this._flipTimer = null;
-      }
+    const startFlipAnimation = () => {
+      if (this._flipGen !== gen || !this._flipRig) return;
 
-      // Hide outgoing card & reveal incoming card strictly bound to nextTrack
-      oldCardObj.el.classList.remove("is-flipping");
-      oldCardObj.el.style.visibility = "";
-      oldCardObj.el.style.filter = "";
-      try {
-        animOut.cancel();
-      } catch {
-        // Ignore
-      }
-      this.renderFrame();
-
-      const liveNext = this.mounted.get(nextIdx);
-      if (!liveNext) {
-        this._flipAnim = null;
-        this._flipEl = null;
-        return;
-      }
-      liveNext.el.style.visibility = "visible";
-      liveNext.el.style.opacity = "1";
-      liveNext.el.style.zIndex = "1100";
-      liveNext.el.classList.add("is-flipping");
-      this._flipEl = liveNext.el;
-      const destTransform = liveNext.el.style.transform || centerTransform;
-
-      const animIn = liveNext.el.animate(
+      // Single continuous 0° -> ±180° rotation: ZERO midpoint JS gap, ZERO velocity kink at 90°
+      const moverAnim = mover.animate(
         [
-          {
-            transform: `${destTransform} perspective(1100px) rotateY(${-dir * 90}deg) scale(0.93)`,
-            filter: "brightness(0.68) blur(4px)",
-          },
-          {
-            transform: `${destTransform} perspective(1100px) rotateY(0deg) scale(1)`,
-            filter: "brightness(1) blur(0px)",
-          },
+          { transform: "translate3d(0px, 0px, 0px) rotateY(0deg) scale(1)", offset: 0 },
+          { transform: `translate3d(0px, 0px, -44px) rotateY(${dir * 90}deg) scale(0.955)`, offset: 0.5 },
+          { transform: `translate3d(0px, 0px, 0px) rotateY(${dir * 180}deg) scale(1)`, offset: 1 },
         ],
-        {
-          duration: flipInMs,
-          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-          fill: "forwards",
-        }
+        { duration: durationMs, easing, fill: "forwards" }
       );
-      this._flipAnim = animIn;
+
+      // Keep blur strictly inside each face's <img> (NEVER on preserve-3d mover, which flattens 3D!)
+      const anims = [moverAnim];
+      if (allowBlur) {
+        const blurFrames = [
+          { filter: "blur(0px)", transform: "scale(1)", offset: 0 },
+          { filter: "blur(3.2px)", transform: "scale(1.045)", offset: 0.48 },
+          { filter: "blur(3.2px)", transform: "scale(1.045)", offset: 0.52 },
+          { filter: "blur(0px)", transform: "scale(1)", offset: 1 },
+        ];
+        anims.push(front.img.animate(blurFrames, { duration: durationMs, easing, fill: "forwards" }));
+        anims.push(back.img.animate(blurFrames, { duration: durationMs, easing, fill: "forwards" }));
+      }
+
+      // GPU-only studio lighting: front darkens into edge-on turn, back emerges from shadow to full brightness
+      anims.push(
+        front.shade.animate(
+          [
+            { opacity: 0, offset: 0 },
+            { opacity: 0.42, offset: 0.5 },
+            { opacity: 0.42, offset: 1 },
+          ],
+          { duration: durationMs, easing, fill: "forwards" }
+        )
+      );
+      anims.push(
+        back.shade.animate(
+          [
+            { opacity: 0.42, offset: 0 },
+            { opacity: 0.42, offset: 0.5 },
+            { opacity: 0, offset: 1 },
+          ],
+          { duration: durationMs, easing, fill: "forwards" }
+        )
+      );
+
+      // Subtle glass specular sweep across turning sleeve
+      const sheenShift = dir > 0 ? "-38%" : "38%";
+      const sheenEnd = dir > 0 ? "38%" : "-38%";
+      anims.push(
+        front.sheen.animate(
+          [
+            { opacity: 0, transform: `translate3d(${sheenShift}, 0, 0)`, offset: 0 },
+            { opacity: 0.24, transform: "translate3d(0%, 0, 0)", offset: 0.34 },
+            { opacity: 0, transform: `translate3d(${sheenEnd}, 0, 0)`, offset: 0.55 },
+            { opacity: 0, transform: `translate3d(${sheenEnd}, 0, 0)`, offset: 1 },
+          ],
+          { duration: durationMs, easing, fill: "forwards" }
+        )
+      );
+      anims.push(
+        back.sheen.animate(
+          [
+            { opacity: 0, transform: `translate3d(${sheenShift}, 0, 0)`, offset: 0 },
+            { opacity: 0, transform: `translate3d(${sheenShift}, 0, 0)`, offset: 0.45 },
+            { opacity: 0.22, transform: "translate3d(0%, 0, 0)", offset: 0.68 },
+            { opacity: 0, transform: `translate3d(${sheenEnd}, 0, 0)`, offset: 1 },
+          ],
+          { duration: durationMs, easing, fill: "forwards" }
+        )
+      );
+
+      // Lock all tracks to the exact same start clock so blur, shade, and rotation stay frame-locked
+      for (const a of anims) {
+        a.currentTime = 0;
+      }
+
+      this._flipAnim = moverAnim;
+      this._flipAnims = anims;
 
       const finish = () => {
         if (this._flipGen !== gen) return;
@@ -654,24 +734,54 @@ export class CoverFlowCarousel {
           clearTimeout(this._flipTimer);
           this._flipTimer = null;
         }
-        try {
-          animIn.cancel();
-        } catch {
-          // Ignore
+        // Reveal live card BEFORE removing rig so zero blank frame ever flashes
+        const liveNext = this.mounted.get(nextIdx);
+        if (liveNext) {
+          liveNext.el.style.visibility = "";
+          liveNext.el.classList.remove("is-flipping");
         }
-        liveNext.el.classList.remove("is-flipping");
-        liveNext.el.style.visibility = "";
-        liveNext.el.style.filter = "";
+        const liveOld = this.mounted.get(prevIdx);
+        if (liveOld) {
+          liveOld.el.style.visibility = "";
+          liveOld.el.classList.remove("is-flipping");
+        }
+        for (const a of this._flipAnims) {
+          try {
+            a.cancel();
+          } catch {
+            // Ignore
+          }
+        }
+        this._flipAnims = [];
         this._flipAnim = null;
+        if (this._flipRig) {
+          this._flipRig.remove();
+          this._flipRig = null;
+        }
+        this._flipHiddenIdx = -1;
         this._flipEl = null;
         this.renderFrame();
       };
-      animIn.onfinish = finish;
-      this._flipTimer = setTimeout(finish, flipInMs + 60);
+
+      moverAnim.onfinish = finish;
+      this._flipTimer = setTimeout(finish, durationMs + 70);
     };
 
-    animOut.onfinish = startPhase2;
-    this._flipTimer = setTimeout(startPhase2, flipOutMs + 50);
+    // If incoming cover is already cached/decoded, flip immediately on frame 0; otherwise wait up to 90ms
+    if (back.img.complete && back.img.naturalWidth > 0) {
+      startFlipAnimation();
+    } else if (typeof back.img.decode === "function") {
+      let started = false;
+      const launch = () => {
+        if (started) return;
+        started = true;
+        startFlipAnimation();
+      };
+      back.img.decode().then(launch, launch);
+      setTimeout(launch, 90);
+    } else {
+      startFlipAnimation();
+    }
   }
 
   setActiveIndex(index, immediate = false) {
@@ -1396,6 +1506,7 @@ export class CoverFlowCarousel {
       }
 
       const isFlipping = Boolean(this._flipEl && cardObj.el === this._flipEl);
+      const isFlipHidden = Boolean(this._flipRig && (isFlipping || idx === this._flipHiddenIdx));
       const isActive = idx === this.targetIndex;
       if (!isFlipping && !isActive && this.fanProgress < 0.999) {
         const fp = Math.max(0, Math.min(1, this.fanProgress));
@@ -1409,6 +1520,9 @@ export class CoverFlowCarousel {
         "is-split-hidden",
         !isFlipping && ((sp > 0.25 && abs >= 0.35) || (tk > 0.86 && abs >= 0.35))
       );
+      if (isFlipHidden) {
+        cardObj.el.style.visibility = "hidden";
+      }
       if (isFlipping) continue;
       cardObj.el.style.zIndex = String(Math.round(1000 - abs * 100));
       cardObj.el.style.opacity = opacity.toFixed(3);

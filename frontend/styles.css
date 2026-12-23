@@ -1498,6 +1498,117 @@ body.is-paused .cf-card.is-active {
   pointer-events: none !important;
 }
 
+/* Single-timeline true 3D double-sided cover flip (zero midpoint stall, single perspective) */
+.cf-flip-rig {
+  position: absolute;
+  inset: 0;
+  width: var(--card-size);
+  height: var(--card-size);
+  z-index: 1100;
+  pointer-events: none;
+  transform-style: preserve-3d;
+  transform-origin: center center;
+}
+
+.cf-flip-mover {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.cf-flip-face {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--card-radius);
+  overflow: hidden;
+  background: #121214;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  box-shadow:
+    0 28px 66px rgba(0, 0, 0, 0.54),
+    0 8px 22px rgba(0, 0, 0, 0.34);
+}
+
+body.is-paused .cf-flip-face {
+  box-shadow:
+    0 14px 36px rgba(0, 0, 0, 0.42),
+    0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+body.opt-square-cover .cf-flip-face {
+  border-radius: 6px;
+}
+
+body.opt-cd-spin .cf-flip-face {
+  border-radius: 9999px;
+}
+
+.cf-flip-face.is-front {
+  transform: translateZ(0.6px);
+}
+
+.cf-flip-face.is-back {
+  transform: rotateY(180deg) translateZ(0.6px);
+}
+
+.cf-flip-face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.35px;
+  background: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.22) 30%,
+    rgba(255, 255, 255, 0.06) 58%,
+    rgba(255, 255, 255, 0.36) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.cf-flip-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  pointer-events: none;
+  will-change: filter, transform;
+}
+
+.cf-flip-shade {
+  position: absolute;
+  inset: 0;
+  background: #000000;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+  will-change: opacity;
+}
+
+.cf-flip-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    rgba(255, 255, 255, 0) 18%,
+    rgba(255, 255, 255, 0.34) 50%,
+    rgba(255, 255, 255, 0) 82%
+  );
+  opacity: 0;
+  pointer-events: none;
+  z-index: 3;
+  will-change: opacity, transform;
+}
+
 /* ==========================================================================
    Unified Time-Synced & Karaoke Lyrics Panel
    (Split Column on Now Playing ↔ Right-Side Sliding Liquid Glass Drawer on Home)
