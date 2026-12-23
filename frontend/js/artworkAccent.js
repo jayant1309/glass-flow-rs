@@ -240,18 +240,30 @@ export function reapplyArtworkAccentForTheme() {
 /* ---- Detail Overlay (Album / Artist) Header Tint & Scroll Glow ---- */
 
 let headerTintSeq = 0;
+let lastDetailScrollP = -1;
+let lastDetailScrolled = false;
 
 export function setDetailHeaderScrollProgress(progress) {
   const p = clamp(Number(progress) || 0, 0, 1);
-  const topBar = document.getElementById("app-header");
-  if (topBar) {
-    topBar.style.setProperty("--detail-scroll-p", p.toFixed(3));
+  const rounded = Math.round(p * 1000) / 1000;
+  if (rounded !== lastDetailScrollP) {
+    lastDetailScrollP = rounded;
+    const topBar = document.getElementById("app-header");
+    if (topBar) {
+      topBar.style.setProperty("--detail-scroll-p", rounded.toFixed(3));
+    }
   }
-  document.body.classList.toggle("detail-scrolled", p > 0.08);
+  const scrolled = p > 0.08;
+  if (scrolled !== lastDetailScrolled) {
+    lastDetailScrolled = scrolled;
+    document.body.classList.toggle("detail-scrolled", scrolled);
+  }
 }
 
 export function clearDetailHeaderTint() {
   headerTintSeq++;
+  lastDetailScrollP = 0;
+  lastDetailScrolled = false;
   const topBar = document.getElementById("app-header");
   if (topBar) {
     topBar.style.removeProperty("--detail-tint-rgb");

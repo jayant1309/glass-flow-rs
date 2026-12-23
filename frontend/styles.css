@@ -9965,9 +9965,7 @@ body.is-playing .mini-eq i:nth-child(3) {
   height: 100%;
   padding: 12px;
   align-items: flex-end;
-  background: rgba(6, 6, 10, 0.52);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(6, 6, 10, 0.62);
 }
 
 .mini-eq.is-overlay i {
@@ -10068,11 +10066,13 @@ body.view-home:not(.is-mobile):not(.is-tv) .top-bar > * {
 
 /* ---- I. Readability & Adaptive Contrast Scrims (Fix Bright/Busy Artwork) ---- */
 .ambient-layer {
-  filter: blur(25px) saturate(1.55) brightness(0.57);
+  filter: blur(20px) saturate(1.5) brightness(0.57);
+  transform: translateZ(0);
 }
 
 :root[data-theme="paper"] .ambient-layer {
-  filter: blur(25px) saturate(0.85) brightness(1.26);
+  filter: blur(20px) saturate(0.85) brightness(1.26);
+  transform: translateZ(0);
 }
 
 .ambient-vignette {
@@ -10132,7 +10132,9 @@ body:not(.is-mobile):not(.is-tv) .top-bar {
 
 .np-rail-ambient {
   opacity: 0.16;
-  filter: blur(76px) saturate(1.35) brightness(0.75);
+  filter: blur(36px) saturate(1.3) brightness(0.75);
+  contain: strict;
+  transform: translateZ(0);
 }
 
 .np-rail.is-playing .np-rail-ambient {
@@ -10258,11 +10260,22 @@ body:not(.is-mobile):not(.is-tv) .sidebar-foot-item,
 .am-cover-shelf,
 .am-artist-shelf {
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  overflow-anchor: auto;
+  transform: translateZ(0);
   will-change: auto;
 }
 
-/* Keep real Liquid Glass backdrop-filter on fixed chrome & popovers only;
-   scrolling inner cards use luminous specular gradients at 0ms GPU blur cost. */
+/* Pause background aurora drift during active scrolling so chrome blurs never recompute needlessly */
+body.is-scrolling .aurora-blob {
+  animation-play-state: paused !important;
+}
+
+/* Keep real Liquid Glass backdrop-filter on single-level fixed chrome & popovers only;
+   never nest backdrop-filter inside .top-bar or put blur on scrolling inner cards/overlays. */
+body:not(.is-mobile):not(.is-tv) .search-pill,
+body:not(.is-mobile):not(.is-tv) .header-history,
+.playlist-detail,
 .am-pick-card,
 .am-latest-release,
 .am-btn-glass,
@@ -10279,6 +10292,34 @@ body:not(.is-mobile):not(.is-tv) .sidebar-foot-item,
   -webkit-backdrop-filter: none !important;
 }
 
+/* Avoid expensive per-card xor mask offscreen textures inside scrolling Home shelves */
+.am-pick-card,
+.am-latest-release {
+  isolation: auto;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.am-pick-card::after,
+.am-latest-release::after {
+  display: none !important;
+}
+
+:root[data-theme="paper"] .am-pick-card,
+:root[data-theme="paper"] .am-latest-release {
+  border-color: rgba(9, 9, 11, 0.09);
+}
+
+/* Detail overlays sit over opaque theme surface — zero full-screen blur behind scrolling tracklists */
+body:not(.is-mobile):not(.is-tv) .playlist-detail {
+  background: var(--bg);
+}
+
+.am-ambient-wash {
+  filter: blur(42px) saturate(1.35);
+  contain: paint;
+  transform: translateZ(0);
+}
+
 /* Slightly tighten fixed-chrome blur radii so WKWebView stays locked at 120fps */
 :root {
   --glass-blur: 20px;
@@ -10287,8 +10328,13 @@ body:not(.is-mobile):not(.is-tv) .sidebar-foot-item,
 body:not(.is-mobile):not(.is-tv) .sidebar,
 body:not(.is-mobile):not(.is-tv) .np-rail,
 body:not(.is-mobile):not(.is-tv) .top-bar {
-  backdrop-filter: blur(22px) saturate(175%) brightness(1.04) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(175%) brightness(1.04) !important;
+  backdrop-filter: blur(20px) saturate(175%) brightness(1.04) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(175%) brightness(1.04) !important;
+}
+
+body.view-home:not(.is-mobile):not(.is-tv) .player-dock {
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
 }
 
 /* Rich luminous frosted fills for zero-blur scrolling surfaces */
@@ -10324,11 +10370,25 @@ body:not(.is-mobile):not(.is-tv) .settings-card {
   contain: layout style;
 }
 
-/* Keep scrolling card artwork blurred footer super light & free of extra GPU textures */
+/* Zero-blur artwork tint bleed inside scrolling Top Pick footers (prevents per-card blur repaints) */
 .am-pick-footer-bg {
-  filter: blur(18px) saturate(1.6) brightness(0.5);
+  filter: none !important;
+  opacity: 0.42;
   will-change: auto;
-  transform: scale(1.16);
+  transform: scale(1.06);
+}
+
+.am-pick-footer::after {
+  background: linear-gradient(180deg, rgba(12, 12, 18, 0.54) 0%, rgba(12, 12, 18, 0.78) 100%);
+}
+
+:root[data-theme="paper"] .am-pick-footer-bg {
+  filter: none !important;
+  opacity: 0.24;
+}
+
+:root[data-theme="paper"] .am-pick-footer::after {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.76) 0%, rgba(255, 255, 255, 0.92) 100%);
 }
 
 /* ==========================================================================

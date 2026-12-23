@@ -702,14 +702,16 @@ function setView(view) {
       onSwap: () => {
         applyViewDom("player");
       },
-      onRevealStart: () => {
-        if (hasHero) carousel.animateFan(1, 320);
-      },
       onRevealDest: () => {
         if (hasHero) carousel.setHeroHidden(false);
       },
       onDone: () => {
-        carousel.resetHeroState();
+        if (hasHero) {
+          carousel.setHeroHidden(false);
+          carousel.scheduleFanReveal(500, 820);
+        } else {
+          carousel.resetHeroState();
+        }
         // Defer neighbor image decode until transition settles so peak swap never hitches.
         wakeCoverNeighbors();
       },

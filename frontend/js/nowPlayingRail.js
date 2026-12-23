@@ -203,16 +203,33 @@ export function initNowPlayingRail(ctx) {
   }
 
   /* ---- Idea B: Scroll-Reactive Collapsing Cover ---- */
+  let lastCollapseP = -1;
+  let lastCollapsed = false;
+
   function updateCollapse() {
     collapseRafPending = false;
     if (!ui.scroll || lyricsExpanded) {
-      ui.rail.style.setProperty("--np-collapse", "0");
-      ui.rail.classList.remove("is-cover-collapsed");
+      if (lastCollapseP !== 0) {
+        lastCollapseP = 0;
+        ui.rail.style.setProperty("--np-collapse", "0");
+      }
+      if (lastCollapsed) {
+        lastCollapsed = false;
+        ui.rail.classList.remove("is-cover-collapsed");
+      }
       return;
     }
     const p = clamp(ui.scroll.scrollTop / 165, 0, 1);
-    ui.rail.style.setProperty("--np-collapse", p.toFixed(3));
-    ui.rail.classList.toggle("is-cover-collapsed", p > 0.55);
+    const rounded = Math.round(p * 1000) / 1000;
+    if (rounded !== lastCollapseP) {
+      lastCollapseP = rounded;
+      ui.rail.style.setProperty("--np-collapse", rounded.toFixed(3));
+    }
+    const collapsed = p > 0.55;
+    if (collapsed !== lastCollapsed) {
+      lastCollapsed = collapsed;
+      ui.rail.classList.toggle("is-cover-collapsed", collapsed);
+    }
   }
 
   ui.scroll?.addEventListener(
@@ -244,6 +261,8 @@ export function initNowPlayingRail(ctx) {
     if (ui.lyricsPreview) ui.lyricsPreview.hidden = lyricsExpanded;
     if (ui.lyricsFullWrap) ui.lyricsFullWrap.hidden = !lyricsExpanded;
     if (lyricsExpanded) {
+      lastCollapseP = 0;
+      lastCollapsed = false;
       ui.rail.style.setProperty("--np-collapse", "0");
       ui.rail.classList.remove("is-cover-collapsed");
       manualScrollUntil = 0;

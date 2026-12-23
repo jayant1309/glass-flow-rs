@@ -86,6 +86,7 @@ export class CoverFlowCarousel {
     this.heroHidden = false;
     this.fanProgress = 1;
     this._fanRaf = null;
+    this._fanDelayTimer = null;
 
     this._measure();
     this._bindInteractions();
@@ -104,9 +105,33 @@ export class CoverFlowCarousel {
   }
 
   cancelFan() {
+    if (this._fanDelayTimer !== null) {
+      clearTimeout(this._fanDelayTimer);
+      this._fanDelayTimer = null;
+    }
     if (this._fanRaf !== null) {
       cancelAnimationFrame(this._fanRaf);
       this._fanRaf = null;
+    }
+  }
+
+  /**
+   * Keeps neighboring cards tucked behind the hero cover for `delayMs`,
+   * then gently eases them outward over `durationMs`.
+   */
+  scheduleFanReveal(delayMs = 500, durationMs = 820) {
+    this.cancelFan();
+    this.fanProgress = 0;
+    this.renderFrame();
+    this._fanDelayTimer = setTimeout(() => {
+      this._fanDelayTimer = null;
+      this.animateFan(1, durationMs);
+    }, Math.max(0, delayMs));
+  }
+
+  wakeFanIfPending() {
+    if (this._fanDelayTimer !== null) {
+      this.animateFan(1, 320);
     }
   }
 
@@ -148,10 +173,17 @@ export class CoverFlowCarousel {
       this.renderFrame();
       return;
     }
+    const expanding = to > from;
     const startAt = performance.now();
     const step = (now) => {
       const t = Math.min(1, Math.max(0, (now - startAt) / durationMs));
-      const eased = 1 - Math.pow(1 - t, 3.5);
+      // Gentle ease-in-out when emerging after pause so cards never jerk at frame 1;
+      // crisp ease-out when tucking away on exit.
+      const eased = expanding
+        ? t < 0.5
+          ? 4 * t * t * t
+          : 1 - Math.pow(-2 * t + 2, 3) / 2
+        : 1 - Math.pow(1 - t, 3);
       this.fanProgress = from + (to - from) * eased;
       this.renderFrame();
       if (t < 1) {
@@ -563,6 +595,7 @@ export class CoverFlowCarousel {
 
   setActiveIndex(index, immediate = false) {
     if (!this.tracks.length) return;
+    if (!immediate) this.wakeFanIfPending();
     const prevIdx = this.targetIndex;
     const clamped = Math.max(0, Math.min(index, this.tracks.length - 1));
     if (immediate || clamped !== this.targetIndex) {
@@ -583,7 +616,13 @@ export class CoverFlowCarousel {
 
   setSplitLyrics(enabled) {
     this.splitLyricsOpen = Boolean(enabled);
-    if (this.splitLyricsOpen) this._measure();
+    if (this.splitLyricsOpen) {
+      this._measure();
+      if (this._fanDelayTimer !== null) {
+        this.cancelFan();
+        this.fanProgress = 1;
+      }
+    }
     const nextTarget = this.splitLyricsOpen || this.splitQueueOpen ? 1 : 0;
     if (
       this.splitTarget === nextTarget &&
@@ -598,6 +637,10 @@ export class CoverFlowCarousel {
 
   setSplitQueue(enabled) {
     this.splitQueueOpen = Boolean(enabled);
+    if (this.splitQueueOpen && this._fanDelayTimer !== null) {
+      this.cancelFan();
+      this.fanProgress = 1;
+    }
     const nextTarget = this.splitLyricsOpen || this.splitQueueOpen ? 1 : 0;
     if (
       this.splitTarget === nextTarget &&
@@ -661,6 +704,7 @@ export class CoverFlowCarousel {
   _bindInteractions() {
     this.viewportEl.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 || !this.tracks.length || this.splitTarget > 0.5) return;
+      this.wakeFanIfPending();
       this._resetWheelState(true);
       this._measure();
       this.isDragging = true;
@@ -774,6 +818,7 @@ export class CoverFlowCarousel {
       "wheel",
       (e) => {
         if (!this.tracks.length || this.splitTarget > 0.5 || this.isDragging) return;
+        this.wakeFanIfPending();
 
         const now = performance.now();
         const dtMs = this.wheelLastTime ? now - this.wheelLastTime : 999;
