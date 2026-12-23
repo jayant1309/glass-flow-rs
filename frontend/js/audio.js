@@ -406,14 +406,29 @@ export class AudioEngine {
       cancelAnimationFrame(this._fadeRaf);
       this._fadeRaf = null;
     }
+    const wasCrossfading = this._crossfadeTimer !== null;
     if (this._crossfadeTimer !== null) {
       clearTimeout(this._crossfadeTimer);
       this._crossfadeTimer = null;
     }
     this._pendingFadeInMs = 0;
     const spare = this._spareEl;
-    if (spare && !spare.paused) {
-      spare.pause();
+    if (spare && (!spare.paused || wasCrossfading)) {
+      this._resetDeck(spare);
+      this._preloadedKey = "";
+    }
+    if (this.sourceConnected && this.audioCtx && this.deckGains?.length) {
+      const now = this.audioCtx.currentTime;
+      this.deckGains.forEach((dg, idx) => {
+        if (!dg) return;
+        const val = idx === this.activeDeck ? 1.0 : 0.0;
+        try {
+          dg.gain.cancelScheduledValues(now);
+          dg.gain.setValueAtTime(val, now);
+        } catch {
+          dg.gain.value = val;
+        }
+      });
     }
   }
 
@@ -539,6 +554,16 @@ export class AudioEngine {
     const p = inDeck.play();
     if (p && typeof p.then === "function") {
       p.catch(() => {
+        if (this.activeDeck !== inIdx) return;
+        if (this._crossfadeTimer !== null) {
+          clearTimeout(this._crossfadeTimer);
+          this._crossfadeTimer = null;
+        }
+        if (this._fadeRaf !== null) {
+          cancelAnimationFrame(this._fadeRaf);
+          this._fadeRaf = null;
+        }
+        this._resetDeck(outDeck);
         if (useWebAudio) {
           this._applyInstantGain(this._effectiveTargetGain());
         } else {

@@ -2149,6 +2149,9 @@ export function initMonochromeShell(ctx) {
   document.addEventListener("pointerup", () => {
     titlebarDragStart = null;
   });
+  document.addEventListener("pointercancel", () => {
+    titlebarDragStart = null;
+  });
 
   // Initialize Discover module (Spotlight, Search Page, Artist Profile, Album Peek)
   discover = initDiscoverModule({

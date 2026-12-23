@@ -3568,7 +3568,12 @@ function renderDevicesList() {
   dom.devicesPeerList.appendChild(frag);
 }
 
+let peersRefreshInFlight = false;
+
 async function refreshPeersList() {
+  if (peersRefreshInFlight) return;
+  if (document.visibilityState === "hidden" && !state.devicesOpen) return;
+  peersRefreshInFlight = true;
   try {
     const data = await fetchPeers();
     state.selfDevice = data.self || state.selfDevice;
@@ -3576,6 +3581,8 @@ async function refreshPeersList() {
     renderDevicesList();
   } catch {
     // Silent background retry
+  } finally {
+    peersRefreshInFlight = false;
   }
 }
 
@@ -3607,20 +3614,39 @@ async function triggerLanScan(showFeedback = false) {
 function bindLiquidGlassSheen() {
   let pendingEvent = null;
   let sheenRaf = null;
+  let cachedGlass = null;
+  let cachedRect = null;
+  let cachedAt = 0;
 
   document.addEventListener(
     "pointermove",
     (e) => {
+      if (
+        document.body.classList.contains("is-scrolling") ||
+        document.body.classList.contains("is-stage-switching") ||
+        document.body.classList.contains("is-veil-active")
+      ) {
+        return;
+      }
       pendingEvent = e;
       if (sheenRaf !== null) return;
       sheenRaf = requestAnimationFrame(() => {
         sheenRaf = null;
         if (!pendingEvent) return;
         const glass = pendingEvent.target.closest?.(".liquid-glass");
-        if (!glass) return;
-        const rect = glass.getBoundingClientRect();
-        glass.style.setProperty("--mx", `${(pendingEvent.clientX - rect.left).toFixed(1)}px`);
-        glass.style.setProperty("--my", `${(pendingEvent.clientY - rect.top).toFixed(1)}px`);
+        if (!glass) {
+          cachedGlass = null;
+          cachedRect = null;
+          return;
+        }
+        const now = performance.now();
+        if (glass !== cachedGlass || !cachedRect || now - cachedAt > 250) {
+          cachedGlass = glass;
+          cachedRect = glass.getBoundingClientRect();
+          cachedAt = now;
+        }
+        glass.style.setProperty("--mx", `${(pendingEvent.clientX - cachedRect.left).toFixed(1)}px`);
+        glass.style.setProperty("--my", `${(pendingEvent.clientY - cachedRect.top).toFixed(1)}px`);
       });
     },
     { passive: true }
@@ -4405,18 +4431,33 @@ async function init() {
   bindLiquidGlassSheen();
   bindUIEvents();
   portalDockPopovers();
+  let popoverResizeRaf = null;
   window.addEventListener("resize", () => {
-    if (state.moreOpen) positionDockPopover(dom.morePopover, dom.btnMore, "center");
-    if (state.volumeOpen) positionDockPopover(dom.volumePopover, dom.btnVolume, "center");
-    if (state.devicesOpen) positionDockPopover(dom.devicesPopover, dom.btnDevices, "right");
+    if (popoverResizeRaf !== null) return;
+    popoverResizeRaf = requestAnimationFrame(() => {
+      popoverResizeRaf = null;
+      if (state.moreOpen) positionDockPopover(dom.morePopover, dom.btnMore, "center");
+      if (state.volumeOpen) positionDockPopover(dom.volumePopover, dom.btnVolume, "center");
+      if (state.devicesOpen) positionDockPopover(dom.devicesPopover, dom.btnDevices, "right");
+    });
   });
 
   // Wake Cover-Flow neighbor covers on cursor movement, wheel, or pointer interaction; hide after 6s idle
-  dom.stage?.addEventListener("pointermove", (e) => {
-    if (Math.hypot(e.clientX - lastPointerWake.x, e.clientY - lastPointerWake.y) < 3) return;
-    lastPointerWake = { x: e.clientX, y: e.clientY };
-    wakeCoverNeighbors();
-  });
+  let lastWakeAt = 0;
+  dom.stage?.addEventListener(
+    "pointermove",
+    (e) => {
+      if (Math.hypot(e.clientX - lastPointerWake.x, e.clientY - lastPointerWake.y) < 3) return;
+      lastPointerWake = { x: e.clientX, y: e.clientY };
+      const now = performance.now();
+      const isHidden =
+        carousel?.isCardsHidden?.() || document.body.classList.contains("is-chrome-idle");
+      if (!isHidden && now - lastWakeAt < 220) return;
+      lastWakeAt = now;
+      wakeCoverNeighbors();
+    },
+    { passive: true }
+  );
   dom.stage?.addEventListener("pointerdown", () => wakeCoverNeighbors());
   dom.stage?.addEventListener("wheel", () => wakeCoverNeighbors(), { passive: true });
 

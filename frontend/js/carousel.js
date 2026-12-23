@@ -107,9 +107,14 @@ export class CoverFlowCarousel {
 
     this._measure();
     this._bindInteractions();
+    let resizeRaf = null;
     window.addEventListener("resize", () => {
-      this._measure();
-      this.renderFrame();
+      if (resizeRaf !== null) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        this._measure();
+        this.renderFrame();
+      });
     });
   }
 

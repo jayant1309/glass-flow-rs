@@ -191,11 +191,24 @@ export async function transferPlaybackTo(targetPeerId) {
 export function subscribeConnectEvents({ onCommand } = {}) {
   let es = null;
   let closed = false;
+  let sseOpen = false;
   let retryTimer = null;
   let pollTimer = null;
   let pollInFlight = false;
   let initialized = false;
   let lastProcessedSeq = 0;
+
+  const schedulePoll = () => {
+    if (closed) return;
+    clearTimeout(pollTimer);
+    const hidden = document.visibilityState === "hidden";
+    const delay = hidden ? 8000 : sseOpen ? 5000 : 450;
+    pollTimer = setTimeout(async () => {
+      if (closed) return;
+      if (!hidden) await pollCommands(false);
+      schedulePoll();
+    }, delay);
+  };
 
   const dispatchSequenced = (seq, cmd) => {
     if (!cmd || !cmd.action) return;
@@ -243,7 +256,12 @@ export function subscribeConnectEvents({ onCommand } = {}) {
     if (closed || typeof EventSource === "undefined") return;
     try {
       es = new EventSource("/api/connect/events");
+      es.onopen = () => {
+        sseOpen = true;
+        schedulePoll();
+      };
       es.addEventListener("ready", (ev) => {
+        sseOpen = true;
         try {
           const payload = JSON.parse(ev.data);
           if (!initialized && typeof payload?.latestSeq === "number") {
@@ -268,17 +286,21 @@ export function subscribeConnectEvents({ onCommand } = {}) {
         }
       });
       es.onerror = () => {
+        sseOpen = false;
         if (es) {
           es.close();
           es = null;
         }
         if (!closed) {
+          schedulePoll();
           clearTimeout(retryTimer);
           retryTimer = setTimeout(openSse, 2500);
         }
       };
     } catch {
+      sseOpen = false;
       if (!closed) {
+        schedulePoll();
         clearTimeout(retryTimer);
         retryTimer = setTimeout(openSse, 3000);
       }
@@ -289,6 +311,7 @@ export function subscribeConnectEvents({ onCommand } = {}) {
     if (!closed && document.visibilityState !== "hidden") {
       pollCommands(false);
       if (!es) openSse();
+      schedulePoll();
     }
   };
 
@@ -298,14 +321,14 @@ export function subscribeConnectEvents({ onCommand } = {}) {
   pollCommands(true).finally(() => {
     if (!closed) {
       openSse();
-      pollTimer = setInterval(() => pollCommands(false), 450);
+      schedulePoll();
     }
   });
 
   return () => {
     closed = true;
     clearTimeout(retryTimer);
-    clearInterval(pollTimer);
+    clearTimeout(pollTimer);
     document.removeEventListener("visibilitychange", onWake);
     window.removeEventListener("focus", onWake);
     if (es) es.close();

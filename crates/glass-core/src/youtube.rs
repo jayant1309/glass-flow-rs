@@ -1235,8 +1235,9 @@ impl YouTubeService {
 
     async fn lock_for_video(&self, video_id: &str, quality: &str) -> Arc<Mutex<()>> {
         let mut guard = self.video_locks.lock().await;
-        if guard.len() > 256 {
-            guard.clear();
+        if guard.len() > 128 {
+            // Only prune idle locks; never evict a lock currently held by an in-flight resolve.
+            guard.retain(|_, lock| Arc::strong_count(lock) > 1);
         }
         guard
             .entry((video_id.to_string(), quality.to_string()))
@@ -1416,12 +1417,10 @@ impl YouTubeService {
                         cached_len = slice.len();
                         let entry = AudioHeadEntry {
                             bytes: slice,
-                            total_length: total_length.or_else(|| {
-                                if status == 200 {
-                                    Some(cached_len as u64)
-                                } else {
-                                    None
-                                }
+                            total_length: total_length.or(if status == 200 {
+                                Some(cached_len as u64)
+                            } else {
+                                None
                             }),
                             mime_type,
                             codec: info.codec.clone(),

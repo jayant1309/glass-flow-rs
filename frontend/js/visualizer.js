@@ -17,7 +17,14 @@ export class AudioVisualizer {
 
     if (this.canvas) {
       this._resize();
-      window.addEventListener("resize", () => this._resize());
+      let resizeRaf = null;
+      window.addEventListener("resize", () => {
+        if (resizeRaf !== null) return;
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = null;
+          this._resize();
+        });
+      });
     }
   }
 
@@ -78,6 +85,12 @@ export class AudioVisualizer {
 
   _draw() {
     if (!this.ctx || !this.canvas) return;
+    if (
+      document.body.classList.contains("is-stage-switching") ||
+      document.body.classList.contains("is-veil-active")
+    ) {
+      return;
+    }
     const w = window.innerWidth;
     const h = window.innerHeight;
     const ctx = this.ctx;
