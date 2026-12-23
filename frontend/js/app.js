@@ -50,11 +50,9 @@ import { renderCrateStack } from "./inspoFeatures.js";
 import {
   cancelHeroTransition,
   canRunHeroTransition,
-  captureDockRect,
   captureRailCoverSource,
   getActiveMorphSnapshot,
-  runDockGlide,
-  runHeroMorph,
+  runVeilViewTransition,
 } from "./heroTransition.js";
 import {
   applyDetailHeaderTint,
@@ -606,21 +604,51 @@ function maybeTriggerCrossfade(currentTime, duration) {
   playNext(true, { crossfadeMs: fadeMs, targetIndex: targetIdx });
 }
 
+function applyViewDom(targetView) {
+  document.body.classList.toggle("view-home", targetView === "home");
+  document.body.classList.toggle("view-player", targetView === "player");
+  dom.tabHome.classList.toggle("is-active", targetView === "home");
+  dom.tabHome.setAttribute("aria-pressed", String(targetView === "home"));
+  dom.tabPlayer.classList.toggle("is-active", targetView === "player");
+  dom.tabPlayer.setAttribute("aria-pressed", String(targetView === "player"));
+  updatePlayerEmptyHint();
+  monochromeShell?.onViewChanged?.(targetView);
+  visualizer.setState({
+    visible: targetView === "player",
+    playing: document.body.classList.contains("is-playing"),
+  });
+}
+
+function flushHomeTasteRefreshIfNeeded() {
+  if (state.view === "home" && state.homeTasteDirty) {
+    state.homeTasteDirty = false;
+    state.homeListenChanges = 0;
+    loadHomeFeed(true);
+  }
+}
+
 function setView(view) {
   const prevView = state.view;
   const nextView = view === "player" ? "player" : "home";
   const changing = prevView !== nextView;
   closeSearch();
 
-  // Capture source cover & dock rect BEFORE toggling view (supports smooth mid-flight reversal;
-  // strictly never touches the rotating dock vinyl #dock-vinyl / #dock-art!)
-  const midFlight = changing ? getActiveMorphSnapshot() : null;
-  const prevDockRect = changing ? captureDockRect() : null;
-  const railSrc = changing && nextView === "player" ? captureRailCoverSource() : null;
+  if (!changing) {
+    cancelHeroTransition();
+    applyViewDom(nextView);
+    carousel?.resetHeroState?.();
+    if (nextView === "player") wakeCoverNeighbors();
+    return;
+  }
+
+  // Capture source cover coordinates BEFORE updating DOM or closing drawers
+  // (supports smooth mid-flight reversal; never touches #dock-vinyl / #dock-art).
+  const midFlight = getActiveMorphSnapshot();
+  const railSrc = nextView === "player" ? captureRailCoverSource({ allowCached: true }) : null;
 
   let fsFromRect = null;
   let fsActiveSrc = "";
-  if (changing && nextView === "home") {
+  if (nextView === "home") {
     if (midFlight) {
       fsFromRect = midFlight.rect;
       fsActiveSrc = midFlight.src;
@@ -636,99 +664,84 @@ function setView(view) {
     }
   }
 
-  if (!changing) {
-    cancelHeroTransition();
-    carousel?.resetHeroState?.();
-  }
-
   state.view = nextView;
-  document.body.classList.toggle("view-home", state.view === "home");
-  document.body.classList.toggle("view-player", state.view === "player");
-  dom.tabHome.classList.toggle("is-active", state.view === "home");
-  dom.tabHome.setAttribute("aria-pressed", String(state.view === "home"));
-  dom.tabPlayer.classList.toggle("is-active", state.view === "player");
-  dom.tabPlayer.setAttribute("aria-pressed", String(state.view === "player"));
 
-  updatePlayerEmptyHint();
-  monochromeShell?.onViewChanged?.(state.view);
-  visualizer.setState({
-    visible: state.view === "player",
-    playing: document.body.classList.contains("is-playing"),
-  });
-
-  if (changing && prevDockRect) {
-    runDockGlide(prevDockRect, state.view === "player" ? 480 : 450);
+  if (!canRunHeroTransition()) {
+    cancelHeroTransition();
+    if (nextView === "home") {
+      clearTimeout(coverIdleTimer);
+      carousel.setIdleFocus(false, true);
+      if (state.lyricsOpen) setLyricsOpen(false);
+      if (state.queueOpen) setQueueOpen(false);
+    }
+    applyViewDom(nextView);
+    carousel?.resetHeroState?.();
+    if (nextView === "player") wakeCoverNeighbors();
+    else flushHomeTasteRefreshIfNeeded();
+    return;
   }
 
-  if (state.view === "player") {
+  if (nextView === "player") {
     const fromRect = midFlight?.rect || railSrc?.rect || null;
     const heroSrc = midFlight?.src || railSrc?.src || "";
     const railWrapEl = railSrc?.wrapEl || document.getElementById("np-cover-wrap");
-
-    if (changing && fromRect && heroSrc && canRunHeroTransition() && state.queue.length > 0) {
+    const hasHero = Boolean(fromRect && heroSrc && state.queue.length > 0);
+    let toRect = null;
+    if (hasHero) {
       carousel.prepareHeroEntrance();
-      wakeCoverNeighbors();
-      const destCard = carousel.getActiveCardEl();
-      const liveTo = destCard?.getBoundingClientRect?.();
-      const toRect = liveTo && liveTo.width >= 60 ? liveTo : carousel.getRestingActiveRect();
-      runHeroMorph({
-        fromRect,
-        toRect,
-        src: heroSrc,
-        toPlayer: true,
-        sourceEl: railWrapEl,
-        destEl: destCard,
-        midwayMs: 200,
-        onMidway: () => carousel.animateFan(1, 380),
-        onRevealDest: () => carousel.setHeroHidden(false),
-        onDone: () => carousel.resetHeroState(),
-      });
-    } else {
-      cancelHeroTransition();
-      carousel.resetHeroState();
-      wakeCoverNeighbors();
-      if (changing) {
-        document.body.classList.add("is-stage-switching");
-        setTimeout(() => document.body.classList.remove("is-stage-switching"), 380);
-      }
+      toRect = carousel.getRestingActiveRect();
     }
+
+    runVeilViewTransition({
+      toPlayer: true,
+      fromRect: hasHero ? fromRect : null,
+      toRect: hasHero ? toRect : null,
+      src: hasHero ? heroSrc : "",
+      sourceEl: hasHero ? railWrapEl : null,
+      getDestEl: hasHero ? () => carousel.getActiveCardEl() : null,
+      onSwap: () => {
+        applyViewDom("player");
+        if (hasHero) carousel.prepareHeroEntrance();
+        wakeCoverNeighbors();
+      },
+      onRevealStart: () => {
+        if (hasHero) carousel.animateFan(1, 340);
+      },
+      onRevealDest: () => {
+        if (hasHero) carousel.setHeroHidden(false);
+      },
+      onDone: () => {
+        carousel.resetHeroState();
+      },
+    });
   } else {
-    clearTimeout(coverIdleTimer);
-    carousel.setIdleFocus(false, true);
-    // Ensure Fullscreen boxed Lyrics/Queue drawers never linger on Home
-    if (state.lyricsOpen) setLyricsOpen(false);
-    if (state.queueOpen) setQueueOpen(false);
-
-    const railDst =
-      changing && fsFromRect && fsActiveSrc
-        ? captureRailCoverSource({ allowCached: true })
-        : null;
-
-    if (changing && fsFromRect && fsActiveSrc && railDst && canRunHeroTransition()) {
-      carousel.prepareHeroExit(230);
-      runHeroMorph({
-        fromRect: fsFromRect,
-        toRect: railDst.rect,
-        src: fsActiveSrc,
-        toPlayer: false,
-        sourceEl: null,
-        destEl: railDst.wrapEl,
-        onDone: () => carousel.resetHeroState(),
-      });
-    } else {
-      cancelHeroTransition();
-      carousel.resetHeroState();
-      if (changing) {
-        document.body.classList.add("is-stage-switching");
-        setTimeout(() => document.body.classList.remove("is-stage-switching"), 360);
-      }
+    const railDst = fsFromRect && fsActiveSrc ? captureRailCoverSource({ allowCached: true }) : null;
+    const hasHero = Boolean(fsFromRect && fsActiveSrc && railDst);
+    if (hasHero && !document.body.classList.contains("view-home")) {
+      carousel.prepareHeroExit(190);
     }
 
-    if (state.homeTasteDirty) {
-      state.homeTasteDirty = false;
-      state.homeListenChanges = 0;
-      loadHomeFeed(true);
-    }
+    runVeilViewTransition({
+      toPlayer: false,
+      fromRect: hasHero ? fsFromRect : null,
+      toRect: hasHero ? railDst.rect : null,
+      src: hasHero ? fsActiveSrc : "",
+      sourceEl: null,
+      destEl: hasHero ? railDst.wrapEl : null,
+      onSwap: () => {
+        clearTimeout(coverIdleTimer);
+        carousel.setIdleFocus(false, true);
+        // Close Fullscreen boxed drawers behind peak frost instead of slamming them pre-fade.
+        if (state.lyricsOpen) setLyricsOpen(false);
+        if (state.queueOpen) setQueueOpen(false);
+        applyViewDom("home");
+        carousel.resetHeroState();
+      },
+      onDone: () => {
+        carousel.resetHeroState();
+        flushHomeTasteRefreshIfNeeded();
+      },
+    });
   }
 }
 

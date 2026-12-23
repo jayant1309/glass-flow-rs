@@ -6245,7 +6245,7 @@ body.opt-visualizer.view-player.is-playing .visualizer-canvas {
   pointer-events: none;
   opacity: 1;
   transform: translate3d(0, 0, 0);
-  transition: opacity 340ms var(--ease-fluid) 130ms, transform 380ms var(--ease-fluid) 130ms;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1) 40ms, transform 320ms cubic-bezier(0.22, 1, 0.36, 1) 40ms;
 }
 
 /* Smoothly tuck away Browse, CD rotation, Visualizer toggles & Karaoke badge after 6s idle */
@@ -6280,7 +6280,7 @@ body.view-home .stage-top-controls {
   visibility: hidden;
   opacity: 0;
   transform: translate3d(0, -4px, 0);
-  transition: opacity 180ms ease;
+  transition: none;
 }
 
 .stage-pill-btn {
@@ -9466,7 +9466,60 @@ body:not(.is-mobile):not(.is-tv) .np-rail-toggle-btn {
   z-index: 5;
 }
 
-/* ---- B. WKWebView Zero-Jitter View Switch & Pure-GPU Hero Morph ---- */
+/* ---- B. WKWebView Zero-Jitter Frosted Veil View Switch + Pure-GPU Hero Glide ---- */
+.view-transition-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 86% 74% at 50% 46%,
+    rgba(var(--accent-rgb, 110, 120, 150), 0.24) 0%,
+    rgba(10, 10, 15, 0.82) 62%,
+    rgba(6, 6, 10, 0.92) 100%
+  );
+  backdrop-filter: blur(42px) saturate(165%);
+  -webkit-backdrop-filter: blur(42px) saturate(165%);
+}
+
+.view-transition-veil[data-veil-tone="paper"] {
+  background: radial-gradient(
+    ellipse 86% 74% at 50% 46%,
+    rgba(var(--accent-rgb, 120, 124, 156), 0.2) 0%,
+    rgba(242, 242, 247, 0.88) 64%,
+    rgba(238, 238, 244, 0.94) 100%
+  );
+  backdrop-filter: blur(42px) saturate(160%);
+  -webkit-backdrop-filter: blur(42px) saturate(160%);
+}
+
+body.is-veil-active .view-transition-veil {
+  visibility: visible;
+  will-change: opacity;
+}
+
+body.opt-disable-blur .view-transition-veil {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: radial-gradient(
+    ellipse 82% 72% at 50% 46%,
+    rgba(var(--accent-rgb, 110, 120, 150), 0.2) 0%,
+    rgba(10, 10, 14, 0.95) 68%,
+    rgba(6, 6, 10, 0.98) 100%
+  );
+}
+
+body.opt-disable-blur .view-transition-veil[data-veil-tone="paper"] {
+  background: radial-gradient(
+    ellipse 82% 72% at 50% 46%,
+    rgba(var(--accent-rgb, 120, 124, 156), 0.16) 0%,
+    rgba(244, 244, 248, 0.96) 68%,
+    rgba(238, 238, 244, 0.98) 100%
+  );
+}
+
 .np-hero-morph {
   position: fixed;
   left: 0;
@@ -9479,8 +9532,8 @@ body:not(.is-mobile):not(.is-tv) .np-rail-toggle-btn {
   will-change: transform, opacity;
   background: #121214;
   box-shadow:
-    0 24px 58px rgba(0, 0, 0, 0.5),
-    0 8px 20px rgba(0, 0, 0, 0.32);
+    0 28px 66px rgba(0, 0, 0, 0.56),
+    0 10px 24px rgba(0, 0, 0, 0.34);
 }
 
 .np-hero-morph::after {
@@ -9522,18 +9575,21 @@ body.is-hero-morphing .cf-card-art {
   transition: none !important;
 }
 
-/* Pure single-group alpha fade on #app-shell — NEVER double-fade .home-view inside #app-shell! */
-.app-shell {
+/* Desktop swaps #app-shell and .stage instantly behind peak frosted veil:
+   zero group-opacity flattening across nested live blurs and zero idle GPU layers. */
+body:not(.is-mobile):not(.is-tv) .app-shell {
   opacity: 1;
-  transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1) 30ms;
-  will-change: opacity;
+  visibility: visible;
+  transition: none;
+  will-change: auto;
 }
 
-body.view-player .app-shell {
+body:not(.is-mobile):not(.is-tv).view-player .app-shell {
   opacity: 0;
+  visibility: hidden;
   transform: none;
   pointer-events: none;
-  transition: opacity 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: none;
 }
 
 body:not(.is-mobile):not(.is-tv) .home-view,
@@ -9543,20 +9599,22 @@ body:not(.is-mobile):not(.is-tv).view-player .home-view {
   transition: none;
 }
 
-.stage {
+body:not(.is-mobile):not(.is-tv) .stage {
   opacity: 0;
+  visibility: hidden;
   transform: none;
-  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity;
+  transition: none;
+  will-change: auto;
 }
 
-body.view-player .stage {
+body:not(.is-mobile):not(.is-tv).view-player .stage {
   opacity: 1;
+  visibility: visible;
   transform: none;
-  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: none;
 }
 
-/* Pause moving aurora blobs & lock rail width during view switch so GPU has 100% headroom */
+/* Pause moving aurora blobs & lock rail/dock transitions during veil switch */
 body.is-stage-switching .aurora-blob {
   animation-play-state: paused !important;
 }
@@ -9566,10 +9624,9 @@ body.is-stage-switching .np-rail {
   transition: none !important;
 }
 
-/* Dock glides purely on GPU transform via runDockGlide (zero left/width animation, zero opacity:0 blink) */
-body:not(.is-mobile):not(.is-tv) .player-dock {
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-  will-change: transform;
+body.is-stage-switching .player-dock,
+body.is-veil-active .player-dock {
+  transition: none !important;
 }
 
 /* Sticky Album Tracklist Column Header + Album Summary Footer */

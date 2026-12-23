@@ -1,23 +1,25 @@
 /**
- * Glass Flow — Seamless 120Hz Pure-GPU Hero & Dock Transition
+ * Glass Flow — Frosted Veil + Pure-GPU Hero Glide Transition
  *
- * Fixes all WKWebView view-switch glitches:
- *  1. Keyframe-level cubic-bezier easing across 100% of flight (never WAAPI effect-level easing + offset,
- *     which compressed travel into ~115ms and faded the cover to black mid-transition).
- *  2. Zero opacity dip: `.np-hero-morph` stays 100% opaque until the destination cover is painted
- *     at 100% opacity directly underneath it for 1 rAF, then softly releases over 70ms.
- *  3. Hides BOTH source and destination slots via `.is-hero-hidden` so there is strictly ONE hero cover
- *     on screen at every instant (no ghost cover in fading rail/stage and no empty gray placeholder box).
- *  4. Mid-flight reversal: `getActiveMorphSnapshot()` captures live mid-air coordinates if interrupted.
- *  5. Continuous pure-GPU `transform` dock glide (`runDockGlide`) — zero `opacity: 0` dock blink,
- *     zero `left`/`width` blur reallocation, and rotating `#dock-vinyl` stays untouched.
+ * Eliminates WKWebView view-switch jitter and dock geometry snaps:
+ *  1. Single fixed artwork-tinted frosted veil (`#view-transition-veil`, z-index 150) smoothly pulls
+ *     opacity 0 → 1 (Phase 1), holds 1 paint frame at peak frost while `#app-shell`, `.stage`, and
+ *     `#player-dock` swap geometry instantly behind it (zero group-opacity flattening over nested
+ *     live blurs, zero visible `860px/78px/24px` ↔ `760px/76px/9999px` dock snap), then clears
+ *     1 → 0 (Phase 2).
+ *  2. Strictly ONE `.np-hero-morph` cover (z-index 200) glides continuously above the frosted veil
+ *     using center-preserving GPU `transform` with a subtle mid-flight depth push.
+ *  3. Source and destination cover slots hide via `.is-hero-hidden`; destination paints for 1 rAF
+ *     underneath before a 75ms linear release dissolve (zero alpha dip or empty-box flash).
+ *  4. Rapid mid-flight reversals capture live morph coordinates + veil opacity so toggles never
+ *     blink, and if the DOM already matches the target view before swap fired, skip the swap.
+ *  5. Never touches the rotating dock vinyl (`#dock-vinyl` / `#dock-art`).
  */
 
 let activeCleanup = null;
 let activeMorphEl = null;
 let activeMorphSrc = "";
 let cachedRailRect = null;
-let activeDockAnim = null;
 
 export function canRunHeroTransition() {
   return (
@@ -37,12 +39,20 @@ export function getActiveMorphSnapshot() {
   };
 }
 
-export function cancelHeroTransition({ keepStageClasses = false } = {}) {
+export function cancelHeroTransition({ keepStageClasses = false, keepVeil = false } = {}) {
   if (activeCleanup) {
-    activeCleanup({ immediate: true, keepStageClasses });
+    activeCleanup({ immediate: true, keepStageClasses, keepVeil });
     activeCleanup = null;
   } else if (!keepStageClasses) {
     document.body.classList.remove("is-stage-switching", "is-hero-morphing");
+    if (!keepVeil) {
+      document.body.classList.remove("is-veil-active");
+      const veil = document.getElementById("view-transition-veil");
+      if (veil) {
+        veil.style.opacity = "";
+        delete veil.dataset.veilTone;
+      }
+    }
   }
 }
 
@@ -84,184 +94,177 @@ export function captureRailCoverSource({ allowCached = false } = {}) {
   return null;
 }
 
-export function captureDockRect() {
-  const dock = document.getElementById("player-dock");
-  if (!dock || !canRunHeroTransition()) return null;
-  const r = dock.getBoundingClientRect();
-  if (r.width < 40 || r.height < 20) return null;
-  return { left: r.left, top: r.top, width: r.width, height: r.height, bottom: r.bottom };
+function makeCenterTransform(cx, cy, sx, sy, baseW, baseH) {
+  const tx = cx - (baseW * sx) / 2;
+  const ty = cy - (baseH * sy) / 2;
+  return `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+}
+
+function readVeilOpacity(veil) {
+  if (!veil) return 0;
+  const parsed = parseFloat(getComputedStyle(veil).opacity);
+  return Number.isFinite(parsed) ? Math.max(0, Math.min(1, parsed)) : 0;
+}
+
+function resolveVisualRadius(el, fallback) {
+  if (!el) return fallback;
+  const parsed = parseFloat(getComputedStyle(el).borderTopLeftRadius);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 /**
- * Smoothly glides `#player-dock` between its Browse position and centered Fullscreen pill position
- * using ONLY GPU `transform` (zero `left`/`width` animation, zero `opacity: 0` blink).
+ * Runs the frosted veil swap with an optional pure-GPU hero cover glide above the veil.
+ * If no cover rect/src is provided, performs the exact same frosted veil focus-pull swap.
  */
-export function runDockGlide(prevRect, durationMs = 480) {
-  const dock = document.getElementById("player-dock");
-  if (activeDockAnim) {
-    try {
-      activeDockAnim.cancel();
-    } catch {
-      // Ignore
-    }
-    activeDockAnim = null;
-  }
-  if (!dock || !prevRect || !canRunHeroTransition()) return;
-
-  const nextRect = dock.getBoundingClientRect();
-  if (nextRect.width < 40 || nextRect.height < 20) return;
-
-  const dx = prevRect.left + prevRect.width / 2 - (nextRect.left + nextRect.width / 2);
-  const dy = prevRect.bottom - nextRect.bottom;
-  if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
-
-  const rawScale =
-    parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--ui-scale-factor")) || 1;
-  const scaleStr = rawScale.toFixed(3);
-
-  const anim = dock.animate(
-    [
-      {
-        transform: `translate3d(calc(-50% + ${dx.toFixed(2)}px), ${dy.toFixed(2)}px, 0) scale(${scaleStr})`,
-        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-      },
-      {
-        transform: `translate3d(-50%, 0px, 0) scale(${scaleStr})`,
-      },
-    ],
-    {
-      duration: durationMs,
-      fill: "none",
-    }
-  );
-  activeDockAnim = anim;
-  const clear = () => {
-    if (activeDockAnim === anim) activeDockAnim = null;
-  };
-  anim.onfinish = clear;
-  anim.oncancel = clear;
-}
-
-/**
- * Seamless pure-GPU `transform` hero cover flight with zero opacity dip.
- */
-export function runHeroMorph({
-  fromRect,
-  toRect,
-  src,
+export function runVeilViewTransition({
   toPlayer,
+  fromRect = null,
+  toRect = null,
+  src = "",
   sourceEl = null,
   destEl = null,
-  midwayMs = 0,
-  onMidway = null,
+  getDestEl = null,
+  onSwap = null,
+  onRevealStart = null,
   onRevealDest = null,
   onDone = null,
 }) {
-  cancelHeroTransition({ keepStageClasses: true });
-  if (!fromRect || !toRect || !src || !canRunHeroTransition()) {
-    document.body.classList.remove("is-stage-switching", "is-hero-morphing");
+  const veil = document.getElementById("view-transition-veil");
+  const startVeilOpacity = readVeilOpacity(veil);
+
+  // Cancel any in-flight transition while preserving current veil state for smooth reversal.
+  cancelHeroTransition({ keepStageClasses: true, keepVeil: true });
+
+  if (!canRunHeroTransition() || !veil) {
+    onSwap?.();
+    onRevealStart?.();
     onRevealDest?.();
+    document.body.classList.remove("is-stage-switching", "is-hero-morphing", "is-veil-active");
     onDone?.();
     return;
   }
 
-  const baseW = Math.max(fromRect.width, toRect.width);
-  const baseH = Math.max(fromRect.height, toRect.height);
-  if (baseW < 24 || baseH < 24) {
-    document.body.classList.remove("is-stage-switching", "is-hero-morphing");
-    onRevealDest?.();
-    onDone?.();
-    return;
-  }
+  const targetClass = toPlayer ? "view-player" : "view-home";
+  const domAlreadyTarget = document.body.classList.contains(targetClass);
+  const rootTheme = document.documentElement.dataset.theme;
+  const veilTone = !toPlayer && rootTheme === "paper" ? "paper" : "dark";
+  veil.dataset.veilTone = veilTone;
+  veil.style.opacity = startVeilOpacity.toFixed(3);
 
-  const fromSx = fromRect.width / baseW;
-  const fromSy = fromRect.height / baseH;
-  const toSx = toRect.width / baseW;
-  const toSy = toRect.height / baseH;
-  const targetVisualRadius = toPlayer ? 26 : 22;
-  const baseRadius = Math.max(18, Math.min(34, targetVisualRadius / Math.max(0.5, toSx)));
+  const hasCover =
+    Boolean(fromRect && toRect && src) &&
+    fromRect.width >= 24 &&
+    fromRect.height >= 24 &&
+    toRect.width >= 24 &&
+    toRect.height >= 24;
 
-  const fromTransform = `translate3d(${fromRect.left.toFixed(2)}px, ${fromRect.top.toFixed(2)}px, 0) scale(${fromSx.toFixed(4)}, ${fromSy.toFixed(4)})`;
-  const toTransform = `translate3d(${toRect.left.toFixed(2)}px, ${toRect.top.toFixed(2)}px, 0) scale(${toSx.toFixed(4)}, ${toSy.toFixed(4)})`;
+  document.body.classList.add("is-stage-switching", "is-veil-active");
 
-  const morph = document.createElement("div");
-  morph.className = "np-hero-morph";
-  morph.style.width = `${baseW.toFixed(2)}px`;
-  morph.style.height = `${baseH.toFixed(2)}px`;
-  morph.style.borderRadius = `${baseRadius.toFixed(1)}px`;
-  morph.style.transform = fromTransform;
-
-  const img = document.createElement("img");
-  img.src = src;
-  img.alt = "";
-  img.referrerPolicy = "no-referrer";
-  img.draggable = false;
-  morph.appendChild(img);
-  document.body.appendChild(morph);
-
-  activeMorphEl = morph;
-  activeMorphSrc = src;
-
-  if (sourceEl) sourceEl.classList.add("is-hero-hidden");
-  if (destEl) destEl.classList.add("is-hero-hidden");
-
-  document.body.classList.add("is-stage-switching", "is-hero-morphing");
-
-  const duration = toPlayer ? 540 : 480;
-  let anim = null;
+  let morph = null;
+  let morphAnim = null;
   let releaseAnim = null;
-  let midwayTimer = null;
+  let veilAnim = null;
   let safetyTimer = null;
+  let hiddenSourceEl = null;
+  let hiddenDestEl = null;
   let finished = false;
+  let swapped = domAlreadyTarget;
+  let veilCleared = false;
+  let flightDone = !hasCover;
   let destRevealed = false;
+  let releasing = false;
+
+  const currentDestEl = () => destEl || getDestEl?.() || null;
+
+  const hideSource = () => {
+    if (hasCover && sourceEl) {
+      hiddenSourceEl = sourceEl;
+      hiddenSourceEl.classList.add("is-hero-hidden");
+    }
+  };
+
+  const hideDest = () => {
+    if (!hasCover) return;
+    const el = currentDestEl();
+    if (el && el !== hiddenDestEl) {
+      if (hiddenDestEl) hiddenDestEl.classList.remove("is-hero-hidden");
+      hiddenDestEl = el;
+      hiddenDestEl.classList.add("is-hero-hidden");
+    }
+  };
 
   const revealDestination = () => {
     if (destRevealed) return;
     destRevealed = true;
-    if (destEl) destEl.classList.remove("is-hero-hidden");
+    if (hiddenDestEl) {
+      hiddenDestEl.classList.remove("is-hero-hidden");
+      hiddenDestEl = null;
+    }
+    const el = currentDestEl();
+    if (el) el.classList.remove("is-hero-hidden");
     onRevealDest?.();
   };
 
-  const finalize = ({ keepStageClasses = false } = {}) => {
+  const stopAnimations = () => {
+    for (const a of [morphAnim, releaseAnim, veilAnim]) {
+      if (!a) continue;
+      try {
+        a.cancel();
+      } catch {
+        // Ignore cancelled/finished WAAPI errors
+      }
+    }
+    morphAnim = null;
+    releaseAnim = null;
+    veilAnim = null;
+  };
+
+  const finalize = ({ keepStageClasses = false, keepVeil = false } = {}) => {
     if (finished) return;
     finished = true;
-    if (midwayTimer) clearTimeout(midwayTimer);
     if (safetyTimer) clearTimeout(safetyTimer);
-    if (anim) {
-      try {
-        anim.cancel();
-      } catch {
-        // Ignore
-      }
+    if (!keepVeil) stopAnimations();
+    else {
+      // Preserve live veil opacity inline so the interrupting transition continues seamlessly.
+      const liveOp = readVeilOpacity(veil);
+      stopAnimations();
+      veil.style.opacity = liveOp.toFixed(3);
     }
-    if (releaseAnim) {
-      try {
-        releaseAnim.cancel();
-      } catch {
-        // Ignore
-      }
-    }
+
     revealDestination();
-    if (sourceEl) sourceEl.classList.remove("is-hero-hidden");
-    morph.remove();
-    if (activeMorphEl === morph) {
-      activeMorphEl = null;
-      activeMorphSrc = "";
+    if (hiddenSourceEl) {
+      hiddenSourceEl.classList.remove("is-hero-hidden");
+      hiddenSourceEl = null;
+    }
+    if (morph) {
+      morph.remove();
+      if (activeMorphEl === morph) {
+        activeMorphEl = null;
+        activeMorphSrc = "";
+      }
+      morph = null;
+    }
+    if (!keepVeil) {
+      veil.style.opacity = "";
+      delete veil.dataset.veilTone;
+      document.body.classList.remove("is-veil-active");
     }
     if (!keepStageClasses) {
       document.body.classList.remove("is-stage-switching", "is-hero-morphing");
     }
     if (activeCleanup === cleanupHandler) activeCleanup = null;
-    onDone?.();
+    if (!keepStageClasses && !keepVeil) onDone?.();
   };
 
-  const cleanupHandler = ({ immediate = false, keepStageClasses = false } = {}) => {
-    if (immediate) {
-      finalize({ keepStageClasses });
+  const maybeComplete = () => {
+    if (finished || releasing || !veilCleared || !flightDone) return;
+    if (!morph) {
+      finalize({ keepStageClasses: false, keepVeil: false });
       return;
     }
-    // Reveal destination cover at 100% opacity directly underneath morph FIRST,
-    // wait 1 rAF so WKWebView composites it, then dissolve morph cleanly with zero alpha dip.
+    releasing = true;
+    // Paint destination cover at 100% opacity directly underneath morph for 1 rAF,
+    // then linearly dissolve morph over 75ms (zero alpha dip or ghost).
     revealDestination();
     requestAnimationFrame(() => {
       if (finished) return;
@@ -270,40 +273,183 @@ export function runHeroMorph({
         easing: "linear",
         fill: "forwards",
       });
-      releaseAnim.onfinish = () => finalize({ keepStageClasses: false });
-      releaseAnim.oncancel = () => finalize({ keepStageClasses: false });
+      releaseAnim.onfinish = () => finalize({ keepStageClasses: false, keepVeil: false });
+      releaseAnim.oncancel = () => {
+        if (!finished) finalize({ keepStageClasses: false, keepVeil: false });
+      };
     });
   };
 
+  const cleanupHandler = ({ immediate = false, keepStageClasses = false, keepVeil = false } = {}) => {
+    if (immediate) {
+      finalize({ keepStageClasses, keepVeil });
+    }
+  };
   activeCleanup = cleanupHandler;
 
-  if (onMidway && midwayMs > 0) {
-    midwayTimer = setTimeout(() => {
-      midwayTimer = null;
-      if (!finished) onMidway();
-    }, midwayMs);
+  const fadeInDuration = domAlreadyTarget
+    ? 0
+    : Math.max(85, Math.round((toPlayer ? 175 : 165) * (1 - startVeilOpacity)));
+  const fadeOutDuration = domAlreadyTarget
+    ? Math.max(160, Math.round(300 * Math.max(0.35, startVeilOpacity)))
+    : toPlayer
+      ? 330
+      : 300;
+  const flightDuration = domAlreadyTarget
+    ? Math.max(260, fadeOutDuration + 50)
+    : toPlayer
+      ? 560
+      : 500;
+
+  if (hasCover) {
+    const baseW = Math.max(fromRect.width, toRect.width);
+    const baseH = Math.max(fromRect.height, toRect.height);
+    const fromSx = fromRect.width / baseW;
+    const fromSy = fromRect.height / baseH;
+    const toSx = toRect.width / baseW;
+    const toSy = toRect.height / baseH;
+
+    const fromCx = fromRect.left + fromRect.width / 2;
+    const fromCy = fromRect.top + fromRect.height / 2;
+    const toCx = toRect.left + toRect.width / 2;
+    const toCy = toRect.top + toRect.height / 2;
+
+    const depthScale = toPlayer ? 1.036 : 1.028;
+    const midLiftY = toPlayer ? -8 : -5;
+    const midCx = fromCx + (toCx - fromCx) * 0.48;
+    const midCy = fromCy + (toCy - fromCy) * 0.48 + midLiftY;
+    const midSx = (fromSx + (toSx - fromSx) * 0.48) * depthScale;
+    const midSy = (fromSy + (toSy - fromSy) * 0.48) * depthScale;
+
+    const fallbackRadius = toPlayer ? 26 : 16;
+    const targetVisualRadius = resolveVisualRadius(currentDestEl(), fallbackRadius);
+    const baseRadius = Math.max(14, Math.min(34, targetVisualRadius / Math.max(0.45, toSx)));
+
+    const fromTransform = makeCenterTransform(fromCx, fromCy, fromSx, fromSy, baseW, baseH);
+    const midTransform = makeCenterTransform(midCx, midCy, midSx, midSy, baseW, baseH);
+    const toTransform = makeCenterTransform(toCx, toCy, toSx, toSy, baseW, baseH);
+
+    morph = document.createElement("div");
+    morph.className = "np-hero-morph";
+    morph.style.width = `${baseW.toFixed(2)}px`;
+    morph.style.height = `${baseH.toFixed(2)}px`;
+    morph.style.borderRadius = `${baseRadius.toFixed(1)}px`;
+    morph.style.transform = fromTransform;
+
+    const img = document.createElement("img");
+    img.src = src;
+    img.alt = "";
+    img.referrerPolicy = "no-referrer";
+    img.draggable = false;
+    morph.appendChild(img);
+    document.body.appendChild(morph);
+
+    activeMorphEl = morph;
+    activeMorphSrc = src;
+
+    document.body.classList.add("is-hero-morphing");
+    hideSource();
+    hideDest();
+
+    requestAnimationFrame(() => {
+      if (finished || !morph) return;
+      morphAnim = morph.animate(
+        [
+          {
+            transform: fromTransform,
+            offset: 0,
+            easing: "cubic-bezier(0.32, 0, 0.24, 1)",
+          },
+          {
+            transform: midTransform,
+            offset: 0.44,
+            easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          },
+          {
+            transform: toTransform,
+            offset: 1,
+          },
+        ],
+        {
+          duration: flightDuration,
+          fill: "forwards",
+        }
+      );
+      morphAnim.onfinish = () => {
+        flightDone = true;
+        maybeComplete();
+      };
+      morphAnim.oncancel = () => {
+        flightDone = true;
+      };
+    });
   }
 
-  requestAnimationFrame(() => {
+  const runPhase2 = (fromOpacity) => {
     if (finished) return;
-    anim = morph.animate(
-      [
-        {
-          transform: fromTransform,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        },
-        {
-          transform: toTransform,
-        },
-      ],
+    onRevealStart?.();
+    if (fromOpacity <= 0.01) {
+      veil.style.opacity = "0";
+      veilCleared = true;
+      maybeComplete();
+      return;
+    }
+    veil.style.opacity = fromOpacity.toFixed(3);
+    veilAnim = veil.animate(
+      [{ opacity: fromOpacity }, { opacity: 0 }],
       {
-        duration,
+        duration: fadeOutDuration,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
         fill: "forwards",
       }
     );
-    anim.onfinish = () => cleanupHandler({ immediate: false });
-    anim.oncancel = () => finalize({ keepStageClasses: false });
-  });
+    veilAnim.onfinish = () => {
+      veil.style.opacity = "0";
+      veilCleared = true;
+      maybeComplete();
+    };
+    veilAnim.oncancel = () => {
+      veilCleared = true;
+    };
+  };
 
-  safetyTimer = setTimeout(() => finalize({ keepStageClasses: false }), duration + 260);
+  if (domAlreadyTarget) {
+    // Interrupted before the DOM swapped: reverse straight back without touching view classes.
+    runPhase2(startVeilOpacity);
+  } else {
+    // Phase 1: raise single frosted veil, swap DOM behind peak blur after 1 paint frame, then clear.
+    veilAnim = veil.animate(
+      [{ opacity: startVeilOpacity }, { opacity: 1 }],
+      {
+        duration: fadeInDuration,
+        easing: "cubic-bezier(0.32, 0, 0.24, 1)",
+        fill: "forwards",
+      }
+    );
+    veilAnim.onfinish = () => {
+      if (finished) return;
+      veil.style.opacity = "1";
+      requestAnimationFrame(() => {
+        if (finished) return;
+        if (!swapped) {
+          swapped = true;
+          onSwap?.();
+          hideDest();
+        }
+        // Hold peak frost for 1 paint frame so the new view & dock geometry commit cleanly.
+        requestAnimationFrame(() => {
+          if (finished) return;
+          runPhase2(1);
+        });
+      });
+    };
+    veilAnim.oncancel = () => {
+      // Cancelled during rapid toggle; interrupting call owns cleanup.
+    };
+  }
+
+  safetyTimer = setTimeout(
+    () => finalize({ keepStageClasses: false, keepVeil: false }),
+    Math.max(flightDuration, fadeInDuration + fadeOutDuration) + 320
+  );
 }
