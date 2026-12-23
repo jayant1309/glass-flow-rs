@@ -153,7 +153,6 @@ const state = {
   ambientSlot: 0,
   radioFetching: false,
   queueMode: "radio", // "radio" | "playlist"
-  consecutiveEarlySkips: 0,
   spotifyProfile: null,
   refreshSeed: 0,
   homeTasteDirty: false,
@@ -386,16 +385,6 @@ function resetListenTelemetry(track) {
 
 function flushListenTelemetry(manualSkip = false) {
   if (!activeListenTrack) return;
-  const isEarlySkip =
-    manualSkip &&
-    activeListenSec < 18 &&
-    (activeListenDuration === 0 || activeListenSec / activeListenDuration < 0.2);
-  if (isEarlySkip) {
-    state.consecutiveEarlySkips += 1;
-  } else if (activeListenSec >= 18) {
-    state.consecutiveEarlySkips = 0;
-  }
-
   const changed = recordListenOutcome(
     activeListenTrack,
     activeListenSec,
@@ -528,6 +517,7 @@ function saveState() {
         volume: state.volume,
         shuffle: state.shuffle,
         repeat: state.repeat,
+        queueMode: state.queueMode,
         savedPlaylists: state.savedPlaylists,
       })
     );
@@ -552,6 +542,7 @@ function loadState() {
     }
     if (typeof saved.shuffle === "boolean") state.shuffle = saved.shuffle;
     if (["off", "all", "one"].includes(saved.repeat)) state.repeat = saved.repeat;
+    if (["radio", "playlist"].includes(saved.queueMode)) state.queueMode = saved.queueMode;
     if (Array.isArray(saved.savedPlaylists)) state.savedPlaylists = saved.savedPlaylists;
   } catch {
     // Ignore
@@ -1002,8 +993,20 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
   }
 
   updatePlayerEmptyHint();
-  carousel.setActiveIndex(index);
-  wakeCoverNeighbors();
+  const shouldReturnToIdle =
+    Boolean(opts?.fromKeyboard) &&
+    !state.lyricsOpen &&
+    !state.queueOpen &&
+    state.view === "player" &&
+    !document.body.classList.contains("is-mobile") &&
+    !document.body.classList.contains("is-tv") &&
+    Boolean(carousel?.isIdleOrReturning?.());
+  carousel.setActiveIndex(index, false, { returnToIdle: shouldReturnToIdle });
+  if (shouldReturnToIdle) {
+    clearTimeout(coverIdleTimer);
+  } else {
+    wakeCoverNeighbors();
+  }
   updateDockTrack(track);
   updateAmbientBackdrop(track.thumbnail, track.thumbnailFallback);
   renderQueueDrawer();
@@ -1078,15 +1081,9 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
       .catch(() => {});
   }
 
-  // Trigger engine-driven radio queue & instant-skip audio head prefetch
-  const remainingAhead = state.queue.length - 1 - state.activeIndex;
-  if (
-    state.queueMode === "radio" &&
-    (remainingAhead === 0 || state.consecutiveEarlySkips >= 2)
-  ) {
-    state.consecutiveEarlySkips = 0;
-    rebuildRadioTail(track);
-  } else {
+  // Keep existing upcoming queue intact on skips; only append radio tracks when buffer runs low.
+  // Queue is rebuilt only on explicit Refresh Up Next or Dislike.
+  if (state.queueMode === "radio") {
     ensureInfiniteQueue(track);
   }
   scheduleNeighborPrefetch();
@@ -1346,7 +1343,7 @@ function playNext(fromAutoEnd = false, opts = {}) {
   }
 }
 
-function playPrev() {
+function playPrev(opts = {}) {
   if (state.remotePeer) {
     dispatchRemoteCommand({ action: "prev" });
     return;
@@ -1357,9 +1354,9 @@ function playPrev() {
     return;
   }
   if (state.activeIndex > 0) {
-    playTrackAt(state.activeIndex - 1, true);
+    playTrackAt(state.activeIndex - 1, true, 0, opts);
   } else if (state.repeat === "all") {
-    playTrackAt(state.queue.length - 1, true);
+    playTrackAt(state.queue.length - 1, true, 0, opts);
   } else {
     audio.seek(0);
   }
@@ -1392,7 +1389,6 @@ function startSmartQueueForTrack(clickedTrack, switchToPlayer = true) {
   }
 
   state.queueMode = "radio";
-  state.consecutiveEarlySkips = 0;
   state.queue = [...leftHistory, { ...clickedTrack, _auto: false }];
   state.activeIndex = leftHistory.length;
 
@@ -1426,7 +1422,6 @@ function startPlaylistPlayback(tracks, startIndex = 0, shuffleStart = false, swi
   }
 
   state.queueMode = "playlist";
-  state.consecutiveEarlySkips = 0;
   state.queue = ordered;
   state.activeIndex = targetIdx;
   carousel.setTracks(state.queue, state.activeIndex, true);
@@ -4488,8 +4483,7 @@ function bindUIEvents() {
         wakeCoverNeighbors();
         audio.seek(audio.currentTime + 10);
       } else {
-        wakeCoverNeighbors();
-        playNext(false);
+        playNext(false, { fromKeyboard: true });
       }
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
@@ -4497,8 +4491,7 @@ function bindUIEvents() {
         wakeCoverNeighbors();
         audio.seek(audio.currentTime - 10);
       } else {
-        wakeCoverNeighbors();
-        playPrev();
+        playPrev({ fromKeyboard: true });
       }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
@@ -4542,8 +4535,8 @@ function bindUIEvents() {
   audio.bindMediaSessionHandlers({
     onPlay: () => audio.play(),
     onPause: () => audio.pause(),
-    onPrev: () => playPrev(),
-    onNext: () => playNext(false),
+    onPrev: () => playPrev({ fromKeyboard: true }),
+    onNext: () => playNext(false, { fromKeyboard: true }),
     onSeek: (sec) => audio.seek(sec),
   });
 }
@@ -4761,8 +4754,8 @@ async function init() {
   });
 
   initTvAndMobileNav(platform, {
-    onPrev: () => playPrev(),
-    onNext: () => playNext(false),
+    onPrev: () => playPrev({ fromKeyboard: true }),
+    onNext: () => playNext(false, { fromKeyboard: true }),
     onTogglePlay: () => dom.btnPlay.click(),
     onSeekDelta: (delta) => audio.seek(Math.max(0, audio.currentTime + delta)),
     onBack: () => handleBackAction(),

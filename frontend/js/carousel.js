@@ -66,10 +66,12 @@ export class CoverFlowCarousel {
     this.tuckTarget = 0;
     this.tuckProgress = 0;
     this.tuckVelocity = 0;
-    // Sequenced idle track switch: "zoomOut" -> "untuck" -> release slide to _pendingSlideIndex
+    // Sequenced idle track switch: "zoomOut" -> "untuck" -> "slideBack" -> "holdBeforeIdle" -> re-hide
     this._idleSwitchPhase = null;
     this._pendingSlideIndex = null;
     this._holdTuckAt = 0;
+    this._returnToIdleAfterSlide = false;
+    this._idleHoldUntil = 0;
     this._stageRootEl = this.stageEl?.closest?.(".stage") || null;
     this._queueDrawerEl = document.getElementById("queue-drawer");
     this._splitSlidingActive = false;
@@ -135,6 +137,17 @@ export class CoverFlowCarousel {
         this.splitQueueOpen ||
         this.splitTarget > 0.5 ||
         this.tuckProgress > 0.45
+    );
+  }
+
+  isIdleOrReturning() {
+    if (this.splitLyricsOpen || this.splitQueueOpen || this.splitTarget > 0.5) return false;
+    return Boolean(
+      this._returnToIdleAfterSlide ||
+        this._idleSwitchPhase !== null ||
+        this.idleTarget === 1 ||
+        this.idleProgress > 0.05 ||
+        this.tuckProgress > 0.05
     );
   }
 
@@ -215,6 +228,8 @@ export class CoverFlowCarousel {
     this._idleSwitchPhase = null;
     this._pendingSlideIndex = null;
     this._holdTuckAt = 0;
+    this._returnToIdleAfterSlide = false;
+    this._idleHoldUntil = 0;
     this._setSplitSliding(Boolean(this.splitTarget));
     this._measure();
   }
@@ -447,6 +462,8 @@ export class CoverFlowCarousel {
     this._idleSwitchPhase = null;
     this._pendingSlideIndex = null;
     this._holdTuckAt = 0;
+    this._returnToIdleAfterSlide = false;
+    this._idleHoldUntil = 0;
     this.tracks = tracks.slice();
     const clamped = Math.max(0, Math.min(activeIndex, Math.max(0, this.tracks.length - 1)));
     this.targetIndex = clamped;
@@ -784,7 +801,7 @@ export class CoverFlowCarousel {
     }
   }
 
-  setActiveIndex(index, immediate = false) {
+  setActiveIndex(index, immediate = false, opts = {}) {
     if (!this.tracks.length) return;
     if (!immediate) this.wakeFanIfPending();
     const prevIdx = this.targetIndex;
@@ -800,6 +817,8 @@ export class CoverFlowCarousel {
       this._idleSwitchPhase = null;
       this._pendingSlideIndex = null;
       this._holdTuckAt = 0;
+      this._returnToIdleAfterSlide = false;
+      this._idleHoldUntil = 0;
       this._triggerSplitCoverFlip(prevIdx, clamped);
       return;
     }
@@ -807,35 +826,67 @@ export class CoverFlowCarousel {
       this._idleSwitchPhase = null;
       this._pendingSlideIndex = null;
       this._holdTuckAt = 0;
+      this._returnToIdleAfterSlide = false;
+      this._idleHoldUntil = 0;
       this.targetIndex = clamped;
       this.position = clamped;
       this.velocity = 0;
       this._ensureAnimating();
       return;
     }
-    // 3-stage idle track switch (handles BOTH fully tucked AND mid-animation right after 6s timeout):
-    // 1) Zoom active card back to normal size (hold side cards right where they are — never yank inward)
-    // 2) Fan out side cards smoothly
-    // 3) Slide carousel cleanly to the next/prev card
+    // Continuous keyboard skip while already sliding or during the post-slide settle hold:
+    // keep cards cleanly fanned out and slide straight to the new track (zero zoom/tuck flicker).
     if (
       !shouldFlip &&
-      (this._idleSwitchPhase !== null ||
-        (clamped !== prevIdx && (this.idleProgress > 0.05 || this.tuckProgress > 0.05)))
+      (this._idleSwitchPhase === "slideBack" || this._idleSwitchPhase === "holdBeforeIdle")
     ) {
+      this.targetIndex = clamped;
+      this.idleTarget = 0;
+      this.tuckTarget = 0;
+      this._idleHoldUntil = 0;
+      this._returnToIdleAfterSlide = Boolean(opts?.returnToIdle);
+      this._idleSwitchPhase = this._returnToIdleAfterSlide ? "slideBack" : null;
+      this._ensureAnimating();
+      return;
+    }
+    // 3-stage idle track switch (handles fully tucked, mid-animation, AND frame-0 re-hide):
+    // 1) Zoom active card back to normal size (hold side cards right where they are — never yank inward)
+    // 2) Fan out side cards smoothly
+    // 3) Slide carousel cleanly to the next/prev card (if returnToIdle, brief settle hold then re-hide)
+    const hidingActive =
+      this.idleProgress > 0.05 ||
+      this.tuckProgress > 0.05 ||
+      this.idleTarget === 1 ||
+      this.tuckTarget === 1;
+    if (!shouldFlip && (this._idleSwitchPhase !== null || (clamped !== prevIdx && hidingActive))) {
+      this._returnToIdleAfterSlide = Boolean(opts?.returnToIdle);
+      // Frame-0 re-hide (still practically flat & fanned out): skip zoomOut/untuck and slide cleanly
+      if (this._idleSwitchPhase === null && this.idleProgress <= 0.05 && this.tuckProgress <= 0.05) {
+        document.body.classList.remove("is-idle-focus");
+        this.idleTarget = 0;
+        this.tuckTarget = 0;
+        if (this.idleVelocity > 0) this.idleVelocity *= 0.2;
+        if (this.tuckVelocity > 0) this.tuckVelocity *= 0.2;
+        this.targetIndex = clamped;
+        this._idleSwitchPhase = this._returnToIdleAfterSlide ? "slideBack" : null;
+        this._idleHoldUntil = 0;
+        this._ensureAnimating();
+        return;
+      }
       this._pendingSlideIndex = clamped;
       if (this._idleSwitchPhase === null) {
         this._idleSwitchPhase = this.idleProgress > 0.05 ? "zoomOut" : "untuck";
         document.body.classList.remove("is-idle-focus");
         this.idleTarget = 0;
-        if (this.idleVelocity > 0) this.idleVelocity *= 0.25;
+        if (this.idleVelocity > 0) this.idleVelocity *= 0.2;
         if (this._idleSwitchPhase === "zoomOut") {
           this._holdTuckAt = Math.max(0, Math.min(1, this.tuckProgress));
           this.tuckTarget = this._holdTuckAt;
-          if (this.tuckVelocity > 0) this.tuckVelocity *= 0.25;
+          if (this.tuckVelocity > 0) this.tuckVelocity *= 0.2;
         } else {
           this._holdTuckAt = 0;
           this.tuckTarget = 0;
-          if (this.tuckVelocity > 0) this.tuckVelocity *= 0.25;
+          if (this.tuckVelocity > 0) this.tuckVelocity *= 0.2;
         }
       }
       this._ensureAnimating();
@@ -851,6 +902,8 @@ export class CoverFlowCarousel {
       this._idleSwitchPhase = null;
       this._pendingSlideIndex = null;
       this._holdTuckAt = 0;
+      this._returnToIdleAfterSlide = false;
+      this._idleHoldUntil = 0;
       this._measure();
       if (this._fanDelayTimer !== null) {
         this.cancelFan();
@@ -866,6 +919,8 @@ export class CoverFlowCarousel {
       this._idleSwitchPhase = null;
       this._pendingSlideIndex = null;
       this._holdTuckAt = 0;
+      this._returnToIdleAfterSlide = false;
+      this._idleHoldUntil = 0;
       if (this._fanDelayTimer !== null) {
         this.cancelFan();
         this.fanProgress = 1;
@@ -930,6 +985,15 @@ export class CoverFlowCarousel {
       this._idleSwitchPhase = null;
       this._pendingSlideIndex = null;
       this._holdTuckAt = 0;
+      this._returnToIdleAfterSlide = false;
+      this._idleHoldUntil = 0;
+    } else {
+      // Explicit wake (pointer/click/wheel) cancels any pending keyboard re-hide
+      this._returnToIdleAfterSlide = false;
+      this._idleHoldUntil = 0;
+      if (this._idleSwitchPhase === "slideBack" || this._idleSwitchPhase === "holdBeforeIdle") {
+        this._idleSwitchPhase = null;
+      }
     }
     document.body.classList.toggle("is-idle-focus", Boolean(enabled));
     const splitActive = this.splitLyricsOpen || this.splitQueueOpen;
@@ -980,6 +1044,8 @@ export class CoverFlowCarousel {
       this._idleSwitchPhase = null;
       this._pendingSlideIndex = null;
       this._holdTuckAt = 0;
+      this._returnToIdleAfterSlide = false;
+      this._idleHoldUntil = 0;
       this.wakeFanIfPending();
       this._resetWheelState(true);
       this._measure();
@@ -1097,6 +1163,8 @@ export class CoverFlowCarousel {
         this._idleSwitchPhase = null;
         this._pendingSlideIndex = null;
         this._holdTuckAt = 0;
+        this._returnToIdleAfterSlide = false;
+        this._idleHoldUntil = 0;
         this.wakeFanIfPending();
 
         const now = performance.now();
@@ -1308,6 +1376,7 @@ export class CoverFlowCarousel {
           this.splitTarget = 0;
           this.idleTarget = 0;
           this.tuckTarget = 0;
+          if (this.idleVelocity > 0) this.idleVelocity *= 0.2;
           if (this.tuckProgress <= 0.06) {
             const dest = this._pendingSlideIndex;
             this._idleSwitchPhase = null;
@@ -1316,6 +1385,33 @@ export class CoverFlowCarousel {
             if (Number.isInteger(dest)) {
               this.targetIndex = dest;
             }
+            if (this._returnToIdleAfterSlide) {
+              this._idleSwitchPhase = "slideBack";
+              this._idleHoldUntil = 0;
+            }
+          }
+        } else if (this._idleSwitchPhase === "slideBack") {
+          this.splitTarget = 0;
+          this.idleTarget = 0;
+          this.tuckTarget = 0;
+          if (
+            Math.abs(this.position - this.targetIndex) <= 0.04 &&
+            Math.abs(this.velocity) <= 0.14
+          ) {
+            this._idleSwitchPhase = "holdBeforeIdle";
+            this._idleHoldUntil = now + 550;
+          }
+        } else if (this._idleSwitchPhase === "holdBeforeIdle") {
+          this.splitTarget = 0;
+          this.idleTarget = 0;
+          this.tuckTarget = 0;
+          if (now >= this._idleHoldUntil) {
+            this._idleSwitchPhase = null;
+            this._returnToIdleAfterSlide = false;
+            this._idleHoldUntil = 0;
+            this.idleTarget = 1;
+            this.tuckTarget = 1;
+            document.body.classList.add("is-idle-focus");
           }
         } else {
           this.splitTarget = 0;
