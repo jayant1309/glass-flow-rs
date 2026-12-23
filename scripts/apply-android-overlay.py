@@ -235,7 +235,7 @@ def patch_app_build_gradle(gradle_path: Path) -> None:
 
     # Add NewPipeExtractor, OkHttp, AndroidX MediaSession, and desugar_jdk_libs_nio dependencies
     deps_to_add = [
-        '    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")',
+        '    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")',
         '    implementation("com.squareup.okhttp3:okhttp:4.12.0")',
         '    implementation("androidx.media:media:1.7.0")',
         '    implementation("androidx.core:core-ktx:1.13.1")',
