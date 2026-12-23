@@ -389,39 +389,97 @@ fn detect_windows_installer_kind(asset_name: &str, download_url: &str) -> Result
 #[cfg(any(target_os = "windows", test))]
 fn build_windows_update_script(is_msi: bool) -> &'static str {
     if is_msi {
-        "@echo off\r\n\
-set \"PID=%~1\"\r\n\
-set \"INSTALLER=%~2\"\r\n\
-set \"TARGET_EXE=%~3\"\r\n\
-set \"WORK=%~4\"\r\n\
-:waitloop\r\n\
-tasklist /FI \"PID eq %PID%\" 2>NUL | findstr /R /C:\" %PID% \" >NUL\r\n\
-if not errorlevel 1 (\r\n\
-  ping -n 2 127.0.0.1 >NUL\r\n\
-  goto waitloop\r\n\
-)\r\n\
-msiexec /i \"%INSTALLER%\" /passive /norestart\r\n\
-ping -n 2 127.0.0.1 >NUL\r\n\
-if exist \"%TARGET_EXE%\" start \"\" \"%TARGET_EXE%\"\r\n\
-ping -n 2 127.0.0.1 >NUL\r\n\
-rmdir /s /q \"%WORK%\" >NUL 2>&1\r\n"
+        r#"param(
+  [int]$OldPid,
+  [string]$Installer,
+  [string]$TargetExe,
+  [string]$WorkDir
+)
+$log = Join-Path $env:TEMP 'glass-flow-update.log'
+function Log([string]$m) { Add-Content -LiteralPath $log -Value ("[{0}] {1}" -f (Get-Date -Format 's'), $m) -ErrorAction SilentlyContinue }
+Log "Starting MSI update oldPid=$OldPid installer=$Installer target=$TargetExe"
+try {
+  Wait-Process -Id $OldPid -Timeout 30 -ErrorAction SilentlyContinue
+} catch {}
+Start-Sleep -Milliseconds 600
+try {
+  $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', "`"$Installer`"", '/passive', '/norestart') -Wait -PassThru
+  Log "msiexec exit=$($p.ExitCode)"
+} catch {
+  Log "msiexec error: $_"
+}
+Start-Sleep -Milliseconds 800
+$dir = Split-Path -Parent $TargetExe
+if (Test-Path -LiteralPath $TargetExe) {
+  Log "Launching $TargetExe"
+  Start-Process -FilePath $TargetExe -WorkingDirectory $dir
+} else {
+  Log "Target exe missing after install: $TargetExe"
+}
+Start-Sleep -Milliseconds 800
+Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+"#
     } else {
-        "@echo off\r\n\
-set \"PID=%~1\"\r\n\
-set \"INSTALLER=%~2\"\r\n\
-set \"TARGET_EXE=%~3\"\r\n\
-set \"WORK=%~4\"\r\n\
-:waitloop\r\n\
-tasklist /FI \"PID eq %PID%\" 2>NUL | findstr /R /C:\" %PID% \" >NUL\r\n\
-if not errorlevel 1 (\r\n\
-  ping -n 2 127.0.0.1 >NUL\r\n\
-  goto waitloop\r\n\
-)\r\n\
-\"%INSTALLER%\" /S\r\n\
-ping -n 2 127.0.0.1 >NUL\r\n\
-if exist \"%TARGET_EXE%\" start \"\" \"%TARGET_EXE%\"\r\n\
-ping -n 2 127.0.0.1 >NUL\r\n\
-rmdir /s /q \"%WORK%\" >NUL 2>&1\r\n"
+        r#"param(
+  [int]$OldPid,
+  [string]$Installer,
+  [string]$TargetExe,
+  [string]$WorkDir
+)
+$log = Join-Path $env:TEMP 'glass-flow-update.log'
+function Log([string]$m) { Add-Content -LiteralPath $log -Value ("[{0}] {1}" -f (Get-Date -Format 's'), $m) -ErrorAction SilentlyContinue }
+Log "Starting NSIS update oldPid=$OldPid installer=$Installer target=$TargetExe"
+try {
+  Wait-Process -Id $OldPid -Timeout 30 -ErrorAction SilentlyContinue
+} catch {}
+Start-Sleep -Milliseconds 600
+$installDir = Split-Path -Parent $TargetExe
+$writable = $false
+try {
+  $probe = Join-Path $installDir ('.gf-write-probe-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType File -Path $probe -Force -ErrorAction Stop | Out-Null
+  Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+  $writable = $true
+} catch {
+  $writable = $false
+}
+Log "installDir=$installDir writable=$writable"
+try {
+  if ($writable) {
+    $p = Start-Process -FilePath $Installer -ArgumentList @('/S', '/currentuser') -Wait -PassThru
+  } else {
+    $p = Start-Process -FilePath $Installer -ArgumentList @('/S', '/allusers') -Verb RunAs -Wait -PassThru
+  }
+  Log "installer exit=$($p.ExitCode)"
+} catch {
+  Log "installer launch error: $_"
+}
+Start-Sleep -Milliseconds 900
+$candidates = @(
+  $TargetExe,
+  (Join-Path $installDir 'Glass Flow.exe'),
+  (Join-Path $installDir 'glass-desktop.exe'),
+  (Join-Path $env:LOCALAPPDATA 'Glass Flow\glass-desktop.exe'),
+  (Join-Path $env:LOCALAPPDATA 'Programs\Glass Flow\Glass Flow.exe'),
+  (Join-Path $env:ProgramFiles 'Glass Flow\glass-desktop.exe')
+)
+$launched = $false
+foreach ($cand in $candidates) {
+  if ($cand -and (Test-Path -LiteralPath $cand)) {
+    Log "Launching $cand"
+    try {
+      Start-Process -FilePath $cand -WorkingDirectory (Split-Path -Parent $cand)
+      $launched = $true
+      break
+    } catch {
+      Log "launch error for ${cand}: $_"
+    }
+  }
+}
+if (-not $launched) { Log "No installed executable found to relaunch" }
+Start-Sleep -Milliseconds 900
+Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
+"#
     }
 }
 
@@ -608,8 +666,9 @@ pub async fn install_desktop_update(
     use std::os::windows::process::CommandExt;
     use std::process::Command;
 
+    // Use CREATE_NO_WINDOW only (combining with DETACHED_PROCESS can prevent hidden
+    // helper scripts from launching GUI installers/processes cleanly on Windows).
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
 
     let is_msi = detect_windows_installer_kind(&req.asset_name, &req.download_url)?;
     let exe_path = std::env::current_exe().map_err(|e| format!("Cannot locate running binary: {e}"))?;
@@ -628,18 +687,30 @@ pub async fn install_desktop_update(
     let installer_path = work_dir.join(if is_msi { "update.msi" } else { "update.exe" });
     download_release_asset(client, &req.download_url, &installer_path).await?;
 
-    let script_path = work_dir.join("apply-update.cmd");
+    let script_path = work_dir.join("apply-update.ps1");
     std::fs::write(&script_path, build_windows_update_script(is_msi))
         .map_err(|e| format!("Failed to create updater script: {e}"))?;
 
-    Command::new("cmd")
-        .args(["/C"])
+    Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+        ])
         .arg(&script_path)
+        .arg("-OldPid")
         .arg(std::process::id().to_string())
+        .arg("-Installer")
         .arg(&installer_path)
+        .arg("-TargetExe")
         .arg(&exe_path)
+        .arg("-WorkDir")
         .arg(&work_dir)
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map_err(|e| format!("Failed to launch updater script: {e}"))?;
 
@@ -715,7 +786,14 @@ mod tests {
             Ok(true)
         );
         assert!(detect_windows_installer_kind("update.zip", "https://github.com/a/b/update.zip").is_err());
-        assert!(build_windows_update_script(false).contains("\"%INSTALLER%\" /S"));
-        assert!(build_windows_update_script(true).contains("msiexec /i \"%INSTALLER%\" /passive /norestart"));
+        let nsis = build_windows_update_script(false);
+        assert!(nsis.contains("Wait-Process -Id $OldPid"));
+        assert!(nsis.contains("'/S', '/currentuser'"));
+        assert!(nsis.contains("'/S', '/allusers'"));
+        assert!(nsis.contains("Start-Process -FilePath $cand"));
+        assert!(!nsis.contains("$cand:"));
+        let msi = build_windows_update_script(true);
+        assert!(msi.contains("'msiexec.exe'"));
+        assert!(msi.contains("'/passive', '/norestart'"));
     }
 }
