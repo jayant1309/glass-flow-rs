@@ -12,8 +12,54 @@ export async function searchTracks(query, limit = 20, signal = undefined) {
   return data.results || [];
 }
 
+const TZ_REGION_MAP = [
+  ["Asia/Kolkata", "in"],
+  ["Asia/Calcutta", "in"],
+  ["Europe/London", "gb"],
+  ["Asia/Tokyo", "jp"],
+  ["Asia/Seoul", "kr"],
+  ["Asia/Dubai", "ae"],
+  ["Asia/Singapore", "sg"],
+  ["Europe/Berlin", "de"],
+  ["Europe/Paris", "fr"],
+  ["Europe/Madrid", "es"],
+  ["Europe/Rome", "it"],
+  ["America/Toronto", "ca"],
+  ["America/Vancouver", "ca"],
+  ["America/Sao_Paulo", "br"],
+  ["America/Mexico_City", "mx"],
+  ["Australia/", "au"],
+  ["Pacific/Auckland", "nz"],
+];
+
+export function detectUserRegion() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    for (const [prefix, code] of TZ_REGION_MAP) {
+      if (tz === prefix || (prefix.endsWith("/") && tz.startsWith(prefix))) {
+        return code;
+      }
+    }
+    const locales = [
+      Intl.DateTimeFormat().resolvedOptions().locale,
+      ...(navigator.languages || []),
+      navigator.language,
+    ].filter(Boolean);
+    for (const loc of locales) {
+      const m = String(loc).match(/[-_]([A-Za-z]{2})\b/);
+      if (m) return m[1].toLowerCase();
+    }
+  } catch {
+    // Fallback below
+  }
+  return "us";
+}
+
 export async function fetchExplore(forceRefresh = false) {
-  const res = await fetch(forceRefresh ? "/api/explore?refresh=1" : "/api/explore");
+  const params = new URLSearchParams();
+  params.set("region", detectUserRegion());
+  if (forceRefresh) params.set("refresh", "1");
+  const res = await fetch(`/api/explore?${params.toString()}`);
   if (!res.ok) {
     throw new Error(`Failed to load Hot & New (${res.status})`);
   }

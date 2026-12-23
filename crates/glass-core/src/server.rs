@@ -226,6 +226,8 @@ async fn api_home(
 struct ExploreParams {
     #[serde(default)]
     refresh: Option<String>,
+    #[serde(default)]
+    region: Option<String>,
 }
 
 async fn api_explore(
@@ -236,7 +238,10 @@ async fn api_explore(
         .refresh
         .as_deref()
         .is_some_and(|s| matches!(s, "1" | "true" | "yes"));
-    let data = state.recommend.fetch_explore(&state.http, force_refresh).await;
+    let data = state
+        .recommend
+        .fetch_explore(&state.http, force_refresh, params.region.as_deref())
+        .await;
     Json(data)
 }
 

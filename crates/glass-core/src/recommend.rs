@@ -843,7 +843,7 @@ pub struct RecommendService {
     deezer_graph_cache: Mutex<LruCache<u64, (Instant, DeezerArtistGraph)>>,
     deezer_top_cache: Mutex<LruCache<u64, (Instant, Vec<Track>)>>,
     ytm_radio_cache: Mutex<LruCache<String, (Instant, Vec<Track>)>>,
-    explore_cache: Mutex<Option<(Instant, ExploreResponse)>>,
+    explore_cache: Mutex<LruCache<String, (Instant, ExploreResponse)>>,
     deezer_album_cache: Mutex<LruCache<String, (Instant, PlaylistDetail)>>,
     artist_detail_cache: Mutex<LruCache<String, (Instant, ArtistDetail)>>,
     deezer_sem: Arc<Semaphore>,
@@ -862,26 +862,42 @@ impl RecommendService {
             deezer_graph_cache: Mutex::new(LruCache::new(NonZeroUsize::new(200).unwrap())),
             deezer_top_cache: Mutex::new(LruCache::new(NonZeroUsize::new(300).unwrap())),
             ytm_radio_cache: Mutex::new(LruCache::new(NonZeroUsize::new(200).unwrap())),
-            explore_cache: Mutex::new(None),
+            explore_cache: Mutex::new(LruCache::new(NonZeroUsize::new(16).unwrap())),
             deezer_album_cache: Mutex::new(LruCache::new(NonZeroUsize::new(80).unwrap())),
             artist_detail_cache: Mutex::new(LruCache::new(NonZeroUsize::new(80).unwrap())),
             deezer_sem: Arc::new(Semaphore::new(4)),
         }
     }
 
-    pub async fn fetch_explore(&self, client: &Client, force_refresh: bool) -> ExploreResponse {
+    pub async fn fetch_explore(
+        &self,
+        client: &Client,
+        force_refresh: bool,
+        region_opt: Option<&str>,
+    ) -> ExploreResponse {
+        let region = sanitize_region_code(region_opt);
         if !force_refresh {
-            let guard = self.explore_cache.lock().await;
-            if let Some((ts, cached)) = guard.as_ref() {
+            let mut guard = self.explore_cache.lock().await;
+            if let Some((ts, cached)) = guard.get(&region) {
                 if ts.elapsed() < DEEZER_GRAPH_TTL {
                     return cached.clone();
                 }
             }
         }
 
-        let albums_fut = async {
+        let current_year = current_utc_year();
+        let min_new_year = current_year.saturating_sub(1);
+
+        // Primary: Apple Music Marketing Tools v2 regional charts (real recent releases, zero geo-blocks)
+        let am_albums_url = format!(
+            "https://rss.applemarketingtools.com/api/v2/{region}/music/most-played/40/albums.json"
+        );
+        let am_tracks_url = format!(
+            "https://rss.applemarketingtools.com/api/v2/{region}/music/most-played/30/songs.json"
+        );
+        let am_albums_fut = async {
             let resp = client
-                .get("https://api.deezer.com/chart/0/albums?limit=20")
+                .get(&am_albums_url)
                 .header("User-Agent", BROWSER_UA)
                 .timeout(Duration::from_secs(8))
                 .send()
@@ -890,15 +906,14 @@ impl RecommendService {
                 Ok(r) if r.status().is_success() => r
                     .json::<Value>()
                     .await
-                    .map(|v| parse_deezer_chart_albums(&v))
+                    .map(|v| parse_apple_v2_albums(&v, min_new_year))
                     .unwrap_or_default(),
                 _ => Vec::new(),
             }
         };
-
-        let tracks_fut = async {
+        let am_tracks_fut = async {
             let resp = client
-                .get("https://api.deezer.com/chart/0/tracks?limit=24")
+                .get(&am_tracks_url)
                 .header("User-Agent", BROWSER_UA)
                 .timeout(Duration::from_secs(8))
                 .send()
@@ -907,40 +922,23 @@ impl RecommendService {
                 Ok(r) if r.status().is_success() => r
                     .json::<Value>()
                     .await
-                    .map(|v| parse_deezer_tracks(&v, Some("Hot & New")))
+                    .map(|v| parse_apple_v2_tracks(&v, min_new_year))
                     .unwrap_or_default(),
                 _ => Vec::new(),
             }
         };
 
-        let artists_fut = async {
-            let resp = client
-                .get("https://api.deezer.com/chart/0/artists?limit=16")
-                .header("User-Agent", BROWSER_UA)
-                .timeout(Duration::from_secs(8))
-                .send()
-                .await;
-            match resp {
-                Ok(r) if r.status().is_success() => r
-                    .json::<Value>()
-                    .await
-                    .map(|v| parse_deezer_chart_artists(&v))
-                    .unwrap_or_default(),
-                _ => Vec::new(),
-            }
-        };
+        let (mut hot_albums, mut hot_tracks) = tokio::join!(am_albums_fut, am_tracks_fut);
+        let mut hot_artists: Vec<ArtistSummary> = Vec::new();
 
-        let (mut hot_albums, mut hot_tracks, mut hot_artists) =
-            tokio::join!(albums_fut, tracks_fut, artists_fut);
-
-        // Fallback to Apple Music / iTunes public RSS charts when Deezer charts are geo-restricted
+        // Fallback to Deezer charts / regional iTunes RSS if Apple v2 feed is unreachable
         if hot_albums.is_empty() || hot_tracks.is_empty() {
-            let it_albums_fut = async {
+            let dz_albums_fut = async {
                 if !hot_albums.is_empty() {
                     return Vec::new();
                 }
                 let resp = client
-                    .get("https://itunes.apple.com/us/rss/topalbums/limit=25/json")
+                    .get("https://api.deezer.com/chart/0/albums?limit=30")
                     .header("User-Agent", BROWSER_UA)
                     .timeout(Duration::from_secs(8))
                     .send()
@@ -949,7 +947,57 @@ impl RecommendService {
                     Ok(r) if r.status().is_success() => r
                         .json::<Value>()
                         .await
-                        .map(|v| parse_itunes_chart_albums(&v))
+                        .map(|v| filter_recent_albums(parse_deezer_chart_albums(&v), min_new_year))
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                }
+            };
+            let dz_tracks_fut = async {
+                if !hot_tracks.is_empty() {
+                    return Vec::new();
+                }
+                let resp = client
+                    .get("https://api.deezer.com/chart/0/tracks?limit=24")
+                    .header("User-Agent", BROWSER_UA)
+                    .timeout(Duration::from_secs(8))
+                    .send()
+                    .await;
+                match resp {
+                    Ok(r) if r.status().is_success() => r
+                        .json::<Value>()
+                        .await
+                        .map(|v| parse_deezer_tracks(&v, Some("Hot & New")))
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                }
+            };
+            let (dz_a, dz_t) = tokio::join!(dz_albums_fut, dz_tracks_fut);
+            if hot_albums.is_empty() {
+                hot_albums = dz_a;
+            }
+            if hot_tracks.is_empty() {
+                hot_tracks = dz_t;
+            }
+        }
+
+        if hot_albums.is_empty() || hot_tracks.is_empty() {
+            let it_albums_url = format!("https://itunes.apple.com/{region}/rss/topalbums/limit=40/json");
+            let it_tracks_url = format!("https://itunes.apple.com/{region}/rss/topsongs/limit=30/json");
+            let it_albums_fut = async {
+                if !hot_albums.is_empty() {
+                    return Vec::new();
+                }
+                let resp = client
+                    .get(&it_albums_url)
+                    .header("User-Agent", BROWSER_UA)
+                    .timeout(Duration::from_secs(8))
+                    .send()
+                    .await;
+                match resp {
+                    Ok(r) if r.status().is_success() => r
+                        .json::<Value>()
+                        .await
+                        .map(|v| filter_recent_albums(parse_itunes_chart_albums(&v), min_new_year))
                         .unwrap_or_default(),
                     _ => Vec::new(),
                 }
@@ -959,7 +1007,7 @@ impl RecommendService {
                     return Vec::new();
                 }
                 let resp = client
-                    .get("https://itunes.apple.com/us/rss/topsongs/limit=24/json")
+                    .get(&it_tracks_url)
                     .header("User-Agent", BROWSER_UA)
                     .timeout(Duration::from_secs(8))
                     .send()
@@ -1017,7 +1065,10 @@ impl RecommendService {
         };
 
         if !result.hot_albums.is_empty() || !result.hot_tracks.is_empty() {
-            *self.explore_cache.lock().await = Some((Instant::now(), result.clone()));
+            self.explore_cache
+                .lock()
+                .await
+                .put(region, (Instant::now(), result.clone()));
         }
         result
     }
@@ -3155,6 +3206,31 @@ mod tests {
     }
 
     #[test]
+    fn filters_regional_apple_v2_new_releases_and_drops_old_albums() {
+        assert_eq!(sanitize_region_code(Some("IN")), "in");
+        assert_eq!(sanitize_region_code(Some("bad!")), sanitize_region_code(None));
+
+        let sample = json!({
+            "feed": {
+                "results": [
+                    { "id": "1", "name": "Christmas", "artistName": "Michael Bublé", "releaseDate": "2011-10-21", "artworkUrl100": "https://x/100x100bb.jpg" },
+                    { "id": "2", "name": "Area 51", "artistName": "Cheema Y", "releaseDate": "2026-11-27", "artworkUrl100": "https://x/100x100bb.jpg" },
+                    { "id": "3", "name": "Dhurandhar", "artistName": "Various Artists", "releaseDate": "2025-12-05", "artworkUrl100": "https://x/100x100bb.jpg" },
+                    { "id": "4", "name": "Jailer 2", "artistName": "Anirudh", "releaseDate": "2026-09-30", "artworkUrl100": "https://x/100x100bb.jpg" },
+                    { "id": "5", "name": "Old Classic", "artistName": "Nat King Cole", "releaseDate": "1960-01-01", "artworkUrl100": "https://x/100x100bb.jpg" },
+                    { "id": "6", "name": "AUJLA SZN 1 - EP", "artistName": "Karan Aujla", "releaseDate": "2026-09-25", "artworkUrl100": "https://x/100x100bb.jpg" }
+                ]
+            }
+        });
+        let albs = parse_apple_v2_albums(&sample, 2025);
+        assert_eq!(albs.len(), 4);
+        assert_eq!(albs[0].title, "Area 51");
+        assert_eq!(albs[0].id, "it-2");
+        assert!(albs[0].cover.contains("600x600bb"));
+        assert!(albs.iter().all(|a| a.title != "Christmas" && a.title != "Old Classic"));
+    }
+
+    #[test]
     fn blends_new_releases_and_favorite_albums_with_exact_artist_match() {
         assert!(artist_matches_target("sufr, Arpit Bala & toorjo dey", "arpit bala"));
         assert!(!artist_matches_target("Mika Singh", "gunda"));
@@ -3795,6 +3871,185 @@ fn upgrade_itunes_art(url: &str) -> String {
     } else {
         url.to_string()
     }
+}
+
+pub fn sanitize_region_code(raw: Option<&str>) -> String {
+    if let Some(s) = raw {
+        let lower = s.trim().to_ascii_lowercase();
+        if lower.len() == 2 && lower.bytes().all(|b| b.is_ascii_lowercase()) {
+            return lower;
+        }
+    }
+    if let Ok(loc) = std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LANG"))
+        .or_else(|_| std::env::var("APPLE_LOCALE"))
+    {
+        if let Some(rest) = loc.split(['_', '-']).nth(1) {
+            let code = rest
+                .split('.')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if code.len() == 2 && code.bytes().all(|b| b.is_ascii_lowercase()) {
+                return code;
+            }
+        }
+    }
+    "us".to_string()
+}
+
+fn current_utc_year() -> u32 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    // Civil year from Unix epoch seconds (accurate across leap years)
+    let days = (secs / 86_400) as i64 + 719_468;
+    let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
+    let doe = (days - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }) as u32
+}
+
+pub fn filter_recent_albums(mut albums: Vec<ExploreAlbum>, min_year: u32) -> Vec<ExploreAlbum> {
+    let recent: Vec<ExploreAlbum> = albums
+        .iter()
+        .filter(|a| a.year.parse::<u32>().unwrap_or(0) >= min_year)
+        .cloned()
+        .collect();
+    if recent.len() >= 4 {
+        albums = recent;
+    }
+    albums.sort_by(|a, b| {
+        let ya = a.year.parse::<u32>().unwrap_or(0);
+        let yb = b.year.parse::<u32>().unwrap_or(0);
+        yb.cmp(&ya)
+    });
+    albums
+}
+
+pub fn parse_apple_v2_albums(val: &Value, min_year: u32) -> Vec<ExploreAlbum> {
+    let Some(items) = val.pointer("/feed/results").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(String, ExploreAlbum)> = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(id) = item.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(name) = item.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let artist = item
+            .get("artistName")
+            .and_then(Value::as_str)
+            .unwrap_or("Unknown Artist")
+            .trim()
+            .to_string();
+        let release_date = item
+            .get("releaseDate")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let year = release_date.chars().take(4).collect::<String>();
+        let art_raw = item
+            .get("artworkUrl100")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let cover = art_raw
+            .replace("100x100bb", "600x600bb")
+            .replace("200x200bb", "600x600bb");
+        if cover.is_empty() {
+            continue;
+        }
+        let artist_id = item
+            .get("artistId")
+            .and_then(Value::as_str)
+            .map(|aid| format!("it-{aid}"));
+        let alb = ExploreAlbum {
+            id: format!("it-{id}"),
+            title: name.trim().to_string(),
+            artist,
+            artist_id,
+            cover,
+            year,
+            track_count: 0,
+            record_type: None,
+        };
+        rows.push((release_date, alb));
+    }
+
+    // Keep strictly recent releases (e.g. current year and previous year) sorted newest-first
+    let recent_rows: Vec<(String, ExploreAlbum)> = rows
+        .iter()
+        .filter(|(_, a)| a.year.parse::<u32>().unwrap_or(0) >= min_year)
+        .cloned()
+        .collect();
+    let mut picked = if recent_rows.len() >= 4 { recent_rows } else { rows };
+    picked.sort_by(|a, b| b.0.cmp(&a.0));
+    picked.into_iter().map(|(_, a)| a).collect()
+}
+
+pub fn parse_apple_v2_tracks(val: &Value, min_year: u32) -> Vec<Track> {
+    let Some(items) = val.pointer("/feed/results").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(String, Track)> = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(name) = item.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let artist = item
+            .get("artistName")
+            .and_then(Value::as_str)
+            .unwrap_or("Unknown Artist")
+            .trim()
+            .to_string();
+        let release_date = item
+            .get("releaseDate")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let art_raw = item
+            .get("artworkUrl100")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let thumb = art_raw
+            .replace("100x100bb", "600x600bb")
+            .replace("200x200bb", "600x600bb");
+        rows.push((
+            release_date,
+            Track {
+                id: None,
+                spotify_id: None,
+                title: name.trim().to_string(),
+                artist,
+                raw_title: None,
+                duration: 0,
+                thumbnail: thumb,
+                thumbnail_fallback: art_raw.to_string(),
+                art_hydrated: true,
+                source: "itunes".to_string(),
+                reason: Some("New Release".to_string()),
+                album: None,
+            },
+        ));
+    }
+    let recent: Vec<(String, Track)> = rows
+        .iter()
+        .filter(|(d, _)| d.chars().take(4).collect::<String>().parse::<u32>().unwrap_or(0) >= min_year)
+        .cloned()
+        .collect();
+    let mut picked = if recent.len() >= 6 { recent } else { rows };
+    picked.sort_by(|a, b| b.0.cmp(&a.0));
+    picked.into_iter().map(|(_, t)| t).collect()
 }
 
 pub fn parse_itunes_chart_albums(val: &Value) -> Vec<ExploreAlbum> {
