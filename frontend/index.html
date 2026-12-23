@@ -287,11 +287,24 @@
                     <div class="taste-tuner-head">
                       <div>
                         <h2 class="taste-tuner-title">Tune Your Recommendations</h2>
-                        <p class="taste-tuner-sub">Pick a few artists you love to generate Daily Mixes &amp; Discover Weekly right away.</p>
+                        <p class="taste-tuner-sub">Pick or search artists you love to generate Daily Mixes &amp; Discover Weekly right away.</p>
                       </div>
                       <button id="btn-taste-done" class="mini-glass-pill" type="button">Done</button>
                     </div>
+                    <div class="taste-search-wrap">
+                      <svg class="taste-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7.2"></circle>
+                        <line x1="20" y1="20" x2="16.4" y2="16.4"></line>
+                      </svg>
+                      <input id="taste-artist-search" class="taste-search-input" type="text" placeholder="Search any artist (e.g. Nanku, Frank Ocean, Fred again..)" autocomplete="off" spellcheck="false" />
+                      <button id="taste-artist-clear" class="taste-search-clear" type="button" hidden aria-label="Clear artist search">&times;</button>
+                    </div>
+                    <div id="taste-search-results" class="taste-search-results" hidden aria-label="Artist search results"></div>
                     <div id="taste-chips" class="taste-chips"></div>
+                    <div id="taste-related-row" class="taste-related-row" hidden>
+                      <span id="taste-related-label" class="taste-related-label">Similar artists</span>
+                      <div id="taste-related-chips" class="taste-chips taste-related-chips"></div>
+                    </div>
                   </div>
                 </section>
 

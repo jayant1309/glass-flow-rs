@@ -1,5 +1,6 @@
 import {
   applyThumbWithFallback,
+  fetchArtistDetail,
   fetchLyrics,
   fetchPersonalizedHome,
   fetchSmartRadio,
@@ -198,7 +199,13 @@ const dom = {
   spotifyImportForm: document.getElementById("spotify-import-form"),
   spotifyImportInput: document.getElementById("spotify-import-input"),
   tasteTuner: document.getElementById("taste-tuner"),
+  tasteArtistSearch: document.getElementById("taste-artist-search"),
+  tasteArtistClear: document.getElementById("taste-artist-clear"),
+  tasteSearchResults: document.getElementById("taste-search-results"),
   tasteChips: document.getElementById("taste-chips"),
+  tasteRelatedRow: document.getElementById("taste-related-row"),
+  tasteRelatedLabel: document.getElementById("taste-related-label"),
+  tasteRelatedChips: document.getElementById("taste-related-chips"),
   btnTasteDone: document.getElementById("btn-taste-done"),
   btnTasteToggle: document.getElementById("btn-taste-toggle"),
   btnRefreshRecs: document.getElementById("btn-refresh-recs"),
@@ -1752,26 +1759,250 @@ function createMixCard(mix, idx) {
   return card;
 }
 
-function renderTasteChips() {
+const tasteRelatedCache = new Map();
+let tasteSearchTimer = null;
+let tasteSearchAbort = null;
+let tasteRelatedSeq = 0;
+let tasteLastSearchArtists = [];
+let tasteLastRelated = { anchor: "", artists: [] };
+
+function scheduleTasteHomeRefresh() {
+  clearTimeout(tasteRefreshTimer);
+  tasteRefreshTimer = setTimeout(() => {
+    loadHomeFeed(true);
+  }, 420);
+}
+
+function renderTasteRelatedRow(anchorName = "", relatedArtists = []) {
+  if (!dom.tasteRelatedRow || !dom.tasteRelatedChips || !dom.tasteRelatedLabel) return;
   const selected = new Set(getStarterSeeds().map((s) => s.toLowerCase()));
-  dom.tasteChips.innerHTML = "";
+  const shownChipNames = new Set(
+    Array.from(dom.tasteChips?.querySelectorAll(".taste-chip") || []).map((el) =>
+      (el.dataset.artistName || el.textContent || "").trim().toLowerCase()
+    )
+  );
+  const picks = (relatedArtists || [])
+    .filter((a) => {
+      const n = String(a?.name || "").trim().toLowerCase();
+      return n && !selected.has(n) && !shownChipNames.has(n);
+    })
+    .slice(0, 3);
+
+  tasteLastRelated = { anchor: anchorName, artists: picks };
+  if (!anchorName || !picks.length) {
+    dom.tasteRelatedRow.hidden = true;
+    dom.tasteRelatedChips.innerHTML = "";
+    return;
+  }
+
+  dom.tasteRelatedLabel.textContent = `Because you picked ${anchorName}`;
+  dom.tasteRelatedChips.innerHTML = "";
   const frag = document.createDocumentFragment();
-  STARTER_ARTIST_SEEDS.forEach((artist) => {
+  picks.forEach((artist) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = `taste-chip${selected.has(artist.toLowerCase()) ? " is-selected" : ""}`;
-    btn.textContent = artist;
+    btn.className = "taste-chip is-related";
+    btn.dataset.artistName = artist.name;
+    btn.textContent = `+ ${artist.name}`;
     btn.addEventListener("click", () => {
-      const on = toggleStarterSeed(artist);
-      btn.classList.toggle("is-selected", on);
-      clearTimeout(tasteRefreshTimer);
-      tasteRefreshTimer = setTimeout(() => {
-        loadHomeFeed(true);
-      }, 420);
+      const on = toggleStarterSeed(artist.name);
+      renderTasteChips();
+      scheduleTasteHomeRefresh();
+      if (on) {
+        loadTasteRelatedSuggestions(artist);
+      } else {
+        renderTasteRelatedRow(tasteLastRelated.anchor, tasteLastRelated.artists);
+      }
     });
     frag.appendChild(btn);
   });
+  dom.tasteRelatedChips.appendChild(frag);
+  dom.tasteRelatedRow.hidden = false;
+}
+
+async function loadTasteRelatedSuggestions(artist) {
+  const name = String(artist?.name || "").trim();
+  if (!name) return;
+  const cacheKey = `${artist?.id || ""}|${name.toLowerCase()}`;
+  const seq = ++tasteRelatedSeq;
+
+  if (tasteRelatedCache.has(cacheKey)) {
+    renderTasteRelatedRow(name, tasteRelatedCache.get(cacheKey));
+    return;
+  }
+  try {
+    const detail = await fetchArtistDetail({ id: artist?.id || "", name });
+    if (seq !== tasteRelatedSeq) return;
+    const list = Array.isArray(detail?.relatedArtists) ? detail.relatedArtists : [];
+    tasteRelatedCache.set(cacheKey, list);
+    renderTasteRelatedRow(name, list);
+  } catch {
+    if (seq === tasteRelatedSeq) {
+      renderTasteRelatedRow("", []);
+    }
+  }
+}
+
+function handleTasteArtistToggle(artist, btnEl = null) {
+  const name = String(artist?.name || "").trim();
+  if (!name) return false;
+  const on = toggleStarterSeed(name);
+  if (btnEl) btnEl.classList.toggle("is-selected", on);
+  renderTasteChips();
+  scheduleTasteHomeRefresh();
+  if (on) {
+    loadTasteRelatedSuggestions(artist);
+  } else if (tasteLastRelated.anchor.toLowerCase() === name.toLowerCase()) {
+    renderTasteRelatedRow("", []);
+  } else {
+    renderTasteRelatedRow(tasteLastRelated.anchor, tasteLastRelated.artists);
+  }
+  return on;
+}
+
+function renderTasteChips() {
+  if (!dom.tasteChips) return;
+  const savedSeeds = getStarterSeeds();
+  const selected = new Set(savedSeeds.map((s) => s.toLowerCase()));
+  const ordered = [];
+  const seen = new Set();
+
+  // Show user-searched custom seeds first (so they remain visible and easy to toggle off)
+  savedSeeds.forEach((name) => {
+    const key = name.toLowerCase();
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      ordered.push(name);
+    }
+  });
+  STARTER_ARTIST_SEEDS.forEach((name) => {
+    const key = name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      ordered.push(name);
+    }
+  });
+
+  dom.tasteChips.innerHTML = "";
+  const frag = document.createDocumentFragment();
+  ordered.forEach((artist) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.artistName = artist;
+    btn.className = `taste-chip${selected.has(artist.toLowerCase()) ? " is-selected" : ""}`;
+    btn.textContent = artist;
+    btn.addEventListener("click", () => handleTasteArtistToggle({ name: artist }, btn));
+    frag.appendChild(btn);
+  });
   dom.tasteChips.appendChild(frag);
+  dom.tasteSearchResults?.querySelectorAll(".taste-search-chip").forEach((el) => {
+    const n = (el.dataset.artistName || el.textContent || "").trim().toLowerCase();
+    el.classList.toggle("is-selected", selected.has(n));
+  });
+}
+
+function renderTasteSearchResults(artists = [], query = "") {
+  if (!dom.tasteSearchResults) return;
+  tasteLastSearchArtists = artists;
+  if (!query) {
+    dom.tasteSearchResults.hidden = true;
+    dom.tasteSearchResults.innerHTML = "";
+    return;
+  }
+  const selected = new Set(getStarterSeeds().map((s) => s.toLowerCase()));
+  dom.tasteSearchResults.innerHTML = "";
+  if (!artists.length) {
+    dom.tasteSearchResults.innerHTML = `<span class="taste-search-empty">No matching artists found for "${query.replace(/[<>&"]/g, "")}"</span>`;
+    dom.tasteSearchResults.hidden = false;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  artists.slice(0, 6).forEach((artist) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.artistName = artist.name;
+    const isSelected = selected.has(String(artist.name || "").toLowerCase());
+    btn.className = `taste-search-chip${isSelected ? " is-selected" : ""}`;
+    if (artist.picture) {
+      const img = document.createElement("img");
+      img.className = "taste-search-avatar";
+      img.src = artist.picture;
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.loading = "lazy";
+      btn.appendChild(img);
+    }
+    const label = document.createElement("span");
+    label.textContent = artist.name;
+    btn.appendChild(label);
+    btn.addEventListener("click", () => {
+      handleTasteArtistToggle(artist, btn);
+    });
+    frag.appendChild(btn);
+  });
+  dom.tasteSearchResults.appendChild(frag);
+  dom.tasteSearchResults.hidden = false;
+}
+
+function bindTasteArtistSearch() {
+  if (!dom.tasteArtistSearch) return;
+  const runSearch = async (raw) => {
+    const q = String(raw || "").trim();
+    if (dom.tasteArtistClear) dom.tasteArtistClear.hidden = !q;
+    if (tasteSearchAbort) {
+      tasteSearchAbort.abort();
+      tasteSearchAbort = null;
+    }
+    if (q.length < 2) {
+      renderTasteSearchResults([], "");
+      return;
+    }
+    tasteSearchAbort = new AbortController();
+    dom.tasteSearchResults.innerHTML = `<span class="taste-search-empty">Searching artists...</span>`;
+    dom.tasteSearchResults.hidden = false;
+    try {
+      const data = await searchAll(q, 8, tasteSearchAbort.signal);
+      const artists = Array.isArray(data?.artists) ? data.artists : [];
+      renderTasteSearchResults(artists, q);
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      renderTasteSearchResults([], q);
+    }
+  };
+
+  dom.tasteArtistSearch.addEventListener("input", (e) => {
+    clearTimeout(tasteSearchTimer);
+    const val = e.target.value;
+    if (dom.tasteArtistClear) dom.tasteArtistClear.hidden = !val.trim();
+    tasteSearchTimer = setTimeout(() => runSearch(val), 220);
+  });
+
+  dom.tasteArtistSearch.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      dom.tasteArtistSearch.value = "";
+      if (dom.tasteArtistClear) dom.tasteArtistClear.hidden = true;
+      renderTasteSearchResults([], "");
+      dom.tasteArtistSearch.blur();
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (tasteLastSearchArtists.length > 0) {
+        const top = tasteLastSearchArtists[0];
+        handleTasteArtistToggle(top);
+        dom.tasteArtistSearch.value = "";
+        if (dom.tasteArtistClear) dom.tasteArtistClear.hidden = true;
+        renderTasteSearchResults([], "");
+      }
+    }
+  });
+
+  dom.tasteArtistClear?.addEventListener("click", () => {
+    dom.tasteArtistSearch.value = "";
+    dom.tasteArtistClear.hidden = true;
+    renderTasteSearchResults([], "");
+    dom.tasteArtistSearch.focus();
+  });
 }
 
 function openLocalPlaylistDetail(pl, opts = {}) {
@@ -3710,6 +3941,7 @@ function bindUIEvents() {
   });
 
   // Taste Tuner & Refresh Mix controls
+  bindTasteArtistSearch();
   dom.btnTasteToggle.addEventListener("click", () => {
     const opening = dom.tasteTuner.hidden;
     if (opening) renderTasteChips();
