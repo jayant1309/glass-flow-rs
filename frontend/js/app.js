@@ -93,6 +93,13 @@ const IDLE_COVER_FOCUS_MS = 6000;
 let coverIdleTimer = null;
 let chromeIdleTimer = null;
 let lastPointerWake = { x: -1, y: -1 };
+const lastMediaKeyAt = { next: 0, prev: 0, toggle: 0 };
+function runMediaKeyAction(kind, fn) {
+  const now = performance.now();
+  if (now - lastMediaKeyAt[kind] < 220) return;
+  lastMediaKeyAt[kind] = now;
+  fn();
+}
 
 function wakeCoverNeighbors() {
   carousel?.setIdleFocus?.(false);
@@ -4556,8 +4563,8 @@ function bindUIEvents() {
   audio.bindMediaSessionHandlers({
     onPlay: () => audio.play(),
     onPause: () => audio.pause(),
-    onPrev: () => playPrev({ fromKeyboard: true }),
-    onNext: () => playNext(false, { fromKeyboard: true }),
+    onPrev: () => runMediaKeyAction("prev", () => playPrev({ fromKeyboard: true })),
+    onNext: () => runMediaKeyAction("next", () => playNext(false, { fromKeyboard: true })),
     onSeek: (sec) => audio.seek(sec),
   });
 }
@@ -4781,9 +4788,9 @@ async function init() {
   });
 
   initTvAndMobileNav(platform, {
-    onPrev: () => playPrev({ fromKeyboard: true }),
-    onNext: () => playNext(false, { fromKeyboard: true }),
-    onTogglePlay: () => dom.btnPlay.click(),
+    onPrev: () => runMediaKeyAction("prev", () => playPrev({ fromKeyboard: true })),
+    onNext: () => runMediaKeyAction("next", () => playNext(false, { fromKeyboard: true })),
+    onTogglePlay: () => runMediaKeyAction("toggle", () => dom.btnPlay.click()),
     onSeekDelta: (delta) => audio.seek(Math.max(0, audio.currentTime + delta)),
     onBack: () => handleBackAction(),
     isPlayerView: () => state.view === "player",

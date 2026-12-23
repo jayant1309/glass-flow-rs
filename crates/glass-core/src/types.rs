@@ -97,6 +97,8 @@ pub struct PersonalSpotify {
     pub profile: SpotifyProfile,
     pub playlists: Vec<PlaylistSummary>,
     pub top_tracks: Vec<Track>,
+    #[serde(default)]
+    pub liked_tracks: Vec<Track>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

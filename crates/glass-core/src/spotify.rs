@@ -485,7 +485,7 @@ impl SpotifyService {
         let (pl_res, top_res, saved_res) = tokio::join!(
             client
                 .get("https://api.spotify.com/v1/me/playlists")
-                .query(&[("limit", "20")])
+                .query(&[("limit", "50")])
                 .bearer_auth(access_token)
                 .timeout(Duration::from_secs(10))
                 .send(),
@@ -497,7 +497,7 @@ impl SpotifyService {
                 .send(),
             client
                 .get("https://api.spotify.com/v1/me/tracks")
-                .query(&[("limit", "24")])
+                .query(&[("limit", "50")])
                 .bearer_auth(access_token)
                 .timeout(Duration::from_secs(10))
                 .send(),
@@ -566,18 +566,23 @@ impl SpotifyService {
             }
         }
 
-        if top_tracks.len() < 20 {
-            if let Ok(r) = saved_res {
-                if r.status().is_success() {
-                    if let Ok(val) = r.json::<Value>().await {
-                        if let Some(items) = val.get("items").and_then(Value::as_array) {
-                            for entry in items {
-                                if let Some(tr) = extract_webapi_track(entry.get("track")) {
-                                    if let Some(ref sid) = tr.spotify_id {
-                                        if seen_sids.insert(sid.clone()) {
-                                            top_tracks.push(tr);
-                                        }
+        let mut liked_tracks = Vec::new();
+        let mut seen_liked_sids = HashSet::new();
+        if let Ok(r) = saved_res {
+            if r.status().is_success() {
+                if let Ok(val) = r.json::<Value>().await {
+                    if let Some(items) = val.get("items").and_then(Value::as_array) {
+                        for entry in items {
+                            if let Some(tr) = extract_webapi_track(entry.get("track")) {
+                                if let Some(ref sid) = tr.spotify_id {
+                                    if seen_liked_sids.insert(sid.clone()) {
+                                        liked_tracks.push(tr.clone());
                                     }
+                                    if top_tracks.len() < 20 && seen_sids.insert(sid.clone()) {
+                                        top_tracks.push(tr);
+                                    }
+                                } else {
+                                    liked_tracks.push(tr);
                                 }
                             }
                         }
@@ -586,6 +591,7 @@ impl SpotifyService {
             }
         }
         top_tracks.truncate(24);
+        liked_tracks.truncate(50);
 
         let profile_name = {
             let n = clean_text(me.get("display_name").and_then(Value::as_str));
@@ -612,6 +618,7 @@ impl SpotifyService {
                 },
                 playlists: user_playlists,
                 top_tracks,
+                liked_tracks,
             }),
             false,
         )

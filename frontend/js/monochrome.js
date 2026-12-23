@@ -245,6 +245,7 @@ export function initMonochromeShell(ctx) {
   let exploreData = null;
   let exploreLoading = false;
   let pickerTargetTrack = null;
+  let spotifyPersonal = null;
 
   // In-app Back/Forward navigation history stack (supports pages + album/playlist/artist details)
   const navHistory = [{ page: "home", homeTab: "for-you", detail: null }];
@@ -621,8 +622,9 @@ export function initMonochromeShell(ctx) {
   function renderSidebarPlaylists() {
     if (!ui.sidebarPlaylistsList) return;
     const list = getCustomPlaylists();
+    const spotifyList = Array.isArray(spotifyPersonal?.playlists) ? spotifyPersonal.playlists : [];
     ui.sidebarPlaylistsList.innerHTML = "";
-    if (!list.length) {
+    if (!list.length && !spotifyList.length) {
       ui.sidebarPlaylistsList.innerHTML = `<div class="sidebar-empty-hint">No custom playlists yet</div>`;
       return;
     }
@@ -641,6 +643,22 @@ export function initMonochromeShell(ctx) {
         <span class="sidebar-label">${escapeHtml(pl.name)}</span>
       `;
       btn.addEventListener("click", () => openCustomPlaylist(pl));
+      frag.appendChild(btn);
+    });
+    spotifyList.slice(0, 20).forEach((pl) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sidebar-pl-item";
+      btn.title = `${pl.name} (Spotify · ${pl.trackCount || 0} tracks)`;
+      btn.innerHTML = `
+        <svg class="spotify-dot-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.75.75 0 0 1-1.03.25c-2.82-1.72-6.37-2.11-10.55-1.15a.75.75 0 0 1-.33-1.46c4.58-1.05 8.5-.6 11.66 1.33a.75.75 0 0 1 .25 1.03Zm1.22-2.72a.94.94 0 0 1-1.29.31c-3.23-1.99-8.15-2.56-11.97-1.4a.94.94 0 1 1-.55-1.8c4.37-1.33 9.79-.68 13.5 1.6a.94.94 0 0 1 .31 1.29Zm.11-2.84C14.04 8.56 7.66 8.35 3.96 9.47a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.3-1.04 15.77 1.61a1.12 1.12 0 0 1-1.17 1.93Z"/>
+        </svg>
+        <span class="sidebar-label">${escapeHtml(pl.name)}</span>
+      `;
+      btn.addEventListener("click", () => {
+        ctx.openPlaylistById?.(pl.id, { kicker: "Spotify Playlist" });
+      });
       frag.appendChild(btn);
     });
     ui.sidebarPlaylistsList.appendChild(frag);
@@ -756,6 +774,46 @@ export function initMonochromeShell(ctx) {
         frag.appendChild(card);
       });
 
+      const spotifyPls = Array.isArray(spotifyPersonal?.playlists) ? spotifyPersonal.playlists : [];
+      spotifyPls.forEach((pl) => {
+        const card = document.createElement("article");
+        card.className = "mono-album-card";
+        card.tabIndex = 0;
+
+        const artWrap = document.createElement("div");
+        artWrap.className = "mono-album-art-wrap";
+        if (pl.cover) {
+          const img = document.createElement("img");
+          img.className = "mono-album-art";
+          img.alt = pl.name;
+          img.referrerPolicy = "no-referrer";
+          applyThumbWithFallback(img, pl.cover, pl.cover);
+          artWrap.appendChild(img);
+        } else {
+          const ph = document.createElement("div");
+          ph.className = "mono-album-placeholder";
+          ph.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>`;
+          artWrap.appendChild(ph);
+        }
+
+        const title = document.createElement("div");
+        title.className = "mono-album-title";
+        title.textContent = pl.name;
+
+        const sub = document.createElement("div");
+        sub.className = "mono-album-sub";
+        const count = Number(pl.trackCount) || 0;
+        sub.textContent = `Spotify · ${count} track${count === 1 ? "" : "s"}`;
+
+        card.appendChild(artWrap);
+        card.appendChild(title);
+        card.appendChild(sub);
+        card.addEventListener("click", () => {
+          ctx.openPlaylistById?.(pl.id, { kicker: "Spotify Playlist" });
+        });
+        frag.appendChild(card);
+      });
+
       ui.libPlaylistsGrid.appendChild(frag);
     }
 
@@ -768,8 +826,23 @@ export function initMonochromeShell(ctx) {
     ui.libTabContent.innerHTML = "";
 
     if (activeLibTab === "liked") {
-      const liked = getLikedTracks().filter(
-        (t) => !q || t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q)
+      const localLiked = getLikedTracks();
+      const spotifyLikedRaw = Array.isArray(spotifyPersonal?.likedTracks)
+        ? spotifyPersonal.likedTracks
+        : [];
+      const seenKeys = new Set(localLiked.map((t) => ctx.trackNormKey?.(t) || `${t.title}|${t.artist}`.toLowerCase()));
+      const mergedLiked = [...localLiked];
+      let spotifyAdded = 0;
+      for (const tr of spotifyLikedRaw) {
+        if (!tr || !tr.title) continue;
+        const k = ctx.trackNormKey?.(tr) || `${tr.title}|${tr.artist}`.toLowerCase();
+        if (seenKeys.has(k)) continue;
+        seenKeys.add(k);
+        mergedLiked.push(tr);
+        spotifyAdded += 1;
+      }
+      const liked = mergedLiked.filter(
+        (t) => !q || (t.title || "").toLowerCase().includes(q) || (t.artist || "").toLowerCase().includes(q)
       );
       if (!liked.length) {
         ui.libTabContent.innerHTML = `
@@ -778,14 +851,17 @@ export function initMonochromeShell(ctx) {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 20.4s-7.2-4.6-9.4-8.8C1.1 8.7 2.8 5 6.3 4.6c2-.2 3.7.8 4.7 2.2 1-1.4 2.7-2.4 4.7-2.2 3.5.4 5.2 4.1 3.7 7-2.2 4.2-9.4 8.8-9.4 8.8Z"/></svg>
             </div>
             <h3>${q ? "No matching liked tracks" : "No liked tracks yet"}</h3>
-            <p>${q ? "Try a different filter query." : "Click the heart icon on any track to save it here."}</p>
+            <p>${q ? "Try a different filter query." : "Click the heart icon on any track or connect Spotify to sync liked songs here."}</p>
           </div>`;
         return;
       }
 
       const bar = document.createElement("div");
       bar.className = "lib-action-bar";
-      bar.innerHTML = `<span class="section-meta">${liked.length} liked track${liked.length === 1 ? "" : "s"}</span>`;
+      const metaLabel = spotifyAdded > 0
+        ? `${liked.length} liked track${liked.length === 1 ? "" : "s"} · synced with Spotify`
+        : `${liked.length} liked track${liked.length === 1 ? "" : "s"}`;
+      bar.innerHTML = `<span class="section-meta">${metaLabel}</span>`;
       const playAll = document.createElement("button");
       playAll.type = "button";
       playAll.className = "mono-btn-solid";
@@ -2309,6 +2385,9 @@ export function initMonochromeShell(ctx) {
     closePlaylistPicker,
     isPlaylistPickerOpen: () => Boolean(ui.pickerModal && !ui.pickerModal.hidden),
     onHomeDataLoaded: (data) => {
+      spotifyPersonal = data?.personal || null;
+      renderSidebarPlaylists();
+      if (activePage === "library") renderLibrary();
       discover?.updateSpotlight?.({
         pickAlbums: data?.pickAlbums || [],
         dailyMixes: data?.dailyMixes || [],
@@ -2325,6 +2404,11 @@ export function initMonochromeShell(ctx) {
       if (activePage === "library" && activeLibTab === "liked") renderLibraryTabContent();
     },
     onSpotifyProfileChanged: (profile) => {
+      if (!profile) {
+        spotifyPersonal = null;
+        renderSidebarPlaylists();
+        if (activePage === "library") renderLibrary();
+      }
       if (ui.sidebarSpotifyLabel) {
         ui.sidebarSpotifyLabel.textContent = profile?.name || "Connect Spotify";
       }
