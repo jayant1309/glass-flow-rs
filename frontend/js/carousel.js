@@ -119,7 +119,7 @@ export class CoverFlowCarousel {
    * Keeps neighboring cards tucked behind the hero cover for `delayMs`,
    * then gently eases them outward over `durationMs`.
    */
-  scheduleFanReveal(delayMs = 500, durationMs = 820) {
+  scheduleFanReveal(delayMs = 160, durationMs = 600) {
     this.cancelFan();
     this.fanProgress = 0;
     this.renderFrame();
@@ -177,12 +177,12 @@ export class CoverFlowCarousel {
     const startAt = performance.now();
     const step = (now) => {
       const t = Math.min(1, Math.max(0, (now - startAt) / durationMs));
-      // Gentle ease-in-out when emerging after pause so cards never jerk at frame 1;
+      // Soft ease-in-out when emerging after brief pause (responsive start, zero jerk);
       // crisp ease-out when tucking away on exit.
       const eased = expanding
         ? t < 0.5
-          ? 4 * t * t * t
-          : 1 - Math.pow(-2 * t + 2, 3) / 2
+          ? 2 * t * t
+          : 1 - Math.pow(-2 * t + 2, 2) / 2
         : 1 - Math.pow(1 - t, 3);
       this.fanProgress = from + (to - from) * eased;
       this.renderFrame();
@@ -1118,7 +1118,7 @@ export class CoverFlowCarousel {
           0.48 * Math.max(0, Math.min(abs - 1, 1)) +
           0.28 * Math.max(0, abs - 2));
       let tz = -135 * Math.pow(abs, 1.3);
-      const rotY = sign * 14 * Math.tanh(abs * 1.1);
+      let rotY = sign * 14 * Math.tanh(abs * 1.1);
       let scale = Math.max(0.56, 1 - 0.15 * abs);
       let opacity = abs <= 2.15 ? 1 : Math.max(0, 1 - (abs - 2.15) / 0.85);
       const dimOpacity = Math.min(abs * 0.15 + pp * 0.1 * Math.min(abs, 1), 0.48);
@@ -1140,12 +1140,15 @@ export class CoverFlowCarousel {
         opacity *= 1 - sideBlend * Math.min(1, sp * 1.45);
       }
 
-      // Idle Focus Mode (Lyrics closed + 6s stillness): hide prev/next covers & enlarge active album
+      // Idle Focus Mode (Lyrics closed + 6s stillness): slide & tuck prev/next covers neatly behind active album
       if (ip > 0.001) {
-        scale *= 1 + (maxIdleBoost * centerBlend - 0.1 * sideBlend) * ip;
-        tx += sign * 74 * sideBlend * ip;
-        tz -= 120 * sideBlend * ip;
-        opacity *= 1 - sideBlend * Math.min(1, ip * 1.35);
+        const hideEase = Math.max(0, Math.min(1, ip));
+        scale *= 1 + (maxIdleBoost * centerBlend - 0.14 * sideBlend) * hideEase;
+        tx *= 1 - sideBlend * hideEase;
+        rotY *= 1 - sideBlend * hideEase;
+        tz -= 95 * sideBlend * hideEase;
+        // Fade only on the final tail once tucked inside the enlarged main cover footprint
+        opacity *= 1 - sideBlend * Math.max(0, (hideEase - 0.72) / 0.28);
       }
 
       const isFlipping = Boolean(this._flipEl && cardObj.el === this._flipEl);

@@ -9476,7 +9476,7 @@ body:not(.is-mobile):not(.is-tv) .np-rail-toggle-btn {
   pointer-events: none;
   background: radial-gradient(
     ellipse 86% 74% at 50% 46%,
-    rgba(var(--accent-rgb, 110, 120, 150), 0.24) 0%,
+    rgba(var(--accent-rgb, 190, 190, 200), 0.16) 0%,
     rgba(10, 10, 15, 0.82) 62%,
     rgba(6, 6, 10, 0.92) 100%
   );
@@ -9505,7 +9505,7 @@ body.opt-disable-blur .view-transition-veil {
   -webkit-backdrop-filter: none !important;
   background: radial-gradient(
     ellipse 82% 72% at 50% 46%,
-    rgba(var(--accent-rgb, 110, 120, 150), 0.2) 0%,
+    rgba(var(--accent-rgb, 190, 190, 200), 0.14) 0%,
     rgba(10, 10, 14, 0.95) 68%,
     rgba(6, 6, 10, 0.98) 100%
   );

@@ -51,6 +51,7 @@ import {
   cancelHeroTransition,
   canRunHeroTransition,
   captureRailCoverSource,
+  captureVinylSource,
   getActiveMorphSnapshot,
   runVeilViewTransition,
 } from "./heroTransition.js";
@@ -641,10 +642,16 @@ function setView(view) {
     return;
   }
 
-  // Capture source cover coordinates BEFORE updating DOM or closing drawers
-  // (supports smooth mid-flight reversal; never touches #dock-vinyl / #dock-art).
+  // Capture source cover coordinates BEFORE updating DOM or closing drawers.
+  // Two modes: horizontal square glide when Now Playing rail is open, or circular bloom from
+  // `#dock-vinyl` when the rail is closed (spinning dock vinyl itself stays untouched).
   const midFlight = getActiveMorphSnapshot();
+  const activeThumb = getActiveTrack()?.thumbnail || "";
   const railSrc = nextView === "player" ? captureRailCoverSource({ allowCached: true }) : null;
+  const vinylSrc =
+    nextView === "player" && !railSrc
+      ? captureVinylSource({ allowCached: true, fallbackSrc: activeThumb })
+      : null;
 
   let fsFromRect = null;
   let fsActiveSrc = "";
@@ -658,9 +665,7 @@ function setView(view) {
       fsFromRect =
         liveRect && liveRect.width >= 60 ? liveRect : carousel?.getRestingActiveRect?.() || null;
       fsActiveSrc =
-        activeCard?.querySelector(".cf-card-art")?.currentSrc ||
-        getActiveTrack()?.thumbnail ||
-        "";
+        activeCard?.querySelector(".cf-card-art")?.currentSrc || activeThumb || "";
     }
   }
 
@@ -682,9 +687,10 @@ function setView(view) {
   }
 
   if (nextView === "player") {
-    const fromRect = midFlight?.rect || railSrc?.rect || null;
-    const heroSrc = midFlight?.src || railSrc?.src || "";
-    const railWrapEl = railSrc?.wrapEl || document.getElementById("np-cover-wrap");
+    const useVinylMode = !railSrc && Boolean(vinylSrc);
+    const fromRect = midFlight?.rect || railSrc?.rect || vinylSrc?.rect || null;
+    const heroSrc = midFlight?.src || railSrc?.src || vinylSrc?.src || "";
+    const railWrapEl = railSrc?.wrapEl || null;
     const hasHero = Boolean(fromRect && heroSrc && state.queue.length > 0);
     let toRect = null;
     if (hasHero) {
@@ -697,8 +703,10 @@ function setView(view) {
       fromRect: hasHero ? fromRect : null,
       toRect: hasHero ? toRect : null,
       src: hasHero ? heroSrc : "",
-      sourceEl: hasHero ? railWrapEl : null,
+      sourceEl: hasHero && !useVinylMode ? railWrapEl : null,
       getDestEl: hasHero ? () => carousel.getActiveCardEl() : null,
+      startCircle: hasHero && useVinylMode && !midFlight,
+      endCircle: false,
       onSwap: () => {
         applyViewDom("player");
       },
@@ -708,7 +716,7 @@ function setView(view) {
       onDone: () => {
         if (hasHero) {
           carousel.setHeroHidden(false);
-          carousel.scheduleFanReveal(500, 820);
+          carousel.scheduleFanReveal(160, 600);
         } else {
           carousel.resetHeroState();
         }
@@ -718,7 +726,13 @@ function setView(view) {
     });
   } else {
     const railDst = fsFromRect && fsActiveSrc ? captureRailCoverSource({ allowCached: true }) : null;
-    const hasHero = Boolean(fsFromRect && fsActiveSrc && railDst);
+    const vinylDst =
+      !railDst && fsFromRect && fsActiveSrc
+        ? captureVinylSource({ allowCached: true, fallbackSrc: fsActiveSrc })
+        : null;
+    const useVinylMode = !railDst && Boolean(vinylDst);
+    const targetRect = railDst?.rect || vinylDst?.rect || null;
+    const hasHero = Boolean(fsFromRect && fsActiveSrc && targetRect);
     if (hasHero && !document.body.classList.contains("view-home")) {
       carousel.prepareHeroExit(190);
     }
@@ -726,10 +740,12 @@ function setView(view) {
     runVeilViewTransition({
       toPlayer: false,
       fromRect: hasHero ? fsFromRect : null,
-      toRect: hasHero ? railDst.rect : null,
+      toRect: hasHero ? targetRect : null,
       src: hasHero ? fsActiveSrc : "",
       sourceEl: null,
-      destEl: hasHero ? railDst.wrapEl : null,
+      destEl: hasHero && !useVinylMode ? railDst.wrapEl : null,
+      startCircle: false,
+      endCircle: hasHero && useVinylMode,
       onSwap: () => {
         clearTimeout(coverIdleTimer);
         carousel.setIdleFocus(false, true);

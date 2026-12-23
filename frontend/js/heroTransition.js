@@ -13,13 +13,16 @@
  *     underneath before a 75ms linear release dissolve (zero alpha dip or empty-box flash).
  *  4. Rapid mid-flight reversals capture live morph coordinates + veil opacity so toggles never
  *     blink, and if the DOM already matches the target view before swap fired, skip the swap.
- *  5. Never touches the rotating dock vinyl (`#dock-vinyl` / `#dock-art`).
+ *  5. Two distinct modes: horizontal square glide from `#np-cover-wrap` when the Now Playing rail
+ *     is open, or circular bloom from the `#dock-vinyl` slot (`border-radius` circle ↔ rounded
+ *     square) when the rail is closed. Never hides or stops the spinning `#dock-vinyl` / `#dock-art`.
  */
 
 let activeCleanup = null;
 let activeMorphEl = null;
 let activeMorphSrc = "";
 let cachedRailRect = null;
+let cachedHomeVinylRect = null;
 
 export function canRunHeroTransition() {
   return (
@@ -94,6 +97,44 @@ export function captureRailCoverSource({ allowCached = false } = {}) {
   return null;
 }
 
+export function captureVinylSource({ allowCached = false, fallbackSrc = "" } = {}) {
+  const dockVinyl = document.getElementById("dock-vinyl");
+  const dockArt = document.getElementById("dock-art");
+  if (!dockVinyl) return null;
+  const imgSrc =
+    dockArt && !dockArt.hidden && dockArt.complete && dockArt.naturalWidth > 0
+      ? dockArt.currentSrc || dockArt.src || ""
+      : "";
+  const src = imgSrc || fallbackSrc || "";
+  if (!src) return null;
+
+  const r = dockVinyl.getBoundingClientRect();
+  const hasLiveRect = r.width >= 20 && r.height >= 20 && r.bottom >= 24 && r.top <= window.innerHeight;
+  if (document.body.classList.contains("view-home") && hasLiveRect) {
+    cachedHomeVinylRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+    return {
+      rect: { ...cachedHomeVinylRect },
+      src,
+      mode: "vinyl",
+    };
+  }
+  if (allowCached && cachedHomeVinylRect) {
+    return {
+      rect: { ...cachedHomeVinylRect },
+      src,
+      mode: "vinyl",
+    };
+  }
+  if (hasLiveRect) {
+    return {
+      rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+      src,
+      mode: "vinyl",
+    };
+  }
+  return null;
+}
+
 function makeCenterTransform(cx, cy, sx, sy, baseW, baseH) {
   const tx = cx - (baseW * sx) / 2;
   const ty = cy - (baseH * sy) / 2;
@@ -124,6 +165,8 @@ export function runVeilViewTransition({
   sourceEl = null,
   destEl = null,
   getDestEl = null,
+  startCircle = false,
+  endCircle = false,
   onSwap = null,
   onRevealStart = null,
   onRevealDest = null,
@@ -316,7 +359,18 @@ export function runVeilViewTransition({
 
     const fallbackRadius = toPlayer ? 26 : 16;
     const targetVisualRadius = resolveVisualRadius(currentDestEl(), fallbackRadius);
-    const baseRadius = Math.max(14, Math.min(34, targetVisualRadius / Math.max(0.45, toSx)));
+    const squareRadiusPx = Math.max(14, Math.min(34, targetVisualRadius / Math.max(0.45, toSx)));
+    const circleRadiusPx = baseW / 2;
+    const fromRadiusPx = startCircle
+      ? circleRadiusPx
+      : toPlayer
+        ? Math.max(14, Math.min(34, 14 / Math.max(0.45, fromSx)))
+        : endCircle
+          ? 26
+          : squareRadiusPx;
+    const toRadiusPx = endCircle ? circleRadiusPx : squareRadiusPx;
+    const animateRadius = startCircle !== endCircle && Math.abs(fromRadiusPx - toRadiusPx) > 1;
+    const restingRadiusPx = animateRadius ? toRadiusPx : squareRadiusPx;
 
     const fromTransform = makeCenterTransform(fromCx, fromCy, fromSx, fromSy, baseW, baseH);
     const toTransform = makeCenterTransform(toCx, toCy, toSx, toSy, baseW, baseH);
@@ -325,7 +379,7 @@ export function runVeilViewTransition({
     morph.className = "np-hero-morph";
     morph.style.width = `${baseW.toFixed(2)}px`;
     morph.style.height = `${baseH.toFixed(2)}px`;
-    morph.style.borderRadius = `${baseRadius.toFixed(1)}px`;
+    morph.style.borderRadius = `${(animateRadius ? fromRadiusPx : restingRadiusPx).toFixed(1)}px`;
     morph.style.transform = fromTransform;
 
     const img = document.createElement("img");
@@ -346,21 +400,19 @@ export function runVeilViewTransition({
     requestAnimationFrame(() => {
       if (finished || !morph) return;
       // Single continuous curve (no midpoint keyframe) so velocity never drops to zero mid-flight.
-      morphAnim = morph.animate(
-        [
-          {
-            transform: fromTransform,
-            easing: "cubic-bezier(0.28, 0.68, 0.2, 1)",
-          },
-          {
-            transform: toTransform,
-          },
-        ],
-        {
-          duration: flightDuration,
-          fill: "forwards",
-        }
-      );
+      const startFrame = {
+        transform: fromTransform,
+        easing: "cubic-bezier(0.28, 0.68, 0.2, 1)",
+      };
+      const endFrame = { transform: toTransform };
+      if (animateRadius) {
+        startFrame.borderRadius = `${fromRadiusPx.toFixed(1)}px`;
+        endFrame.borderRadius = `${toRadiusPx.toFixed(1)}px`;
+      }
+      morphAnim = morph.animate([startFrame, endFrame], {
+        duration: flightDuration,
+        fill: "forwards",
+      });
       morphAnim.onfinish = () => {
         flightDone = true;
         maybeComplete();
