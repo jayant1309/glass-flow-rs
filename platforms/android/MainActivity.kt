@@ -99,28 +99,47 @@ class MainActivity : TauriActivity() {
             }
         })
 
-        // Request POST_NOTIFICATIONS on Android 13+ so MediaStyle Now Playing notification shows cleanly
-        if (Build.VERSION.SDK_INT >= 33) {
-            try {
-                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
-                }
-            } catch (_: Throwable) {
-                // Ignore
+        // Request required Android 13+ / Android 17+ runtime permissions (notifications, nearby Wi-Fi,
+        // and ACCESS_LOCAL_NETWORK which Android 17 requires for all LAN sockets when targetSdk >= 37).
+        requestRequiredPermissions()
+    }
+
+    private fun requestRequiredPermissions() {
+        if (Build.VERSION.SDK_INT < 33) return
+        try {
+            val needed = mutableListOf<String>()
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.POST_NOTIFICATIONS)
             }
+            if (checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            }
+            if (Build.VERSION.SDK_INT >= 37) {
+                val localNetPerm = "android.permission.ACCESS_LOCAL_NETWORK"
+                if (checkSelfPermission(localNetPerm) != PackageManager.PERMISSION_GRANTED) {
+                    needed.add(localNetPerm)
+                }
+            }
+            if (needed.isNotEmpty()) {
+                requestPermissions(needed.toTypedArray(), 1001)
+            }
+        } catch (_: Throwable) {
+            // Ignore on older OEM builds
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        refreshRootInsets()
-        injectSafeInsets()
-        // Re-acquire Wi-Fi lock if released by OS and wake Glass Connect LAN discovery on the real bound port
-        try {
-            wifiLock?.let { if (!it.isHeld) it.acquire() }
-        } catch (_: Throwable) {
-            // Non-fatal
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 1001 && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+            triggerConnectScan()
         }
+    }
+
+    private fun triggerConnectScan() {
         Thread {
             try {
                 val port = NewPipeBridge.serverPort.takeIf { it in 1..65535 } ?: 17420
@@ -136,6 +155,19 @@ class MainActivity : TauriActivity() {
                 // Non-fatal if embedded server is still starting
             }
         }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshRootInsets()
+        injectSafeInsets()
+        // Re-acquire Wi-Fi lock if released by OS and wake Glass Connect LAN discovery on the real bound port
+        try {
+            wifiLock?.let { if (!it.isHeld) it.acquire() }
+        } catch (_: Throwable) {
+            // Non-fatal
+        }
+        triggerConnectScan()
     }
 
     override fun onDestroy() {

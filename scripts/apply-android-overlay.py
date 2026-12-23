@@ -20,14 +20,20 @@ def a(name: str) -> str:
     return f"{{{ANDROID_NS}}}{name}"
 
 
-def patch_manifest(manifest_path: Path) -> None:
+def detect_target_sdk(gradle_path: Path) -> int | None:
+    text = gradle_path.read_text(encoding="utf-8")
+    m = re.search(r"targetSdk(?:\.set)?\s*[=(]?\s*(\d+)", text)
+    return int(m.group(1)) if m else None
+
+
+def patch_manifest(manifest_path: Path, include_local_network: bool = True) -> None:
     tree = ET.parse(manifest_path)
     root = tree.getroot()
 
     existing_perms = {
         el.get(a("name")) for el in root.findall("uses-permission")
     }
-    for perm in (
+    perms = [
         "android.permission.INTERNET",
         "android.permission.WAKE_LOCK",
         "android.permission.ACCESS_WIFI_STATE",
@@ -37,7 +43,11 @@ def patch_manifest(manifest_path: Path) -> None:
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.NEARBY_WIFI_DEVICES",
-    ):
+    ]
+    if include_local_network:
+        perms.append("android.permission.ACCESS_LOCAL_NETWORK")
+
+    for perm in perms:
         if perm not in existing_perms:
             el = ET.Element("uses-permission")
             el.set(a("name"), perm)
@@ -191,7 +201,10 @@ def main() -> None:
             f"Expected Tauri Android project at {android_dir}. Run `npx tauri android init` first."
         )
 
-    patch_manifest(manifest)
+    target_sdk = detect_target_sdk(app_gradle)
+    # Tauri v2 Android templates target SDK 37+, where ACCESS_LOCAL_NETWORK is required for LAN sockets.
+    include_local_network = target_sdk is None or target_sdk >= 37
+    patch_manifest(manifest, include_local_network=include_local_network)
     patch_settings_or_root_gradle(android_dir)
     patch_app_build_gradle(app_gradle)
     patch_proguard_rules(android_dir / "app/proguard-rules.pro")
