@@ -1280,6 +1280,13 @@ body:not(.is-mobile):not(.is-tv) .stage.split-queue .carousel-stage {
   cursor: default;
 }
 
+/* Desktop Hide-Then-Slide: keep center cover centered while side cards tuck behind it,
+   then slide the single cover left once tucked. */
+body:not(.is-mobile):not(.is-tv) .stage.split-lyrics:not(.is-split-sliding) .carousel-stage,
+body:not(.is-mobile):not(.is-tv) .stage.split-queue:not(.is-split-sliding) .carousel-stage {
+  transform: translate3d(0, 0, 0);
+}
+
 /* Pure 1:1 Square Album Cover Card — Compositor-Only (Zero Filter / Zero Backdrop-Filter) */
 .cf-card {
   position: absolute;
@@ -1398,6 +1405,12 @@ body.view-player.lyrics-open .lyrics-panel {
   opacity: 1;
   transform: translate3d(0, 0, 0);
   pointer-events: auto;
+}
+
+body:not(.is-mobile):not(.is-tv).view-player.lyrics-open:not(.is-split-panel-ready) .lyrics-panel {
+  opacity: 0;
+  transform: translate3d(28px, 14px, 0);
+  pointer-events: none;
 }
 
 .lyrics-toolbar {
@@ -1672,6 +1685,12 @@ body.view-player .lyrics-close-btn {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
   pointer-events: auto;
+}
+
+body:not(.is-mobile):not(.is-tv).view-player .queue-drawer.is-open:not(.is-split-ready) {
+  opacity: 0;
+  transform: translate3d(32px, 0, 0) scale(0.97);
+  pointer-events: none;
 }
 
 .queue-drawer-inner {
@@ -6106,112 +6125,89 @@ body.view-home:not(.is-mobile):not(.is-tv) #lyrics-panel .lyrics-close-btn {
   text-align: right;
 }
 
-body.view-home:not(.is-mobile):not(.is-tv) .player-dock {
-  --sidebar-visual-w: calc(var(--sidebar-w) * var(--ui-scale-factor, 1) + 12px);
-  left: calc(var(--sidebar-visual-w) + (100vw - var(--sidebar-visual-w) - var(--right-drawer-w, 0px)) / 2);
-  right: auto;
-  bottom: 14px;
-  width: min(860px, calc((100vw - var(--sidebar-visual-w) - var(--right-drawer-w, 0px) - 32px) / var(--ui-scale-factor, 1)));
+/* ==========================================================================
+   Unified Floating Liquid Glass Pill Dock (Identical on Home & Fullscreen)
+   ========================================================================== */
+body:not(.is-mobile):not(.is-tv) .player-dock {
   transform: translate3d(-50%, 0, 0) scale(var(--ui-scale-factor, 1));
   transform-origin: center bottom;
-  height: 78px;
-  border-radius: 24px;
-  background: var(--bg-player);
-  backdrop-filter: blur(32px) saturate(190%);
-  -webkit-backdrop-filter: blur(32px) saturate(190%);
-  border: 1px solid var(--glass-border-strong);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--glass-highlight);
-  transition:
-    left 260ms var(--ease-fluid),
-    width 260ms var(--ease-fluid),
-    transform 240ms var(--ease-fluid);
+  background: linear-gradient(
+    180deg,
+    rgba(24, 24, 30, 0.72) 0%,
+    rgba(12, 12, 16, 0.66) 100%
+  );
+  backdrop-filter: blur(22px) saturate(190%) brightness(1.04);
+  -webkit-backdrop-filter: blur(22px) saturate(190%) brightness(1.04);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 0 24px rgba(255, 255, 255, 0.04);
 }
 
-body.view-player:not(.is-mobile):not(.is-tv) .player-dock {
-  transform: translate3d(-50%, 0, 0) scale(var(--ui-scale-factor, 1));
-  transform-origin: center bottom;
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .player-dock {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(244, 244, 248, 0.78) 100%
+  );
+  box-shadow:
+    0 20px 52px rgba(9, 9, 11, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(9, 9, 11, 0.06);
 }
 
-body.view-home:not(.is-mobile):not(.is-tv) .player-dock::after,
-body.view-home:not(.is-mobile):not(.is-tv) .player-dock > .glass-sheen {
-  display: block;
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .player-dock::after {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(9, 9, 11, 0.12) 48%,
+    rgba(255, 255, 255, 0.7) 100%
+  );
 }
 
-body.view-home:not(.is-mobile):not(.is-tv) .dock-inner {
-  padding: 0 20px;
-  gap: 18px;
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .dock-title,
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .dock-btn {
+  color: var(--fg);
 }
 
-body.view-home:not(.is-mobile):not(.is-tv) .now-playing-island {
-  max-width: 520px;
-  height: 60px;
-  background: transparent;
-  border: none;
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .dock-artist {
+  color: var(--fg-secondary);
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .dock-btn:hover {
+  background: rgba(9, 9, 11, 0.08);
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .dock-btn-play {
+  background: var(--nav-active-bg);
+  color: var(--nav-active-fg);
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .scrubber-track {
+  background: rgba(9, 9, 11, 0.16);
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .scrubber-fill,
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .scrubber-thumb {
+  background: var(--fg);
   box-shadow: none;
-  padding: 2px 0 4px;
-  gap: 4px;
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .island-like-btn,
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .island-more-btn {
+  color: var(--fg-secondary);
+}
+
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .island-like-btn:hover,
+:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .island-more-btn:hover {
+  background: rgba(9, 9, 11, 0.08);
+  color: var(--fg);
 }
 
 body.view-home:not(.is-mobile):not(.is-tv) .toast {
   top: 84px;
   bottom: auto;
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .scrubber-time {
-  display: inline-block;
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .dock-title,
-body.view-home:not(.is-mobile):not(.is-tv) .dock-btn {
-  color: var(--fg);
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .dock-artist {
-  color: var(--fg-secondary);
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .dock-btn:hover {
-  background: var(--bg-card-hover);
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .dock-btn-play {
-  background: var(--nav-active-bg);
-  color: var(--nav-active-fg);
-  width: 40px;
-  height: 40px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .dock-btn-play:hover {
-  background: var(--nav-active-bg);
-  opacity: 0.92;
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .scrubber-track {
-  background: var(--mono-border-strong);
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .scrubber-fill,
-body.view-home:not(.is-mobile):not(.is-tv) .scrubber-thumb {
-  background: var(--fg);
-  box-shadow: none;
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .dock-quality-badge {
-  color: var(--fg-secondary);
-  background: var(--bg-card);
-  border-color: var(--mono-border-strong);
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .island-like-btn,
-body.view-home:not(.is-mobile):not(.is-tv) .island-more-btn {
-  color: var(--fg-secondary);
-}
-
-body.view-home:not(.is-mobile):not(.is-tv) .island-like-btn:hover,
-body.view-home:not(.is-mobile):not(.is-tv) .island-more-btn:hover {
-  background: var(--bg-card-hover);
-  color: var(--fg);
 }
 
 /* ==========================================================================
@@ -6615,7 +6611,7 @@ body:not(.is-mobile):not(.is-tv) .header-actions {
 
 /* ---- Calm Gallery Workspace Scroll ---- */
 body:not(.is-mobile):not(.is-tv) .home-scroll {
-  padding: 74px 36px 124px;
+  padding: 74px 36px 132px;
 }
 
 body:not(.is-mobile):not(.is-tv) .home-container {
@@ -10332,9 +10328,9 @@ body:not(.is-mobile):not(.is-tv) .top-bar {
   -webkit-backdrop-filter: blur(20px) saturate(175%) brightness(1.04) !important;
 }
 
-body.view-home:not(.is-mobile):not(.is-tv) .player-dock {
-  backdrop-filter: blur(20px) saturate(180%);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
+body:not(.is-mobile):not(.is-tv) .player-dock {
+  backdrop-filter: blur(20px) saturate(185%) brightness(1.04);
+  -webkit-backdrop-filter: blur(20px) saturate(185%) brightness(1.04);
 }
 
 /* Rich luminous frosted fills for zero-blur scrolling surfaces */

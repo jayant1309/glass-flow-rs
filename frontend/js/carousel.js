@@ -11,6 +11,14 @@ const IDLE_STIFFNESS = 76;
 const IDLE_DAMPING = 17.5;
 const IDLE_WAKE_STIFFNESS = 190;
 const IDLE_WAKE_DAMPING = 27.6;
+const TUCK_SPLIT_STIFFNESS = 200;
+const TUCK_SPLIT_DAMPING = 28.3;
+const TUCK_IDLE_STIFFNESS = 82;
+const TUCK_IDLE_DAMPING = 18.2;
+const TUCK_WAKE_STIFFNESS = 185;
+const TUCK_WAKE_DAMPING = 27.2;
+const SPLIT_SLIDE_TUCK_THRESHOLD = 0.88;
+const SPLIT_UNTUCK_SLIDE_THRESHOLD = 0.14;
 const MAX_PHYSICS_STEP = 0.008;
 const WHEEL_PX_PER_CARD = 120;
 const WHEEL_COMMIT_PX = 52;
@@ -52,6 +60,15 @@ export class CoverFlowCarousel {
     this.idleTarget = 0;
     this.idleProgress = 0;
     this.idleVelocity = 0;
+
+    // Independent side-card tuck state (0 = fanned out, 1 = tucked behind active cover).
+    // Decoupled from `idleProgress` so opening Lyrics/Queue while idle NEVER re-fans cards.
+    this.tuckTarget = 0;
+    this.tuckProgress = 0;
+    this.tuckVelocity = 0;
+    this._stageRootEl = this.stageEl?.closest?.(".stage") || null;
+    this._queueDrawerEl = document.getElementById("queue-drawer");
+    this._splitSlidingActive = false;
 
     this.isDragging = false;
     this.pointerDownCard = null;
@@ -152,7 +169,20 @@ export class CoverFlowCarousel {
     document.body.classList.remove("is-idle-focus");
     this.splitProgress = this.splitTarget;
     this.splitVelocity = 0;
+    this.tuckTarget = this.splitTarget ? 1 : 0;
+    this.tuckProgress = this.tuckTarget;
+    this.tuckVelocity = 0;
+    this._setSplitSliding(Boolean(this.splitTarget));
     this._measure();
+  }
+
+  _setSplitSliding(active) {
+    const next = Boolean(active);
+    if (next === this._splitSlidingActive) return;
+    this._splitSlidingActive = next;
+    this._stageRootEl?.classList.toggle("is-split-sliding", next);
+    document.body.classList.toggle("is-split-panel-ready", next);
+    this._queueDrawerEl?.classList.toggle("is-split-ready", next);
   }
 
   setHeroHidden(hidden) {
@@ -623,16 +653,7 @@ export class CoverFlowCarousel {
         this.fanProgress = 1;
       }
     }
-    const nextTarget = this.splitLyricsOpen || this.splitQueueOpen ? 1 : 0;
-    if (
-      this.splitTarget === nextTarget &&
-      Math.abs(this.splitProgress - nextTarget) <= 0.0006 &&
-      Math.abs(this.splitVelocity) <= 0.0006
-    ) {
-      return;
-    }
-    this.splitTarget = nextTarget;
-    this._ensureAnimating();
+    this._updateSplitState();
   }
 
   setSplitQueue(enabled) {
@@ -641,15 +662,36 @@ export class CoverFlowCarousel {
       this.cancelFan();
       this.fanProgress = 1;
     }
+    this._updateSplitState();
+  }
+
+  _updateSplitState() {
     const nextTarget = this.splitLyricsOpen || this.splitQueueOpen ? 1 : 0;
-    if (
-      this.splitTarget === nextTarget &&
-      Math.abs(this.splitProgress - nextTarget) <= 0.0006 &&
-      Math.abs(this.splitVelocity) <= 0.0006
-    ) {
-      return;
+    const isDesktop =
+      !document.body.classList.contains("is-mobile") &&
+      !document.body.classList.contains("is-tv") &&
+      window.innerWidth > 760;
+
+    if (nextTarget === 1) {
+      // Always keep cards tucked when entering Lyrics or Queue (never re-fan if already idle-hidden).
+      this.tuckTarget = 1;
+      if (!isDesktop || this.tuckProgress >= SPLIT_SLIDE_TUCK_THRESHOLD) {
+        this.splitTarget = 1;
+        this._setSplitSliding(true);
+      } else {
+        this.splitTarget = 0;
+        this._setSplitSliding(false);
+      }
+    } else {
+      // Close panel and slide cover back to center FIRST; untuck waits until splitProgress <= threshold.
+      this.splitTarget = 0;
+      this._setSplitSliding(false);
+      if (!isDesktop || this.splitProgress <= SPLIT_UNTUCK_SLIDE_THRESHOLD) {
+        this.tuckTarget = this.idleTarget;
+      } else {
+        this.tuckTarget = 1;
+      }
     }
-    this.splitTarget = nextTarget;
     this._ensureAnimating();
   }
 
@@ -676,18 +718,26 @@ export class CoverFlowCarousel {
   setIdleFocus(enabled, immediate = false) {
     const nextTarget = enabled ? 1 : 0;
     document.body.classList.toggle("is-idle-focus", Boolean(enabled));
+    const splitActive = this.splitLyricsOpen || this.splitQueueOpen;
+    const nextTuckTarget = splitActive || nextTarget === 1 ? 1 : this.splitProgress > SPLIT_UNTUCK_SLIDE_THRESHOLD ? 1 : 0;
     if (
       !immediate &&
       this.idleTarget === nextTarget &&
+      this.tuckTarget === nextTuckTarget &&
       Math.abs(this.idleProgress - nextTarget) <= 0.0006 &&
-      Math.abs(this.idleVelocity) <= 0.0006
+      Math.abs(this.idleVelocity) <= 0.0006 &&
+      Math.abs(this.tuckProgress - nextTuckTarget) <= 0.0006 &&
+      Math.abs(this.tuckVelocity) <= 0.0006
     ) {
       return;
     }
     this.idleTarget = nextTarget;
+    this.tuckTarget = nextTuckTarget;
     if (immediate) {
       this.idleProgress = this.idleTarget;
       this.idleVelocity = 0;
+      this.tuckProgress = this.tuckTarget;
+      this.tuckVelocity = 0;
       this.renderFrame();
       return;
     }
@@ -989,6 +1039,12 @@ export class CoverFlowCarousel {
 
       let keepRunning = this.isDragging || this.isWheeling;
 
+      const splitActive = this.splitLyricsOpen || this.splitQueueOpen;
+      const isDesktopSplit =
+        !document.body.classList.contains("is-mobile") &&
+        !document.body.classList.contains("is-tv") &&
+        window.innerWidth > 760;
+
       for (let s = 0; s < steps; s++) {
         if (!this.isDragging && !this.isWheeling) {
           const disp = this.position - this.targetIndex;
@@ -1000,6 +1056,43 @@ export class CoverFlowCarousel {
             this.position = this.targetIndex;
             this.velocity = 0;
           }
+        }
+
+        // Update chained tuck ↔ slide targets on every substep
+        if (splitActive) {
+          this.tuckTarget = 1;
+          if (!isDesktopSplit || this.tuckProgress >= SPLIT_SLIDE_TUCK_THRESHOLD) {
+            this.splitTarget = 1;
+          } else {
+            this.splitTarget = 0;
+          }
+        } else {
+          this.splitTarget = 0;
+          this.tuckTarget =
+            this.idleTarget === 1 || (isDesktopSplit && this.splitProgress > SPLIT_UNTUCK_SLIDE_THRESHOLD)
+              ? 1
+              : 0;
+        }
+
+        const tDisp = this.tuckProgress - this.tuckTarget;
+        const tK =
+          this.tuckTarget === 0
+            ? TUCK_WAKE_STIFFNESS
+            : splitActive
+              ? TUCK_SPLIT_STIFFNESS
+              : TUCK_IDLE_STIFFNESS;
+        const tD =
+          this.tuckTarget === 0
+            ? TUCK_WAKE_DAMPING
+            : splitActive
+              ? TUCK_SPLIT_DAMPING
+              : TUCK_IDLE_DAMPING;
+        const tForce = -tK * tDisp - tD * this.tuckVelocity;
+        this.tuckVelocity += tForce * dt;
+        this.tuckProgress += this.tuckVelocity * dt;
+        if (Math.abs(tDisp) <= 0.0006 && Math.abs(this.tuckVelocity) <= 0.0006) {
+          this.tuckProgress = this.tuckTarget;
+          this.tuckVelocity = 0;
         }
 
         const sDisp = this.splitProgress - this.splitTarget;
@@ -1032,16 +1125,23 @@ export class CoverFlowCarousel {
         }
       }
 
+      // Sync CSS slide & panel reveal immediately when tuck threshold is crossed
+      this._setSplitSliding(Boolean(this.splitTarget === 1));
+
       if (
         (!this.isDragging &&
           !this.isWheeling &&
           (Math.abs(this.position - this.targetIndex) > 0.0005 || Math.abs(this.velocity) > 0.0005)) ||
         Math.abs(this.splitProgress - this.splitTarget) > 0.0006 ||
         Math.abs(this.splitVelocity) > 0.0006 ||
+        Math.abs(this.tuckProgress - this.tuckTarget) > 0.0006 ||
+        Math.abs(this.tuckVelocity) > 0.0006 ||
         Math.abs(this.pauseProgress - this.pauseTarget) > 0.0006 ||
         Math.abs(this.pauseVelocity) > 0.0006 ||
         Math.abs(this.idleProgress - this.idleTarget) > 0.0006 ||
-        Math.abs(this.idleVelocity) > 0.0006
+        Math.abs(this.idleVelocity) > 0.0006 ||
+        (splitActive && this.splitTarget === 0) ||
+        (!splitActive && this.idleTarget === 0 && this.tuckTarget === 1)
       ) {
         keepRunning = true;
       }
@@ -1082,6 +1182,7 @@ export class CoverFlowCarousel {
     const sp = Math.max(0, Math.min(1, this.splitProgress));
     const pp = Math.max(0, Math.min(1, this.pauseProgress));
     const ip = Math.max(0, Math.min(1, this.idleProgress)) * (1 - sp);
+    const tk = Math.max(0, Math.min(1, this.tuckProgress));
     // Compute safe maximum zoom so enlarged cover fills generously without clipping bars or right panel
     const safeAvailH = Math.max(200, window.innerHeight - 196);
     const maxIdleBoost = Math.max(0.08, Math.min(0.32, safeAvailH / Math.max(120, cardWidth) - 1.0));
@@ -1133,22 +1234,23 @@ export class CoverFlowCarousel {
       const sideBlend = tBlend * tBlend * (3 - 2 * tBlend);
       const centerBlend = 1 - sideBlend;
 
+      // Center cover scale: smoothly blends idle zoom → split zoom with zero pop
       if (sp > 0.001) {
-        scale *= 1 + (maxSplitBoost * centerBlend - 0.1 * sideBlend) * sp;
-        tx += sign * 68 * sideBlend * sp;
-        tz -= 105 * sideBlend * sp;
-        opacity *= 1 - sideBlend * Math.min(1, sp * 1.45);
+        scale *= 1 + maxSplitBoost * centerBlend * sp;
+      }
+      if (ip > 0.001) {
+        scale *= 1 + maxIdleBoost * centerBlend * ip;
       }
 
-      // Idle Focus Mode (Lyrics closed + 6s stillness): slide & tuck prev/next covers neatly behind active album
-      if (ip > 0.001) {
-        const hideEase = Math.max(0, Math.min(1, ip));
-        scale *= 1 + (maxIdleBoost * centerBlend - 0.14 * sideBlend) * hideEase;
-        tx *= 1 - sideBlend * hideEase;
-        rotY *= 1 - sideBlend * hideEase;
-        tz -= 95 * sideBlend * hideEase;
-        // Fade only on the final tail once tucked inside the enlarged main cover footprint
-        opacity *= 1 - sideBlend * Math.max(0, (hideEase - 0.72) / 0.28);
+      // Unified side-card tuck (Lyrics, Queue, AND 6s Idle):
+      // Slide & tuck prev/next covers neatly behind active album; never re-fan on idle→split!
+      if (tk > 0.001) {
+        scale *= 1 - 0.14 * sideBlend * tk;
+        tx *= 1 - sideBlend * tk;
+        rotY *= 1 - sideBlend * tk;
+        tz -= 95 * sideBlend * tk;
+        // Fade only on the final tail once tucked inside the main cover footprint
+        opacity *= 1 - sideBlend * Math.max(0, (tk - 0.72) / 0.28);
       }
 
       const isFlipping = Boolean(this._flipEl && cardObj.el === this._flipEl);
@@ -1163,7 +1265,7 @@ export class CoverFlowCarousel {
       cardObj.el.classList.toggle("is-hero-hidden", Boolean(isActive && this.heroHidden));
       cardObj.el.classList.toggle(
         "is-split-hidden",
-        !isFlipping && ((sp > 0.4 && abs >= 0.35) || (ip > 0.55 && abs >= 0.35))
+        !isFlipping && ((sp > 0.25 && abs >= 0.35) || (tk > 0.55 && abs >= 0.35))
       );
       if (isFlipping) continue;
       cardObj.el.style.zIndex = String(Math.round(1000 - abs * 100));
