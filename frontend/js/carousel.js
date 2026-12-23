@@ -117,6 +117,34 @@ export class CoverFlowCarousel {
     return this.isDragging || this.isWheeling;
   }
 
+  isCardsHidden() {
+    return Boolean(
+      this.splitLyricsOpen ||
+        this.splitQueueOpen ||
+        this.splitTarget > 0.5 ||
+        this.tuckProgress > 0.45
+    );
+  }
+
+  playStageBloom() {
+    if (!this.stageEl || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    try {
+      this.stageEl.animate(
+        [
+          { transform: "translate3d(0, 12px, 0) scale(0.93)", opacity: 0.72 },
+          { transform: "translate3d(0, 0, 0) scale(1)", opacity: 1 },
+        ],
+        {
+          duration: 480,
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          fill: "none",
+        }
+      );
+    } catch {
+      // Ignore WAAPI fallback
+    }
+  }
+
   getActiveCardEl() {
     return this.mounted.get(this.targetIndex)?.el || this.stageEl?.querySelector(".cf-card.is-active") || null;
   }
@@ -501,9 +529,17 @@ export class CoverFlowCarousel {
     }
 
     // Ensure nextIdx is mounted cleanly with its OWN bound artwork (never mutate artEl.src behind applyThumbWithFallback!)
+    // Preserve idle-tuck state so side cards never pop out mid-flip during track switch.
+    const preserveIdleTuck = !this.splitLyricsOpen && !this.splitQueueOpen && this.tuckProgress > 0.45;
     this.position = nextIdx;
     this.velocity = 0;
     this.targetIndex = nextIdx;
+    if (preserveIdleTuck) {
+      this.idleTarget = 1;
+      this.tuckTarget = 1;
+      this.idleProgress = 1;
+      this.tuckProgress = 1;
+    }
     this.renderFrame();
 
     const nextCardObj = this.mounted.get(nextIdx);
@@ -536,7 +572,7 @@ export class CoverFlowCarousel {
         },
         {
           transform: `${centerTransform} perspective(1100px) rotateY(${dir * 90}deg) scale(0.93)`,
-          filter: "brightness(0.55) blur(8px)",
+          filter: "brightness(0.68) blur(4px)",
         },
       ],
       {
@@ -582,7 +618,7 @@ export class CoverFlowCarousel {
         [
           {
             transform: `${destTransform} perspective(1100px) rotateY(${-dir * 90}deg) scale(0.93)`,
-            filter: "brightness(0.55) blur(8px)",
+            filter: "brightness(0.68) blur(4px)",
           },
           {
             transform: `${destTransform} perspective(1100px) rotateY(0deg) scale(1)`,
@@ -631,8 +667,12 @@ export class CoverFlowCarousel {
     if (immediate || clamped !== this.targetIndex) {
       this._resetWheelState(immediate);
     }
-    const isSplit = this.splitLyricsOpen || this.splitQueueOpen || this.splitTarget > 0.5;
-    if (!immediate && isSplit && clamped !== prevIdx) {
+    const shouldFlip =
+      this.splitLyricsOpen ||
+      this.splitQueueOpen ||
+      this.splitTarget > 0.5 ||
+      this.tuckProgress > 0.45;
+    if (!immediate && shouldFlip && clamped !== prevIdx) {
       this._triggerSplitCoverFlip(prevIdx, clamped);
       return;
     }

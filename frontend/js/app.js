@@ -51,7 +51,6 @@ import {
   cancelHeroTransition,
   canRunHeroTransition,
   captureRailCoverSource,
-  captureVinylSource,
   getActiveMorphSnapshot,
   runVeilViewTransition,
 } from "./heroTransition.js";
@@ -643,15 +642,11 @@ function setView(view) {
   }
 
   // Capture source cover coordinates BEFORE updating DOM or closing drawers.
-  // Two modes: horizontal square glide when Now Playing rail is open, or circular bloom from
-  // `#dock-vinyl` when the rail is closed (spinning dock vinyl itself stays untouched).
+  // Two modes: horizontal square glide when Now Playing rail is open, or frosted veil focus-pull
+  // + subtle center stage bloom when rail is closed. Never touches #dock-vinyl / #dock-art.
   const midFlight = getActiveMorphSnapshot();
   const activeThumb = getActiveTrack()?.thumbnail || "";
   const railSrc = nextView === "player" ? captureRailCoverSource({ allowCached: true }) : null;
-  const vinylSrc =
-    nextView === "player" && !railSrc
-      ? captureVinylSource({ allowCached: true, fallbackSrc: activeThumb })
-      : null;
 
   let fsFromRect = null;
   let fsActiveSrc = "";
@@ -687,9 +682,8 @@ function setView(view) {
   }
 
   if (nextView === "player") {
-    const useVinylMode = !railSrc && Boolean(vinylSrc);
-    const fromRect = midFlight?.rect || railSrc?.rect || vinylSrc?.rect || null;
-    const heroSrc = midFlight?.src || railSrc?.src || vinylSrc?.src || "";
+    const fromRect = midFlight?.rect || railSrc?.rect || null;
+    const heroSrc = midFlight?.src || railSrc?.src || "";
     const railWrapEl = railSrc?.wrapEl || null;
     const hasHero = Boolean(fromRect && heroSrc && state.queue.length > 0);
     let toRect = null;
@@ -703,12 +697,18 @@ function setView(view) {
       fromRect: hasHero ? fromRect : null,
       toRect: hasHero ? toRect : null,
       src: hasHero ? heroSrc : "",
-      sourceEl: hasHero && !useVinylMode ? railWrapEl : null,
+      sourceEl: hasHero ? railWrapEl : null,
       getDestEl: hasHero ? () => carousel.getActiveCardEl() : null,
-      startCircle: hasHero && useVinylMode && !midFlight,
-      endCircle: false,
       onSwap: () => {
         applyViewDom("player");
+        if (!hasHero) {
+          carousel.resetHeroState();
+        }
+      },
+      onRevealStart: () => {
+        if (!hasHero) {
+          carousel.playStageBloom();
+        }
       },
       onRevealDest: () => {
         if (hasHero) carousel.setHeroHidden(false);
@@ -726,13 +726,7 @@ function setView(view) {
     });
   } else {
     const railDst = fsFromRect && fsActiveSrc ? captureRailCoverSource({ allowCached: true }) : null;
-    const vinylDst =
-      !railDst && fsFromRect && fsActiveSrc
-        ? captureVinylSource({ allowCached: true, fallbackSrc: fsActiveSrc })
-        : null;
-    const useVinylMode = !railDst && Boolean(vinylDst);
-    const targetRect = railDst?.rect || vinylDst?.rect || null;
-    const hasHero = Boolean(fsFromRect && fsActiveSrc && targetRect);
+    const hasHero = Boolean(fsFromRect && fsActiveSrc && railDst);
     if (hasHero && !document.body.classList.contains("view-home")) {
       carousel.prepareHeroExit(190);
     }
@@ -740,12 +734,10 @@ function setView(view) {
     runVeilViewTransition({
       toPlayer: false,
       fromRect: hasHero ? fsFromRect : null,
-      toRect: hasHero ? targetRect : null,
+      toRect: hasHero ? railDst.rect : null,
       src: hasHero ? fsActiveSrc : "",
       sourceEl: null,
-      destEl: hasHero && !useVinylMode ? railDst.wrapEl : null,
-      startCircle: false,
-      endCircle: hasHero && useVinylMode,
+      destEl: hasHero ? railDst.wrapEl : null,
       onSwap: () => {
         clearTimeout(coverIdleTimer);
         carousel.setIdleFocus(false, true);
@@ -1001,8 +993,11 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
   }
 
   updatePlayerEmptyHint();
+  const keepHiddenOnSwitch = carousel.isCardsHidden();
   carousel.setActiveIndex(index);
-  wakeCoverNeighbors();
+  if (!keepHiddenOnSwitch) {
+    wakeCoverNeighbors();
+  }
   updateDockTrack(track);
   updateAmbientBackdrop(track.thumbnail, track.thumbnailFallback);
   renderQueueDrawer();
@@ -2950,11 +2945,35 @@ function bindVolumeSlider() {
 
 let eqSmooth = [0.22, 0.22, 0.22];
 let eqLastSampleAt = 0;
+let eqLastDomScanAt = 0;
+let eqCachedBars = [];
+let lastBassPulseArtEl = null;
+
+function refreshEqBarCache() {
+  const groups = document.querySelectorAll(".mini-eq");
+  eqCachedBars = [];
+  for (const g of groups) {
+    const bars = g.querySelectorAll("i");
+    if (bars.length === 3) eqCachedBars.push(bars);
+  }
+}
 
 function updateMiniEqBars(now) {
-  if (now - eqLastSampleAt < 38) return; // ~26fps super-light GPU CSS var update
+  // Pause direct DOM animation during view transitions so WKWebView has 100% GPU headroom
+  if (
+    document.body.classList.contains("is-stage-switching") ||
+    document.body.classList.contains("is-veil-active")
+  ) {
+    return;
+  }
+  if (now - eqLastSampleAt < 42) return; // ~24fps lightweight compositor transform update
   eqLastSampleAt = now;
-  const root = document.documentElement;
+
+  if (now - eqLastDomScanAt > 600 || !eqCachedBars.length) {
+    eqLastDomScanAt = now;
+    refreshEqBarCache();
+  }
+
   const data = audio.getSpectrumBytes?.();
   let t1 = 0.2;
   let t2 = 0.2;
@@ -2989,11 +3008,37 @@ function updateMiniEqBars(now) {
   for (let i = 0; i < 3; i++) {
     const rate = targets[i] > eqSmooth[i] ? 0.52 : 0.22;
     eqSmooth[i] += (targets[i] - eqSmooth[i]) * rate;
-    root.style.setProperty(`--eq-${i + 1}`, eqSmooth[i].toFixed(3));
   }
-  // Subtle GPU-only cover breath pulse synced to bass energy
-  const pulse = 1 + Math.max(0, eqSmooth[0] - 0.28) * 0.024;
-  root.style.setProperty("--bass-pulse", pulse.toFixed(4));
+
+  // Update ONLY the 3 `<i>` elements directly — zero `:root` style recalc across 1000+ nodes!
+  const s1 = eqSmooth[0].toFixed(3);
+  const s2 = eqSmooth[1].toFixed(3);
+  const s3 = eqSmooth[2].toFixed(3);
+  for (let g = 0; g < eqCachedBars.length; g++) {
+    const bars = eqCachedBars[g];
+    if (!bars[0].isConnected) continue;
+    bars[0].style.transform = `scaleY(${s1})`;
+    bars[1].style.transform = `scaleY(${s2})`;
+    bars[2].style.transform = `scaleY(${s3})`;
+  }
+
+  // Update bass-pulse directly on active Fullscreen cover art (never on `:root`!)
+  const shouldPulse =
+    state.view === "player" &&
+    !document.body.classList.contains("opt-cd-spin") &&
+    !document.body.classList.contains("is-hero-morphing");
+  const artEl = shouldPulse
+    ? document.querySelector(".cf-card.is-active:not(.is-flipping) .cf-card-art")
+    : null;
+  if (lastBassPulseArtEl && lastBassPulseArtEl !== artEl) {
+    lastBassPulseArtEl.style.transform = "";
+    lastBassPulseArtEl = null;
+  }
+  if (artEl) {
+    const pulse = 1 + Math.max(0, eqSmooth[0] - 0.28) * 0.024;
+    artEl.style.transform = `scale(${pulse.toFixed(4)})`;
+    lastBassPulseArtEl = artEl;
+  }
 }
 
 function ensureVisualLoop() {
@@ -3035,6 +3080,17 @@ function ensureVisualLoop() {
     if (remotePlaying || localPlaying || localKaraoke || railKaraoke) {
       visualRafId = requestAnimationFrame(tick);
     } else {
+      for (let g = 0; g < eqCachedBars.length; g++) {
+        const bars = eqCachedBars[g];
+        if (!bars[0].isConnected) continue;
+        bars[0].style.transform = "";
+        bars[1].style.transform = "";
+        bars[2].style.transform = "";
+      }
+      if (lastBassPulseArtEl) {
+        lastBassPulseArtEl.style.transform = "";
+        lastBassPulseArtEl = null;
+      }
       visualRafId = null;
     }
   };
@@ -4163,14 +4219,22 @@ function bindUIEvents() {
       dom.btnPlay.click();
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      wakeCoverNeighbors();
-      if (e.shiftKey) audio.seek(audio.currentTime + 10);
-      else playNext(false);
+      if (e.shiftKey) {
+        wakeCoverNeighbors();
+        audio.seek(audio.currentTime + 10);
+      } else {
+        if (!carousel.isCardsHidden()) wakeCoverNeighbors();
+        playNext(false);
+      }
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
-      wakeCoverNeighbors();
-      if (e.shiftKey) audio.seek(audio.currentTime - 10);
-      else playPrev();
+      if (e.shiftKey) {
+        wakeCoverNeighbors();
+        audio.seek(audio.currentTime - 10);
+      } else {
+        if (!carousel.isCardsHidden()) wakeCoverNeighbors();
+        playPrev();
+      }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setVolume(state.volume + 0.08);
