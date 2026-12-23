@@ -716,6 +716,7 @@ struct WarmWorkerProc {
     _child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    last_used: Instant,
 }
 
 impl WarmWorkerProc {
@@ -745,6 +746,7 @@ impl WarmWorkerProc {
             _child: child,
             stdin,
             stdout: BufReader::new(stdout),
+            last_used: Instant::now(),
         })
     }
 
@@ -789,6 +791,8 @@ impl WarmWorkerProc {
     }
 }
 
+const WARM_WORKER_IDLE_TTL: Duration = Duration::from_secs(90);
+
 struct WarmYtDlpPool {
     py_bin: Option<PathBuf>,
     slots: [Arc<Mutex<Option<WarmWorkerProc>>>; 2],
@@ -796,10 +800,32 @@ struct WarmYtDlpPool {
 
 impl WarmYtDlpPool {
     fn new() -> Self {
-        Self {
-            py_bin: find_yt_dlp_python(),
-            slots: [Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None))],
+        let slots: [Arc<Mutex<Option<WarmWorkerProc>>>; 2] =
+            [Arc::new(Mutex::new(None)), Arc::new(Mutex::new(None))];
+        let py_bin = find_yt_dlp_python();
+        // Reap idle Python/yt-dlp workers after 90s so they don't pin ~50-120 MB RAM forever.
+        if py_bin.is_some() {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let slots_bg = [slots[0].clone(), slots[1].clone()];
+                handle.spawn(async move {
+                    let mut interval = tokio::time::interval(Duration::from_secs(45));
+                    loop {
+                        interval.tick().await;
+                        for slot in &slots_bg {
+                            if let Ok(mut guard) = slot.try_lock() {
+                                if guard
+                                    .as_ref()
+                                    .is_some_and(|w| w.last_used.elapsed() >= WARM_WORKER_IDLE_TTL)
+                                {
+                                    *guard = None;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
         }
+        Self { py_bin, slots }
     }
 
     async fn extract(&self, video_id: &str, quality: &str) -> Option<Result<StreamInfo, String>> {
@@ -822,8 +848,12 @@ impl WarmYtDlpPool {
                 }
             }
             if let Some(worker) = guard.as_mut() {
+                worker.last_used = Instant::now();
                 match worker.extract(video_id, quality).await {
-                    Ok(info) => return Some(Ok(info)),
+                    Ok(info) => {
+                        worker.last_used = Instant::now();
+                        return Some(Ok(info));
+                    }
                     Err(err) => {
                         // Reset broken worker pipe once
                         *guard = None;

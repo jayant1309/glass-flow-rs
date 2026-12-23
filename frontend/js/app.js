@@ -1933,6 +1933,8 @@ function renderTasteSearchResults(artists = [], query = "") {
       img.className = "taste-search-avatar";
       img.src = artist.picture;
       img.alt = "";
+      img.loading = "lazy";
+      img.decoding = "async";
       img.referrerPolicy = "no-referrer";
       img.loading = "lazy";
       btn.appendChild(img);

@@ -5,7 +5,7 @@ export class AudioEngine {
   constructor(audioEl, callbacks = {}) {
     const spareEl = document.createElement("audio");
     spareEl.id = "audio-el-b";
-    spareEl.preload = "auto";
+    spareEl.preload = "none";
     spareEl.hidden = true;
     audioEl.parentNode?.insertBefore(spareEl, audioEl.nextSibling);
 

@@ -749,6 +749,8 @@ export function initMonochromeShell(ctx) {
           const img = document.createElement("img");
           img.className = "mono-album-art";
           img.alt = pl.name;
+          img.loading = "lazy";
+          img.decoding = "async";
           img.referrerPolicy = "no-referrer";
           applyThumbWithFallback(img, pl.cover, pl.cover);
           artWrap.appendChild(img);
@@ -786,6 +788,8 @@ export function initMonochromeShell(ctx) {
           const img = document.createElement("img");
           img.className = "mono-album-art";
           img.alt = pl.name;
+          img.loading = "lazy";
+          img.decoding = "async";
           img.referrerPolicy = "no-referrer";
           applyThumbWithFallback(img, pl.cover, pl.cover);
           artWrap.appendChild(img);

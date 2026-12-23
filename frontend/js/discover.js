@@ -865,6 +865,8 @@ export function initDiscoverModule(ctx) {
     const img = document.createElement("img");
     img.className = `search-top-art${isRound ? " is-round" : ""}`;
     img.alt = title;
+    img.loading = "lazy";
+    img.decoding = "async";
     img.referrerPolicy = "no-referrer";
     applyThumbWithFallback(img, art, art);
 

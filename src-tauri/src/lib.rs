@@ -68,6 +68,19 @@ pub fn run() {
                 .title_bar_style(tauri::TitleBarStyle::Overlay)
                 .hidden_title(true);
 
+            #[cfg(target_os = "windows")]
+            let builder = builder.additional_browser_args(
+                "--renderer-process-limit=1 \
+                 --disk-cache-size=52428800 \
+                 --media-cache-size=33554432 \
+                 --disable-extensions \
+                 --disable-component-update \
+                 --disable-background-networking \
+                 --disable-sync \
+                 --disable-features=msSmartScreenProtection,Translate,AutofillServerCommunication,OptimizationHints,MediaRouter,CalculateNativeWinOcclusion \
+                 --js-flags=--max-old-space-size=192",
+            );
+
             let window = builder.build()?;
             let _ = win_slot.set(window);
             Ok(())
