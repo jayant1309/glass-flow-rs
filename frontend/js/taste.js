@@ -7,6 +7,21 @@
 const TASTE_STORAGE_KEY = "glass_taste_v1";
 const HALF_LIFE_DAYS = 14;
 const MS_PER_DAY = 86_400_000;
+const COOLDOWN_TTL_MS = 18 * 3_600_000;
+const MIN_DAYPART_PLAYS = 5;
+const MIN_PAIR_COUNT = 2;
+
+let lastCompletedArtistKey = "";
+let lastCompletedArtistMs = 0;
+let lyricsLoggedTrackKey = "";
+
+function currentDaypart(nowMs = Date.now()) {
+  const h = new Date(nowMs).getHours();
+  if (h >= 5 && h < 12) return "morning";
+  if (h >= 12 && h < 17) return "afternoon";
+  if (h >= 17 && h < 22) return "evening";
+  return "night";
+}
 
 export const STARTER_ARTIST_SEEDS = [
   "The Weeknd",
@@ -29,6 +44,10 @@ function emptyProfile() {
     tracks: {},
     recentPlays: [],
     starterSeeds: [],
+    dayparts: { morning: {}, afternoon: {}, evening: {}, night: {} },
+    artistPairs: {},
+    shownCooldown: {},
+    discoveryStats: { emaCompletion: 0.5, samples: 0 },
   };
 }
 
@@ -39,11 +58,29 @@ function loadProfile() {
     const raw = localStorage.getItem(TASTE_STORAGE_KEY);
     if (!raw) return emptyProfile();
     const parsed = JSON.parse(raw);
+    const dp = parsed.dayparts && typeof parsed.dayparts === "object" ? parsed.dayparts : {};
     return {
       artists: parsed.artists && typeof parsed.artists === "object" ? parsed.artists : {},
       tracks: parsed.tracks && typeof parsed.tracks === "object" ? parsed.tracks : {},
       recentPlays: Array.isArray(parsed.recentPlays) ? parsed.recentPlays : [],
       starterSeeds: Array.isArray(parsed.starterSeeds) ? parsed.starterSeeds : [],
+      dayparts: {
+        morning: dp.morning && typeof dp.morning === "object" ? dp.morning : {},
+        afternoon: dp.afternoon && typeof dp.afternoon === "object" ? dp.afternoon : {},
+        evening: dp.evening && typeof dp.evening === "object" ? dp.evening : {},
+        night: dp.night && typeof dp.night === "object" ? dp.night : {},
+      },
+      artistPairs: parsed.artistPairs && typeof parsed.artistPairs === "object" ? parsed.artistPairs : {},
+      shownCooldown: parsed.shownCooldown && typeof parsed.shownCooldown === "object" ? parsed.shownCooldown : {},
+      discoveryStats:
+        parsed.discoveryStats && typeof parsed.discoveryStats === "object"
+          ? {
+              emaCompletion: Number.isFinite(parsed.discoveryStats.emaCompletion)
+                ? parsed.discoveryStats.emaCompletion
+                : 0.5,
+              samples: Number(parsed.discoveryStats.samples) || 0,
+            }
+          : { emaCompletion: 0.5, samples: 0 },
     };
   } catch {
     return emptyProfile();
@@ -72,6 +109,23 @@ function saveProfile() {
 
     if (profile.recentPlays.length > 60) {
       profile.recentPlays = profile.recentPlays.slice(0, 60);
+    }
+
+    const pairEntries = Object.entries(profile.artistPairs);
+    if (pairEntries.length > 140) {
+      pairEntries.sort((a, b) => (b[1].count || 0) - (a[1].count || 0) || (b[1].lastMs || 0) - (a[1].lastMs || 0));
+      profile.artistPairs = Object.fromEntries(pairEntries.slice(0, 120));
+    }
+
+    const nowMs = Date.now();
+    const coolEntries = Object.entries(profile.shownCooldown).filter(
+      ([, ts]) => nowMs - Number(ts) < COOLDOWN_TTL_MS
+    );
+    if (coolEntries.length > 100) {
+      coolEntries.sort((a, b) => Number(b[1]) - Number(a[1]));
+      profile.shownCooldown = Object.fromEntries(coolEntries.slice(0, 100));
+    } else {
+      profile.shownCooldown = Object.fromEntries(coolEntries);
     }
 
     localStorage.setItem(TASTE_STORAGE_KEY, JSON.stringify(profile));
@@ -200,42 +254,118 @@ export function recordListenOutcome(track, listenedSec, durationSec, manualSkip 
   if (listenedSec < 2 && !manualSkip) return false;
 
   const nowMs = Date.now();
+  const prevPlayedMs = profile.tracks[normKey(track.title, track.artist)]?.lastPlayedMs || 0;
   const tr = ensureTrack(track, nowMs);
   const art = ensureArtist(track.artist, nowMs);
+  const artKey = normArtist(track.artist);
   if (!tr) return false;
 
   const dur = durationSec > 0 ? durationSec : track.duration || 0;
-  const ratio = dur > 0 ? listenedSec / dur : 0;
+  const ratio = dur > 0 ? Math.max(0, Math.min(1, listenedSec / dur)) : listenedSec >= 90 ? 1 : listenedSec / 180;
+  const isReplay24h = prevPlayedMs > 0 && nowMs - prevPlayedMs > 15_000 && nowMs - prevPlayedMs < MS_PER_DAY;
+  const isCompleted = listenedSec >= 90 || (dur > 0 && ratio >= 0.65);
+  const isEarlySkip = manualSkip && listenedSec < 18 && (dur === 0 || ratio < 0.2);
 
   tr.plays += 1;
   if (art) art.plays += 1;
   pushRecentPlay(track, nowMs);
 
   let changedTaste = false;
-  if (listenedSec >= 90 || (dur > 0 && ratio >= 0.65)) {
+  if (isCompleted) {
     tr.completions += 1;
-    tr.score += 3.5;
+    const replayBonus = isReplay24h ? 1.2 : 0;
+    const gain = 2.2 + ratio * 1.8 + replayBonus;
+    tr.score += gain;
     if (art) {
       art.completions += 1;
-      art.score += 3.0;
+      art.score += 1.8 + ratio * 1.5 + replayBonus * 0.6;
+    }
+    if (artKey && artKey !== "unknown artist") {
+      const dp = currentDaypart(nowMs);
+      profile.dayparts[dp][artKey] = (profile.dayparts[dp][artKey] || 0) + 1;
+      // Record session co-listen edge only when two different artists complete within 45 min
+      if (
+        lastCompletedArtistKey &&
+        lastCompletedArtistKey !== artKey &&
+        nowMs - lastCompletedArtistMs < 45 * 60_000
+      ) {
+        const pairKey = `${lastCompletedArtistKey}|${artKey}`;
+        const prev = profile.artistPairs[pairKey];
+        profile.artistPairs[pairKey] = {
+          count: (prev?.count || 0) + 1,
+          lastMs: nowMs,
+        };
+      }
+      lastCompletedArtistKey = artKey;
+      lastCompletedArtistMs = nowMs;
     }
     changedTaste = true;
   } else if (listenedSec >= 25 || (dur > 0 && ratio >= 0.3)) {
-    tr.score += 1.2;
-    if (art) art.score += 1.2;
+    const partialGain = 0.6 + ratio * 1.4;
+    tr.score += partialGain;
+    if (art) art.score += partialGain * 0.85;
     changedTaste = true;
-  } else if (manualSkip && listenedSec < 18 && (dur === 0 || ratio < 0.2)) {
+  } else if (isEarlySkip) {
     tr.skips += 1;
-    tr.score -= 2.8;
+    // Context guard: one accidental skip stays gentle; repeated skips ramp down strongly
+    const penalty = tr.skips >= 2 ? 2.8 : 0.9;
+    tr.score -= penalty;
     if (art) {
       art.skips += 1;
-      art.score -= 0.8;
+      art.score -= tr.skips >= 2 ? 0.85 : 0.25;
     }
     changedTaste = true;
   }
 
+  // Smooth bounded EMA for discovery completion rate (only drives ratio after >= 8 samples)
+  const reason = String(track.reason || "");
+  if (reason.startsWith("Similar to") || reason === "Matches your taste") {
+    if (isCompleted || isEarlySkip) {
+      const obs = isCompleted ? 1.0 : 0.0;
+      const ds = profile.discoveryStats;
+      ds.emaCompletion = ds.samples === 0 ? obs : ds.emaCompletion * 0.85 + obs * 0.15;
+      ds.samples = Math.min(200, ds.samples + 1);
+    }
+  }
+
   saveProfile();
   return changedTaste;
+}
+
+export function recordLyricsOpen(track) {
+  if (!track || !track.title) return;
+  const key = normKey(track.title, track.artist);
+  if (key.startsWith("|") || key === lyricsLoggedTrackKey) return;
+  lyricsLoggedTrackKey = key;
+  const nowMs = Date.now();
+  const tr = ensureTrack(track, nowMs);
+  const art = ensureArtist(track.artist, nowMs);
+  if (tr) tr.score += 0.8;
+  if (art) art.score += 0.4;
+  saveProfile();
+}
+
+export function recordPlaylistAdd(track) {
+  if (!track || !track.title) return;
+  const nowMs = Date.now();
+  const tr = ensureTrack(track, nowMs);
+  const art = ensureArtist(track.artist, nowMs);
+  if (tr) tr.score += 2.2;
+  if (art) art.score += 1.5;
+  saveProfile();
+}
+
+export function recordShownTracks(tracks) {
+  if (!Array.isArray(tracks) || !tracks.length) return;
+  const nowMs = Date.now();
+  for (const t of tracks.slice(0, 28)) {
+    if (!t || !t.title) continue;
+    const key = normKey(t.title, t.artist);
+    if (!key.startsWith("|")) {
+      profile.shownCooldown[key] = nowMs;
+    }
+  }
+  saveProfile();
 }
 
 export function recordSearchPlay(track) {
@@ -389,23 +519,100 @@ function collectTasteSeeds(nowMs) {
 
   positiveTracks.sort((a, b) => b.weight - a.weight);
 
+  // Pick trackSeeds from distinct primary artists first so YTM radio spans multiple vibes
+  const diverseTrackSeeds = [];
+  const seenSeedArtists = new Set();
+  for (const pt of positiveTracks) {
+    const ak = normArtist(pt.artist);
+    if (ak && !seenSeedArtists.has(ak)) {
+      seenSeedArtists.add(ak);
+      diverseTrackSeeds.push(pt);
+      if (diverseTrackSeeds.length >= 6) break;
+    }
+  }
+  if (diverseTrackSeeds.length < 6) {
+    for (const pt of positiveTracks) {
+      if (!diverseTrackSeeds.includes(pt)) {
+        diverseTrackSeeds.push(pt);
+        if (diverseTrackSeeds.length >= 6) break;
+      }
+    }
+  }
+
   return {
     artistSeeds,
-    trackSeeds: positiveTracks.slice(0, 6),
+    trackSeeds: diverseTrackSeeds,
     dislikedKeys,
     dislikedArtists,
   };
+}
+
+function collectSoftBoostArtists(nowMs, dislikedSet) {
+  const boosts = new Map();
+
+  // 1) Time-of-day soft affinity (active only after >= MIN_DAYPART_PLAYS in current bucket)
+  const dp = currentDaypart(nowMs);
+  const bucket = profile.dayparts[dp] || {};
+  const totalBucketPlays = Object.values(bucket).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  if (totalBucketPlays >= MIN_DAYPART_PLAYS) {
+    for (const [artKey, count] of Object.entries(bucket)) {
+      if (dislikedSet.has(artKey) || !profile.artists[artKey]) continue;
+      const frac = Number(count) / totalBucketPlays;
+      if (frac >= 0.12) {
+        boosts.set(artKey, Math.min(2.2, 0.8 + frac * 3.0));
+      }
+    }
+  }
+
+  // 2) Session co-listen transitions (only strong pairs with count >= MIN_PAIR_COUNT)
+  const anchor = lastCompletedArtistKey || normArtist(profile.recentPlays[0]?.artist || "");
+  if (anchor) {
+    for (const [pairKey, rec] of Object.entries(profile.artistPairs)) {
+      if (!pairKey.startsWith(`${anchor}|`)) continue;
+      const cnt = Number(rec?.count) || 0;
+      if (cnt < MIN_PAIR_COUNT) continue;
+      const targetKey = pairKey.slice(anchor.length + 1);
+      if (!targetKey || dislikedSet.has(targetKey)) continue;
+      const prev = boosts.get(targetKey) || 0;
+      boosts.set(targetKey, Math.min(3.8, prev + Math.min(2.5, 0.9 + cnt * 0.45)));
+    }
+  }
+
+  return Array.from(boosts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12)
+    .map(([key, weight]) => ({
+      name: profile.artists[key]?.name || key,
+      weight: Number(weight.toFixed(2)),
+    }));
 }
 
 export function buildHomeTastePayload(savedPlaylists = [], refreshSeed = 0) {
   const nowMs = Date.now();
   const { artistSeeds, trackSeeds, dislikedKeys, dislikedArtists } = collectTasteSeeds(nowMs);
   const recentKeys = profile.recentPlays.slice(0, 40).map((r) => r.key);
+  const dislikedArtistSet = new Set(dislikedArtists.map((a) => normArtist(a)));
+  const boostArtists = collectSoftBoostArtists(nowMs, dislikedArtistSet);
+  const cooldownKeys = Object.entries(profile.shownCooldown)
+    .filter(([, ts]) => nowMs - Number(ts) < COOLDOWN_TTL_MS)
+    .sort((a, b) => Number(b[1]) - Number(a[1]))
+    .slice(0, 80)
+    .map(([key]) => key);
+
+  // Bounded smooth discovery ratio (0.22–0.42), stays at 0.35 until >= 8 discovery observations
+  const ds = profile.discoveryStats;
+  const discoveryRatio =
+    ds && ds.samples >= 8
+      ? Number(Math.max(0.22, Math.min(0.42, 0.22 + ds.emaCompletion * 0.2)).toFixed(2))
+      : 0.35;
 
   return {
     artistSeeds,
     trackSeeds,
     recentKeys,
+    cooldownKeys,
+    boostArtists,
+    discoveryRatio,
     dislikedKeys,
     dislikedArtists,
     savedPlaylists,

@@ -54,6 +54,7 @@ import {
   getTasteStats,
   getTopArtists,
   isTrackLiked,
+  recordPlaylistAdd,
   resetTasteProfile,
   toggleLikeTrack,
   undislikeTrack,
@@ -1431,6 +1432,7 @@ export function initMonochromeShell(ctx) {
         if (!pickerTargetTrack) return;
         const res = addTrackToCustomPlaylist(pl.id, pickerTargetTrack);
         if (res.ok) {
+          recordPlaylistAdd(pickerTargetTrack);
           ctx.showToast(`Added to "${pl.name}"`);
           renderSidebarPlaylists();
           if (activePage === "library") renderLibrary();
@@ -2009,6 +2011,7 @@ export function initMonochromeShell(ctx) {
     if (!name || !pickerTargetTrack) return;
     const pl = createCustomPlaylist(name);
     addTrackToCustomPlaylist(pl.id, pickerTargetTrack);
+    recordPlaylistAdd(pickerTargetTrack);
     renderSidebarPlaylists();
     if (activePage === "library") renderLibrary();
     ctx.showToast(`Created "${pl.name}" & added track`);

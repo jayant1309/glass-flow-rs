@@ -219,6 +219,12 @@ pub struct RecommendHomeRequest {
     #[serde(default)]
     pub recent_keys: Vec<String>,
     #[serde(default)]
+    pub cooldown_keys: Vec<String>,
+    #[serde(default)]
+    pub boost_artists: Vec<TasteArtistSeed>,
+    #[serde(default)]
+    pub discovery_ratio: Option<f64>,
+    #[serde(default)]
     pub disliked_keys: Vec<String>,
     #[serde(default)]
     pub disliked_artists: Vec<String>,

@@ -101,11 +101,13 @@ pub struct ScoredCandidate {
 #[derive(Debug, Clone, Default)]
 pub struct RankConfig {
     pub recent_keys: HashSet<String>,
+    pub cooldown_keys: HashSet<String>,
     pub disliked_keys: HashSet<String>,
     pub disliked_artists: HashSet<String>,
     pub exclude_ids: HashSet<String>,
     pub exclude_keys: HashSet<String>,
     pub known_artists: HashSet<String>,
+    pub boost_artists: HashMap<String, f64>,
     pub seed_artist: Option<String>,
     pub max_per_artist: usize,
     pub max_seed_artist: usize,
@@ -507,6 +509,12 @@ pub fn rank_and_diversify(candidates: Vec<ScoredCandidate>, cfg: &RankConfig) ->
         }
         if cfg.known_artists.contains(&cand.primary_artist) && !cand.is_discovery {
             score += 2.0;
+        }
+        if let Some(&boost) = cfg.boost_artists.get(&cand.primary_artist) {
+            score += boost.clamp(0.0, 4.0);
+        }
+        if cfg.cooldown_keys.contains(&cand.key) && !is_recent {
+            score -= if cfg.refresh_seed > 0 { 11.0 } else { 7.5 };
         }
         if cfg.refresh_seed > 0 {
             score += hash_jitter(&cand.key, cfg.refresh_seed);
@@ -1753,13 +1761,39 @@ impl RecommendService {
         // If user already has local seeds, kick off graph fetches in parallel with Spotify Home!
         let has_local_seeds = !initial_artists.is_empty() || !req.track_seeds.is_empty();
 
+        // Pick up to 2 track seeds from distinct primary artists for wider mood coverage
+        let mut distinct_track_seeds = Vec::with_capacity(2);
+        let mut seen_track_artists = HashSet::new();
+        for ts in &req.track_seeds {
+            let norm = normalize_artist(&ts.artist);
+            if norm.is_empty() || seen_track_artists.insert(norm) {
+                distinct_track_seeds.push(ts);
+                if distinct_track_seeds.len() >= 2 {
+                    break;
+                }
+            }
+        }
+        if distinct_track_seeds.len() < 2 {
+            for ts in &req.track_seeds {
+                if !distinct_track_seeds
+                    .iter()
+                    .any(|picked| picked.title == ts.title && picked.artist == ts.artist)
+                {
+                    distinct_track_seeds.push(ts);
+                    if distinct_track_seeds.len() >= 2 {
+                        break;
+                    }
+                }
+            }
+        }
+
         let (spotify_feed, local_graphs, local_ytm_tracks) = if has_local_seeds {
             let graph_futs = initial_artists
                 .iter()
                 .take(6)
                 .map(|a| self.fetch_deezer_artist_graph(client, &a.name));
 
-            let track_futs = req.track_seeds.iter().take(2).map(|ts| async move {
+            let track_futs = distinct_track_seeds.into_iter().map(|ts| async move {
                 let vid = match ts.id.as_deref().filter(|s| VIDEO_ID_RE.is_match(s)) {
                     Some(id) => Some(id.to_string()),
                     None if !ts.title.trim().is_empty() => youtube
@@ -1951,15 +1985,34 @@ impl RecommendService {
         }
 
         let fused_main = fuse_candidates(all_entries);
+        let cooldown_keys: HashSet<String> = req.cooldown_keys.iter().cloned().collect();
+        let boost_artists: HashMap<String, f64> = req
+            .boost_artists
+            .iter()
+            .filter_map(|a| {
+                let norm = normalize_artist(&a.name);
+                if norm.is_empty() {
+                    None
+                } else {
+                    Some((norm, a.weight.clamp(0.0, 4.0)))
+                }
+            })
+            .collect();
+        let discovery_ratio = req
+            .discovery_ratio
+            .unwrap_or(0.35)
+            .clamp(0.20, 0.45);
         let main_cfg = RankConfig {
             recent_keys: recent_keys.clone(),
+            cooldown_keys,
             disliked_keys: disliked_keys.clone(),
             disliked_artists: disliked_artists.clone(),
             known_artists: known_artists.clone(),
+            boost_artists,
             max_per_artist: 2,
             max_seed_artist: 2,
             min_artist_gap: 2,
-            discovery_ratio: 0.35,
+            discovery_ratio,
             refresh_seed: req.refresh_seed,
             limit: 28,
             ..Default::default()
@@ -2540,6 +2593,37 @@ mod tests {
             .collect();
         assert_eq!(a_positions.len(), 2);
         assert!(a_positions[1] - a_positions[0] >= 2);
+    }
+
+    #[test]
+    fn applies_cooldown_rotation_and_clamped_soft_artist_boost() {
+        let entries = vec![
+            (mk_track(None, "Stale Hit", "Artist X", 200, "", "deezer"), 18.0, false),
+            (mk_track(None, "Fresh Gem", "Artist Y", 200, "", "deezer"), 15.0, false),
+            (mk_track(None, "Night Vibe", "Artist Z", 200, "", "deezer"), 14.0, false),
+        ];
+        let mut cooldown_keys = HashSet::new();
+        cooldown_keys.insert(normalize_track_key("Stale Hit", "Artist X"));
+        let mut boost_artists = HashMap::new();
+        boost_artists.insert(normalize_artist("Artist Z"), 3.2);
+
+        let ranked = rank_and_diversify(
+            fuse_candidates(entries),
+            &RankConfig {
+                cooldown_keys,
+                boost_artists,
+                max_per_artist: 2,
+                min_artist_gap: 1,
+                discovery_ratio: 0.0,
+                refresh_seed: 1,
+                limit: 3,
+                ..Default::default()
+            },
+        );
+        // Boosted "Night Vibe" and fresh "Fresh Gem" must outrank cooled-down "Stale Hit"
+        assert_eq!(ranked.len(), 3);
+        assert_eq!(ranked[2].title, "Stale Hit");
+        assert_eq!(ranked[0].title, "Night Vibe");
     }
 
     #[test]

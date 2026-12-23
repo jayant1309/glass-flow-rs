@@ -36,8 +36,10 @@ import {
   isTrackLiked,
   normKey,
   recordListenOutcome,
+  recordLyricsOpen,
   recordQueueAdd,
   recordSearchPlay,
+  recordShownTracks,
   recordTrackStart,
   toggleLikeTrack,
   toggleStarterSeed,
@@ -2016,6 +2018,7 @@ async function loadHomeFeed(silent = false) {
       )
     );
     dom.homeRecommendedGrid.appendChild(rFrag);
+    recordShownTracks(rec);
     monochromeShell?.applyHomeSectionVisibility?.();
     monochromeShell?.onHomeDataLoaded?.(data);
     syncPlayingTrackRows();
@@ -2635,6 +2638,7 @@ function setLyricsOpen(open) {
   if (open) {
     monochromeShell?.closeAlbumPeek?.();
     const active = getActiveTrack();
+    if (active) recordLyricsOpen(active);
     if (active && lyricsView.mode === "idle") {
       loadLyricsForTrack(active);
     } else if (!active) {
