@@ -19,7 +19,7 @@ on:
 jobs:
   build-macos:
     name: macOS (.dmg & .app)
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos'
+    if: (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos') && !endsWith(github.ref_name, '-win')
     runs-on: macos-latest
     permissions:
       contents: write
@@ -155,7 +155,7 @@ jobs:
 
   build-android-firetv:
     name: Android & Fire TV Stick (Universal APK)
-    if: github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android'
+    if: (github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android') && !endsWith(github.ref_name, '-win')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
