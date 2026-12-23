@@ -49,8 +49,11 @@ import { initFluidScrolling } from "./smoothScroll.js";
 import { renderCrateStack } from "./inspoFeatures.js";
 import {
   cancelHeroTransition,
+  canRunHeroTransition,
+  captureDockRect,
   captureRailCoverSource,
-  runDockFadeSwap,
+  getActiveMorphSnapshot,
+  runDockGlide,
   runHeroMorph,
 } from "./heroTransition.js";
 import {
@@ -609,18 +612,33 @@ function setView(view) {
   const changing = prevView !== nextView;
   closeSearch();
 
-  // Capture Now Playing rail cover strictly BEFORE toggling view (never touches rotating dock vinyl!)
+  // Capture source cover & dock rect BEFORE toggling view (supports smooth mid-flight reversal;
+  // strictly never touches the rotating dock vinyl #dock-vinyl / #dock-art!)
+  const midFlight = changing ? getActiveMorphSnapshot() : null;
+  const prevDockRect = changing ? captureDockRect() : null;
   const railSrc = changing && nextView === "player" ? captureRailCoverSource() : null;
-  const fsFromRect = changing && nextView === "home" ? carousel?.getRestingActiveRect?.() : null;
-  const fsActiveSrc =
-    changing && nextView === "home"
-      ? carousel?.getActiveCardEl?.()?.querySelector(".cf-card-art")?.currentSrc ||
+
+  let fsFromRect = null;
+  let fsActiveSrc = "";
+  if (changing && nextView === "home") {
+    if (midFlight) {
+      fsFromRect = midFlight.rect;
+      fsActiveSrc = midFlight.src;
+    } else {
+      const activeCard = carousel?.getActiveCardEl?.();
+      const liveRect = activeCard?.getBoundingClientRect?.();
+      fsFromRect =
+        liveRect && liveRect.width >= 60 ? liveRect : carousel?.getRestingActiveRect?.() || null;
+      fsActiveSrc =
+        activeCard?.querySelector(".cf-card-art")?.currentSrc ||
         getActiveTrack()?.thumbnail ||
-        ""
-      : "";
+        "";
+    }
+  }
 
   if (!changing) {
     cancelHeroTransition();
+    carousel?.resetHeroState?.();
   }
 
   state.view = nextView;
@@ -638,50 +656,72 @@ function setView(view) {
     playing: document.body.classList.contains("is-playing"),
   });
 
+  if (changing && prevDockRect) {
+    runDockGlide(prevDockRect, state.view === "player" ? 480 : 450);
+  }
+
   if (state.view === "player") {
-    carousel.renderFrame();
-    wakeCoverNeighbors();
-    if (railSrc && railSrc.src) {
-      const toRect = carousel.getRestingActiveRect();
+    const fromRect = midFlight?.rect || railSrc?.rect || null;
+    const heroSrc = midFlight?.src || railSrc?.src || "";
+    const railWrapEl = railSrc?.wrapEl || document.getElementById("np-cover-wrap");
+
+    if (changing && fromRect && heroSrc && canRunHeroTransition() && state.queue.length > 0) {
+      carousel.prepareHeroEntrance();
+      wakeCoverNeighbors();
       const destCard = carousel.getActiveCardEl();
+      const liveTo = destCard?.getBoundingClientRect?.();
+      const toRect = liveTo && liveTo.width >= 60 ? liveTo : carousel.getRestingActiveRect();
       runHeroMorph({
-        fromRect: railSrc.rect,
+        fromRect,
         toRect,
-        src: railSrc.src,
+        src: heroSrc,
         toPlayer: true,
-        hideDestEl: destCard,
+        sourceEl: railWrapEl,
+        destEl: destCard,
+        midwayMs: 200,
+        onMidway: () => carousel.animateFan(1, 380),
+        onRevealDest: () => carousel.setHeroHidden(false),
+        onDone: () => carousel.resetHeroState(),
       });
-    } else if (changing) {
-      document.body.classList.add("is-stage-switching");
-      runDockFadeSwap(160);
-      setTimeout(() => document.body.classList.remove("is-stage-switching"), 380);
+    } else {
+      cancelHeroTransition();
+      carousel.resetHeroState();
+      wakeCoverNeighbors();
+      if (changing) {
+        document.body.classList.add("is-stage-switching");
+        setTimeout(() => document.body.classList.remove("is-stage-switching"), 380);
+      }
     }
   } else {
     clearTimeout(coverIdleTimer);
-    carousel.setIdleFocus(false);
+    carousel.setIdleFocus(false, true);
     // Ensure Fullscreen boxed Lyrics/Queue drawers never linger on Home
     if (state.lyricsOpen) setLyricsOpen(false);
     if (state.queueOpen) setQueueOpen(false);
 
-    if (fsFromRect && fsActiveSrc) {
-      const railDst = captureRailCoverSource({ allowCached: true });
-      if (railDst) {
-        runHeroMorph({
-          fromRect: fsFromRect,
-          toRect: railDst.rect,
-          src: fsActiveSrc,
-          toPlayer: false,
-          hideDestEl: railDst.el,
-        });
-      } else if (changing) {
+    const railDst =
+      changing && fsFromRect && fsActiveSrc
+        ? captureRailCoverSource({ allowCached: true })
+        : null;
+
+    if (changing && fsFromRect && fsActiveSrc && railDst && canRunHeroTransition()) {
+      carousel.prepareHeroExit(230);
+      runHeroMorph({
+        fromRect: fsFromRect,
+        toRect: railDst.rect,
+        src: fsActiveSrc,
+        toPlayer: false,
+        sourceEl: null,
+        destEl: railDst.wrapEl,
+        onDone: () => carousel.resetHeroState(),
+      });
+    } else {
+      cancelHeroTransition();
+      carousel.resetHeroState();
+      if (changing) {
         document.body.classList.add("is-stage-switching");
-        runDockFadeSwap(150);
         setTimeout(() => document.body.classList.remove("is-stage-switching"), 360);
       }
-    } else if (changing) {
-      document.body.classList.add("is-stage-switching");
-      runDockFadeSwap(150);
-      setTimeout(() => document.body.classList.remove("is-stage-switching"), 360);
     }
 
     if (state.homeTasteDirty) {

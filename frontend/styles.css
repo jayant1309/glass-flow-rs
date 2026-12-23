@@ -6243,7 +6243,9 @@ body.opt-visualizer.view-player.is-playing .visualizer-canvas {
   justify-content: space-between;
   z-index: 40;
   pointer-events: none;
-  transition: opacity 520ms var(--ease-fluid), transform 520ms var(--ease-fluid);
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition: opacity 340ms var(--ease-fluid) 130ms, transform 380ms var(--ease-fluid) 130ms;
 }
 
 /* Smoothly tuck away Browse, CD rotation, Visualizer toggles & Karaoke badge after 6s idle */
@@ -6277,6 +6279,8 @@ body.view-home .stage * {
 body.view-home .stage-top-controls {
   visibility: hidden;
   opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  transition: opacity 180ms ease;
 }
 
 .stage-pill-btn {
@@ -8234,11 +8238,15 @@ body.view-home:not(.is-mobile):not(.is-tv).peek-open {
   z-index: 22;
 }
 
-body.view-home:not(.is-mobile):not(.is-tv).np-rail-open:not(.peek-open) .np-rail.is-open {
+body:not(.is-mobile):not(.is-tv).np-rail-open:not(.peek-open) .np-rail.is-open {
   width: 332px;
   opacity: 1;
   pointer-events: auto;
   border-left-color: var(--mono-border);
+}
+
+body.view-player .np-rail {
+  pointer-events: none !important;
 }
 
 /* Whisper-soft artwork ambient glow inside rail (matches Fullscreen Cover Flow) */
@@ -9158,8 +9166,8 @@ body:not(.is-mobile):not(.is-tv) .search-pill:focus-within,
 }
 
 /* Light theme (paper) Liquid Glass contrast */
-:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .sidebar,
-:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .np-rail {
+:root[data-theme="paper"] body:not(.is-mobile):not(.is-tv) .sidebar,
+:root[data-theme="paper"] body:not(.is-mobile):not(.is-tv) .np-rail {
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.68) 0%,
@@ -9172,7 +9180,7 @@ body:not(.is-mobile):not(.is-tv) .search-pill:focus-within,
     inset 0 -1px 0 rgba(9, 9, 11, 0.05);
 }
 
-:root[data-theme="paper"] body.view-home:not(.is-mobile):not(.is-tv) .top-bar {
+:root[data-theme="paper"] body:not(.is-mobile):not(.is-tv) .top-bar {
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.72) 0%,
@@ -9469,7 +9477,30 @@ body:not(.is-mobile):not(.is-tv) .np-rail-toggle-btn {
   pointer-events: none;
   transform-origin: 0 0;
   will-change: transform, opacity;
-  /* Zero animated box-shadow: keeps WKWebView locked at 120Hz with zero repaint! */
+  background: #121214;
+  box-shadow:
+    0 24px 58px rgba(0, 0, 0, 0.5),
+    0 8px 20px rgba(0, 0, 0, 0.32);
+}
+
+.np-hero-morph::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.25px;
+  background: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.65) 0%,
+    rgba(255, 255, 255, 0.2) 32%,
+    rgba(255, 255, 255, 0.06) 60%,
+    rgba(255, 255, 255, 0.32) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
 }
 
 .np-hero-morph img {
@@ -9479,9 +9510,22 @@ body:not(.is-mobile):not(.is-tv) .np-rail-toggle-btn {
   display: block;
 }
 
-/* Pure alpha fade on #app-shell — NEVER transform-scale 3 backdrop-filter panels in WKWebView! */
+.is-hero-hidden {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transition: none !important;
+  pointer-events: none !important;
+}
+
+body.is-hero-morphing .cf-card-art {
+  transform: none !important;
+  transition: none !important;
+}
+
+/* Pure single-group alpha fade on #app-shell — NEVER double-fade .home-view inside #app-shell! */
 .app-shell {
-  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  opacity: 1;
+  transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1) 30ms;
   will-change: opacity;
 }
 
@@ -9489,63 +9533,43 @@ body.view-player .app-shell {
   opacity: 0;
   transform: none;
   pointer-events: none;
+  transition: opacity 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.home-view {
-  transition: opacity 240ms ease;
-  will-change: opacity;
-}
-
-body.view-player .home-view {
-  opacity: 0;
+body:not(.is-mobile):not(.is-tv) .home-view,
+body:not(.is-mobile):not(.is-tv).view-player .home-view {
+  opacity: 1;
   transform: none;
+  transition: none;
 }
 
 .stage {
   opacity: 0;
   transform: none;
-  transition: opacity 380ms cubic-bezier(0.19, 1, 0.22, 1);
+  transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: opacity;
 }
 
 body.view-player .stage {
   opacity: 1;
   transform: none;
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Pause moving aurora blobs & snap rail width during view switch so GPU has 100% headroom */
+/* Pause moving aurora blobs & lock rail width during view switch so GPU has 100% headroom */
 body.is-stage-switching .aurora-blob {
   animation-play-state: paused !important;
 }
 
-body.is-hero-morphing .np-rail.is-open,
+body.is-hero-morphing .np-rail,
 body.is-stage-switching .np-rail {
   transition: none !important;
 }
 
-body.view-home.is-hero-morphing .np-rail.is-open {
-  width: 332px !important;
-  opacity: 1 !important;
-}
-
-/* Gently reveal neighbor covers in pure opacity (no competing perspective/translateZ JS animation!) */
-body.view-player.is-hero-morphing .cf-card:not(.is-active) {
-  opacity: 0 !important;
-  transition: opacity 320ms ease-out 180ms !important;
-}
-
-/* Dock NEVER animates left/width/border-radius on a blurred surface! Pure fade+rise only. */
+/* Dock glides purely on GPU transform via runDockGlide (zero left/width animation, zero opacity:0 blink) */
 body:not(.is-mobile):not(.is-tv) .player-dock {
-  transition:
-    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important;
-  will-change: opacity, transform;
-}
-
-body:not(.is-mobile):not(.is-tv) .player-dock.is-dock-swapping {
-  opacity: 0 !important;
-  transform: translate3d(-50%, 10px, 0) scale(var(--ui-scale-factor, 1)) !important;
-  transition: opacity 80ms ease-out !important;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+  will-change: transform;
 }
 
 /* Sticky Album Tracklist Column Header + Album Summary Footer */
@@ -9987,15 +10011,11 @@ body.view-home:not(.is-mobile):not(.is-tv) .top-bar > * {
 
 /* ---- I. Readability & Adaptive Contrast Scrims (Fix Bright/Busy Artwork) ---- */
 .ambient-layer {
-  filter: blur(26px) saturate(1.5) brightness(0.56);
-}
-
-body.view-player .ambient-layer {
-  filter: blur(24px) saturate(1.6) brightness(0.58);
+  filter: blur(25px) saturate(1.55) brightness(0.57);
 }
 
 :root[data-theme="paper"] .ambient-layer {
-  filter: blur(26px) saturate(0.85) brightness(1.26);
+  filter: blur(25px) saturate(0.85) brightness(1.26);
 }
 
 .ambient-vignette {
@@ -10010,9 +10030,9 @@ body.view-player .ambient-layer {
     linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(246, 246, 250, 0.42) 40%, rgba(243, 243, 247, 0.78) 100%);
 }
 
-/* Strengthen tinted glass backing so bright covers never drown text */
-body.view-home:not(.is-mobile):not(.is-tv) .sidebar,
-body.view-home:not(.is-mobile):not(.is-tv) .np-rail {
+/* Strengthen tinted glass backing so bright covers never drown text (constant across views to avoid backdrop re-blur) */
+body:not(.is-mobile):not(.is-tv) .sidebar,
+body:not(.is-mobile):not(.is-tv) .np-rail {
   background: linear-gradient(
     180deg,
     rgba(12, 12, 18, 0.56) 0%,
@@ -10021,7 +10041,7 @@ body.view-home:not(.is-mobile):not(.is-tv) .np-rail {
   );
 }
 
-body.view-home:not(.is-mobile):not(.is-tv) .top-bar {
+body:not(.is-mobile):not(.is-tv) .top-bar {
   background: linear-gradient(
     180deg,
     rgba(12, 12, 18, 0.62) 0%,
@@ -10207,9 +10227,9 @@ body:not(.is-mobile):not(.is-tv) .sidebar-foot-item,
   --glass-blur: 20px;
 }
 
-body.view-home:not(.is-mobile):not(.is-tv) .sidebar,
-body.view-home:not(.is-mobile):not(.is-tv) .np-rail,
-body.view-home:not(.is-mobile):not(.is-tv) .top-bar {
+body:not(.is-mobile):not(.is-tv) .sidebar,
+body:not(.is-mobile):not(.is-tv) .np-rail,
+body:not(.is-mobile):not(.is-tv) .top-bar {
   backdrop-filter: blur(22px) saturate(175%) brightness(1.04) !important;
   -webkit-backdrop-filter: blur(22px) saturate(175%) brightness(1.04) !important;
 }

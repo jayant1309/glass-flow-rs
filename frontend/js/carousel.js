@@ -83,6 +83,9 @@ export class CoverFlowCarousel {
     this._flipTimer = null;
     this._flipEl = null;
     this._flipGen = 0;
+    this.heroHidden = false;
+    this.fanProgress = 1;
+    this._fanRaf = null;
 
     this._measure();
     this._bindInteractions();
@@ -98,6 +101,90 @@ export class CoverFlowCarousel {
 
   getActiveCardEl() {
     return this.mounted.get(this.targetIndex)?.el || this.stageEl?.querySelector(".cf-card.is-active") || null;
+  }
+
+  cancelFan() {
+    if (this._fanRaf !== null) {
+      cancelAnimationFrame(this._fanRaf);
+      this._fanRaf = null;
+    }
+  }
+
+  snapToRest() {
+    this._cancelFlip();
+    this._resetWheelState(true);
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    this.position = this.targetIndex;
+    this.velocity = 0;
+    this.pauseProgress = this.pauseTarget;
+    this.pauseVelocity = 0;
+    this.idleTarget = 0;
+    this.idleProgress = 0;
+    this.idleVelocity = 0;
+    document.body.classList.remove("is-idle-focus");
+    this.splitProgress = this.splitTarget;
+    this.splitVelocity = 0;
+    this._measure();
+  }
+
+  setHeroHidden(hidden) {
+    this.heroHidden = Boolean(hidden);
+    const active = this.getActiveCardEl();
+    if (active) {
+      active.classList.toggle("is-hero-hidden", this.heroHidden);
+    }
+    this.renderFrame();
+  }
+
+  animateFan(target = 1, durationMs = 380) {
+    this.cancelFan();
+    const from = this.fanProgress;
+    const to = Math.max(0, Math.min(1, target));
+    if (Math.abs(to - from) < 0.002 || durationMs <= 0) {
+      this.fanProgress = to;
+      this.renderFrame();
+      return;
+    }
+    const startAt = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, Math.max(0, (now - startAt) / durationMs));
+      const eased = 1 - Math.pow(1 - t, 3.5);
+      this.fanProgress = from + (to - from) * eased;
+      this.renderFrame();
+      if (t < 1) {
+        this._fanRaf = requestAnimationFrame(step);
+      } else {
+        this._fanRaf = null;
+        this.fanProgress = to;
+        this.renderFrame();
+      }
+    };
+    this._fanRaf = requestAnimationFrame(step);
+  }
+
+  prepareHeroEntrance() {
+    this.cancelFan();
+    this.snapToRest();
+    this.heroHidden = true;
+    this.fanProgress = 0;
+    this.renderFrame();
+  }
+
+  prepareHeroExit(durationMs = 230) {
+    this.cancelFan();
+    this.heroHidden = true;
+    this.renderFrame();
+    this.animateFan(0, durationMs);
+  }
+
+  resetHeroState() {
+    this.cancelFan();
+    this.heroHidden = false;
+    this.fanProgress = 1;
+    this.renderFrame();
   }
 
   /**
@@ -1018,7 +1105,14 @@ export class CoverFlowCarousel {
 
       const isFlipping = Boolean(this._flipEl && cardObj.el === this._flipEl);
       const isActive = idx === this.targetIndex;
+      if (!isFlipping && !isActive && this.fanProgress < 0.999) {
+        const fp = Math.max(0, Math.min(1, this.fanProgress));
+        tx *= 0.42 + 0.58 * fp;
+        scale *= 0.92 + 0.08 * fp;
+        opacity *= fp;
+      }
       cardObj.el.classList.toggle("is-active", isActive);
+      cardObj.el.classList.toggle("is-hero-hidden", Boolean(isActive && this.heroHidden));
       cardObj.el.classList.toggle(
         "is-split-hidden",
         !isFlipping && ((sp > 0.4 && abs >= 0.35) || (ip > 0.55 && abs >= 0.35))
