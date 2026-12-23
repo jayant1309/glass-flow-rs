@@ -47,7 +47,9 @@ export class AudioEngine {
     this.pendingSeekTime = 0;
     this._preloadedKey = "";
 
+    this._deviceChangeHandler = null;
     this._installGestureUnlock();
+    this._bindDeviceChangeRecovery();
     this._bindEvents();
   }
 
@@ -79,6 +81,24 @@ export class AudioEngine {
       window.removeEventListener("pointerdown", unlock, { capture: true });
       window.removeEventListener("keydown", unlock, { capture: true });
     };
+  }
+
+  _bindDeviceChangeRecovery() {
+    if (document.body.classList.contains("is-mobile")) return;
+    const recover = () => {
+      if (!this.sourceConnected || !this.audioCtx || this.audioCtx.state === "closed") return;
+      if (this.audioCtx.state !== "running") {
+        this.audioCtx.resume().catch(() => {});
+      }
+      this._applyInstantGain(this._effectiveTargetGain());
+      this._syncDspNodes();
+    };
+    this._deviceChangeHandler = recover;
+    try {
+      navigator.mediaDevices?.addEventListener?.("devicechange", recover);
+    } catch {
+      // Ignore unsupported mediaDevices
+    }
   }
 
   _bindEvents() {
@@ -198,6 +218,16 @@ export class AudioEngine {
 
     try {
       this.audioCtx = new AudioCtx();
+      this.audioCtx.addEventListener("statechange", () => {
+        if (!this.audioCtx || this.audioCtx.state === "closed") return;
+        if (this.audioCtx.state === "running") {
+          this._applyInstantGain(this._effectiveTargetGain());
+          this._syncDspNodes();
+        } else if (!this.el.paused && this.el.getAttribute("src")) {
+          // Recover from macOS WKWebView "interrupted"/"suspended" transitions on output device switch
+          this.audioCtx.resume().catch(() => {});
+        }
+      });
       if (this.audioCtx.state !== "running" && this.audioCtx.state !== "closed") {
         this.audioCtx.resume().catch(() => {});
       }
@@ -369,25 +399,37 @@ export class AudioEngine {
     if (this.sourceConnected && this.outputNode && this.audioCtx) {
       this.decks.forEach((d) => {
         d.volume = 1.0;
+        d.muted = this.linearVolume === 0;
       });
+      const isRunning = this.audioCtx.state === "running";
       const now = this.audioCtx.currentTime;
-      try {
-        this.outputNode.gain.cancelScheduledValues(now);
-        this.outputNode.gain.setValueAtTime(g, now);
-      } catch {
+      if (isRunning) {
+        try {
+          this.outputNode.gain.cancelScheduledValues(now);
+          this.outputNode.gain.setValueAtTime(g, now);
+        } catch {
+          this.outputNode.gain.value = g;
+        }
+      } else {
         this.outputNode.gain.value = g;
       }
       this.deckGains.forEach((dg, idx) => {
         if (!dg) return;
-        try {
-          dg.gain.cancelScheduledValues(now);
-          dg.gain.setValueAtTime(idx === this.activeDeck ? 1.0 : 0.0, now);
-        } catch {
-          dg.gain.value = idx === this.activeDeck ? 1.0 : 0.0;
+        const dv = idx === this.activeDeck ? 1.0 : 0.0;
+        if (isRunning) {
+          try {
+            dg.gain.cancelScheduledValues(now);
+            dg.gain.setValueAtTime(dv, now);
+          } catch {
+            dg.gain.value = dv;
+          }
+        } else {
+          dg.gain.value = dv;
         }
       });
     } else {
       this.el.volume = g;
+      this.el.muted = this.linearVolume === 0;
     }
   }
 
@@ -631,6 +673,9 @@ export class AudioEngine {
 
     if (autoplay) {
       this.ensureAnalyser();
+      if (this.audioCtx && this.audioCtx.state !== "running" && this.audioCtx.state !== "closed") {
+        this.audioCtx.resume().catch(() => {});
+      }
       if (fadeInMs > 0) {
         this._pendingFadeInMs = fadeInMs;
         this._applyInstantGain(0.001);
@@ -705,6 +750,9 @@ export class AudioEngine {
         this.outputNode.gain.setTargetAtTime(effective, now, 0.015);
       } else {
         this.outputNode.gain.value = effective;
+        if (!this.el.paused && this.audioCtx.state !== "closed") {
+          this.audioCtx.resume().catch(() => {});
+        }
       }
     } else {
       this.el.volume = effective;

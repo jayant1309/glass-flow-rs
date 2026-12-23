@@ -9,14 +9,14 @@ const PAUSE_STIFFNESS = 98;
 const PAUSE_DAMPING = 19.8;
 const IDLE_STIFFNESS = 76;
 const IDLE_DAMPING = 17.5;
-const IDLE_WAKE_STIFFNESS = 190;
-const IDLE_WAKE_DAMPING = 27.6;
+const IDLE_WAKE_STIFFNESS = 290;
+const IDLE_WAKE_DAMPING = 34.1;
 const TUCK_SPLIT_STIFFNESS = 200;
 const TUCK_SPLIT_DAMPING = 28.3;
 const TUCK_IDLE_STIFFNESS = 82;
 const TUCK_IDLE_DAMPING = 18.2;
-const TUCK_WAKE_STIFFNESS = 185;
-const TUCK_WAKE_DAMPING = 27.2;
+const TUCK_WAKE_STIFFNESS = 360;
+const TUCK_WAKE_DAMPING = 38;
 const SPLIT_SLIDE_TUCK_THRESHOLD = 0.88;
 const SPLIT_UNTUCK_SLIDE_THRESHOLD = 0.14;
 const MAX_PHYSICS_STEP = 0.008;
@@ -675,11 +675,14 @@ export class CoverFlowCarousel {
     const shouldFlip =
       this.splitLyricsOpen ||
       this.splitQueueOpen ||
-      this.splitTarget > 0.5 ||
-      this.tuckProgress > 0.45;
+      this.splitTarget > 0.5;
     if (!immediate && shouldFlip && clamped !== prevIdx) {
       this._triggerSplitCoverFlip(prevIdx, clamped);
       return;
+    }
+    if (!immediate && !shouldFlip && clamped !== prevIdx && (this.idleTarget === 1 || this.tuckProgress > 0.05)) {
+      // Wake side cards smoothly alongside the slide so incoming/outgoing covers never collide behind center.
+      this.setIdleFocus(false);
     }
     this.targetIndex = clamped;
     if (immediate) {
@@ -1294,8 +1297,9 @@ export class CoverFlowCarousel {
         tx *= 1 - sideBlend * tk;
         rotY *= 1 - sideBlend * tk;
         tz -= 95 * sideBlend * tk;
-        // Fade only on the final tail once tucked inside the main cover footprint
-        opacity *= 1 - sideBlend * Math.max(0, (tk - 0.72) / 0.28);
+        // Fade only on the final tail while tucked (or settling into tuck); reveal immediately on wake
+        const fadeTail = this.tuckTarget === 1 ? Math.max(0, (tk - 0.72) / 0.28) : Math.max(0, (tk - 0.82) / 0.18);
+        opacity *= 1 - sideBlend * fadeTail;
       }
 
       const isFlipping = Boolean(this._flipEl && cardObj.el === this._flipEl);
@@ -1310,7 +1314,7 @@ export class CoverFlowCarousel {
       cardObj.el.classList.toggle("is-hero-hidden", Boolean(isActive && this.heroHidden));
       cardObj.el.classList.toggle(
         "is-split-hidden",
-        !isFlipping && ((sp > 0.25 && abs >= 0.35) || (tk > 0.55 && abs >= 0.35))
+        !isFlipping && ((sp > 0.25 && abs >= 0.35) || (this.tuckTarget === 1 && tk > 0.55 && abs >= 0.35))
       );
       if (isFlipping) continue;
       cardObj.el.style.zIndex = String(Math.round(1000 - abs * 100));

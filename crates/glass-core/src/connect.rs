@@ -1078,12 +1078,10 @@ impl ConnectService {
             snapshot: Some(snap),
             ..Default::default()
         };
+        // Do not emit a local "pause" command here: the caller switches directly into remote
+        // control mode (pausing local audio), and a queued SSE pause would immediately race
+        // with handleIncomingCommand() and disconnect the remote session.
         self.send_remote_command(http, target_peer_id, &cmd).await?;
-        self.emit_local_command(RemoteCommand {
-            action: "pause".to_string(),
-            ..Default::default()
-        })
-        .await;
         Ok(())
     }
 

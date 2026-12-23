@@ -10034,12 +10034,12 @@ body.view-home:not(.is-mobile):not(.is-tv) .top-bar > * {
 /* ---- I. Readability & Adaptive Contrast Scrims (Fix Bright/Busy Artwork) ---- */
 .ambient-layer {
   filter: blur(20px) saturate(1.5) brightness(0.57);
-  transform: translateZ(0);
+  transform: translate3d(-50%, -50%, 0) scale(4.6);
 }
 
 :root[data-theme="paper"] .ambient-layer {
   filter: blur(20px) saturate(0.85) brightness(1.26);
-  transform: translateZ(0);
+  transform: translate3d(-50%, -50%, 0) scale(4.6);
 }
 
 .ambient-vignette {

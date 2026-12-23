@@ -993,11 +993,8 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
   }
 
   updatePlayerEmptyHint();
-  const keepHiddenOnSwitch = carousel.isCardsHidden();
   carousel.setActiveIndex(index);
-  if (!keepHiddenOnSwitch) {
-    wakeCoverNeighbors();
-  }
+  wakeCoverNeighbors();
   updateDockTrack(track);
   updateAmbientBackdrop(track.thumbnail, track.thumbnailFallback);
   renderQueueDrawer();
@@ -3273,6 +3270,7 @@ function connectToPeer(peer) {
       queueMode: state.queueMode,
     };
   }
+  audio.cancelFade();
   audio.pause();
   state.remotePeer = peer;
   state.remoteSnapshot = null;
@@ -3324,6 +3322,8 @@ function disconnectRemote(restoreLocal = true) {
 async function transferPlaybackHere() {
   if (!state.remotePeer) return;
   const peer = state.remotePeer;
+  // Unlock/resume AudioContext synchronously on the click gesture before any await
+  audio.ensureAnalyser(true);
   try {
     const snap = await fetchRemoteState(peer.deviceId);
     await sendRemoteCommand(peer.deviceId, { action: "pause" }).catch(() => {});
@@ -3344,7 +3344,8 @@ async function transferPlaybackToPeer(peer, _retried = false) {
       await sendRemoteCommand(peer.deviceId, { action: "transferIn", snapshot: snap });
       await sendRemoteCommand(state.remotePeer.deviceId, { action: "pause" }).catch(() => {});
     } else {
-      publishLocalState(true);
+      lastStatePushAt = performance.now();
+      await pushLocalState(buildLocalSnapshot());
       await transferPlaybackTo(peer.deviceId);
     }
     connectToPeer(peer);
@@ -3460,6 +3461,8 @@ function handleIncomingCommand(cmd) {
       if (["low", "medium", "high"].includes(snap.quality)) state.quality = snap.quality;
       updateModePills();
       updateQualityUI();
+      audio.setVolume(state.volume > 0 ? state.volume : state.lastNonZeroVolume || 0.85);
+      audio.ensureAnalyser(true);
       carousel.setTracks(state.queue, state.activeIndex, true);
       setView("player");
       playTrackAt(state.activeIndex, snap.isPlaying !== false, Math.max(0, snap.currentTime || 0));
@@ -4249,7 +4252,7 @@ function bindUIEvents() {
         wakeCoverNeighbors();
         audio.seek(audio.currentTime + 10);
       } else {
-        if (!carousel.isCardsHidden()) wakeCoverNeighbors();
+        wakeCoverNeighbors();
         playNext(false);
       }
     } else if (e.key === "ArrowLeft") {
@@ -4258,7 +4261,7 @@ function bindUIEvents() {
         wakeCoverNeighbors();
         audio.seek(audio.currentTime - 10);
       } else {
-        if (!carousel.isCardsHidden()) wakeCoverNeighbors();
+        wakeCoverNeighbors();
         playPrev();
       }
     } else if (e.key === "ArrowUp") {
