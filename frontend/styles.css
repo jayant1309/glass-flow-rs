@@ -10222,12 +10222,20 @@ body:not(.is-mobile):not(.is-tv) .sidebar-foot-item,
 #home-scroll,
 #playlist-detail-scroll,
 #artist-detail-scroll,
-#np-rail-scroll,
+#np-rail-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  overflow-anchor: auto;
+  transform: translateZ(0);
+  will-change: auto;
+}
+
 .am-picks-shelf,
 .am-cover-shelf,
 .am-artist-shelf {
   -webkit-overflow-scrolling: touch;
-  overscroll-behavior-y: contain;
+  overscroll-behavior-x: contain;
+  overscroll-behavior-y: auto;
   overflow-anchor: auto;
   transform: translateZ(0);
   will-change: auto;
