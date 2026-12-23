@@ -467,6 +467,124 @@ fn is_deezer_graph_consistent(
     has_neighbor_overlap
 }
 
+fn artist_matches_target(album_artist: &str, target_norm: &str) -> bool {
+    if target_norm.is_empty() {
+        return false;
+    }
+    if normalize_artist(album_artist) == target_norm {
+        return true;
+    }
+    ARTIST_SPLIT_RE
+        .split(album_artist)
+        .any(|part| normalize_artist(part) == target_norm)
+}
+
+fn pick_best_personal_albums(
+    new_releases: Vec<ExploreAlbum>,
+    liked_albums: Vec<ExploreAlbum>,
+    limit: usize,
+) -> Vec<ExploreAlbum> {
+    let mut out: Vec<ExploreAlbum> = Vec::with_capacity(limit);
+    let mut seen_keys: HashSet<String> = HashSet::new();
+    let mut artist_counts: HashMap<String, usize> = HashMap::new();
+
+    let push_if_new = |mut alb: ExploreAlbum,
+                       tag: &str,
+                       max_per_artist: usize,
+                       out: &mut Vec<ExploreAlbum>,
+                       seen: &mut HashSet<String>,
+                       counts: &mut HashMap<String, usize>| {
+        if out.len() >= limit || alb.title.trim().is_empty() || alb.cover.trim().is_empty() {
+            return false;
+        }
+        let key = format!(
+            "{}|{}",
+            normalize_title_only(&alb.title),
+            normalize_artist(&alb.artist)
+        );
+        if seen.contains(&key) {
+            return false;
+        }
+        let a_norm = normalize_artist(&alb.artist);
+        let cnt = *counts.get(&a_norm).unwrap_or(&0);
+        if cnt >= max_per_artist {
+            return false;
+        }
+        seen.insert(key);
+        *counts.entry(a_norm).or_insert(0) += 1;
+        alb.record_type = Some(tag.to_string());
+        out.push(alb);
+        true
+    };
+
+    // Interleave newest releases from favorite artists with albums from liked/played songs
+    let mut ni = 0usize;
+    let mut li = 0usize;
+    let pattern = [true, true, false, true, false, true];
+    for want_new in pattern {
+        if out.len() >= limit {
+            break;
+        }
+        let mut placed = false;
+        if want_new {
+            while ni < new_releases.len() {
+                let cand = new_releases[ni].clone();
+                ni += 1;
+                if push_if_new(cand, "new_release", 1, &mut out, &mut seen_keys, &mut artist_counts) {
+                    placed = true;
+                    break;
+                }
+            }
+        } else {
+            while li < liked_albums.len() {
+                let cand = liked_albums[li].clone();
+                li += 1;
+                if push_if_new(cand, "favorite_album", 1, &mut out, &mut seen_keys, &mut artist_counts) {
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        if !placed {
+            while ni < new_releases.len() {
+                let cand = new_releases[ni].clone();
+                ni += 1;
+                if push_if_new(cand, "new_release", 1, &mut out, &mut seen_keys, &mut artist_counts) {
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                while li < liked_albums.len() {
+                    let cand = liked_albums[li].clone();
+                    li += 1;
+                    if push_if_new(cand, "favorite_album", 1, &mut out, &mut seen_keys, &mut artist_counts) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    // Backfill up to 2 per artist if user only has a couple favorite artists
+    if out.len() < limit {
+        for cand in new_releases {
+            if out.len() >= limit {
+                break;
+            }
+            push_if_new(cand, "new_release", 2, &mut out, &mut seen_keys, &mut artist_counts);
+        }
+        for cand in liked_albums {
+            if out.len() >= limit {
+                break;
+            }
+            push_if_new(cand, "favorite_album", 2, &mut out, &mut seen_keys, &mut artist_counts);
+        }
+    }
+
+    out
+}
+
 fn hash_jitter(key: &str, seed: u64) -> f64 {
     let mut h: u64 = 14695981039346656037 ^ seed.wrapping_mul(1099511628211);
     for b in key.as_bytes() {
@@ -1784,6 +1902,177 @@ impl RecommendService {
         Some(graph)
     }
 
+    async fn fetch_artist_latest_album(
+        &self,
+        client: &Client,
+        artist_name: &str,
+    ) -> Option<ExploreAlbum> {
+        let trimmed = artist_name.trim();
+        let target_norm = normalize_artist(trimmed);
+        if target_norm.is_empty() {
+            return None;
+        }
+        let val = client
+            .get("https://itunes.apple.com/search")
+            .query(&[
+                ("term", trimmed),
+                ("entity", "album"),
+                ("limit", "10"),
+            ])
+            .header("User-Agent", BROWSER_UA)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?
+            .json::<Value>()
+            .await
+            .ok()?;
+
+        let mut matches: Vec<ExploreAlbum> = parse_itunes_search_albums(&val)
+            .into_iter()
+            .filter(|a| artist_matches_target(&a.artist, &target_norm) && !a.cover.is_empty())
+            .collect();
+        if matches.is_empty() {
+            return None;
+        }
+        matches.sort_by(|a, b| {
+            let ya = a.year.parse::<u32>().unwrap_or(0);
+            let yb = b.year.parse::<u32>().unwrap_or(0);
+            yb.cmp(&ya)
+                .then_with(|| (b.track_count >= 2).cmp(&(a.track_count >= 2)))
+                .then_with(|| b.track_count.cmp(&a.track_count))
+        });
+        matches.into_iter().next()
+    }
+
+    async fn fetch_album_for_seed_track(
+        &self,
+        client: &Client,
+        seed: &TasteTrackSeed,
+    ) -> Option<ExploreAlbum> {
+        let target_artist = normalize_artist(&seed.artist);
+        let target_title = normalize_title_only(&seed.title);
+        if target_artist.is_empty() || target_title.is_empty() {
+            return None;
+        }
+        let primary_artist = ARTIST_SPLIT_RE
+            .split(&seed.artist)
+            .next()
+            .unwrap_or(&seed.artist)
+            .trim();
+        let term = format!("{} {}", seed.title, primary_artist);
+        let val = client
+            .get("https://itunes.apple.com/search")
+            .query(&[("term", term.as_str()), ("entity", "song"), ("limit", "5")])
+            .header("User-Agent", BROWSER_UA)
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .ok()?
+            .json::<Value>()
+            .await
+            .ok()?;
+
+        let results = val.get("results").and_then(Value::as_array)?;
+        let mut best: Option<(i32, ExploreAlbum)> = None;
+        for item in results {
+            let Some(col_id) = item.get("collectionId").and_then(Value::as_u64) else {
+                continue;
+            };
+            let Some(col_name) = item.get("collectionName").and_then(Value::as_str) else {
+                continue;
+            };
+            let artist_name = item.get("artistName").and_then(Value::as_str).unwrap_or("");
+            let track_name = item.get("trackName").and_then(Value::as_str).unwrap_or("");
+            if !artist_matches_target(artist_name, &target_artist) {
+                continue;
+            }
+            if normalize_title_only(track_name) != target_title {
+                continue;
+            }
+            let art = item
+                .get("artworkUrl100")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .replace("100x100bb", "600x600bb");
+            if art.is_empty() {
+                continue;
+            }
+            let year = item
+                .get("releaseDate")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .chars()
+                .take(4)
+                .collect::<String>();
+            let track_count = item.get("trackCount").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let is_full_album = !col_name.to_lowercase().ends_with("- single");
+            let score = (if is_full_album { 100 } else { 0 }) + track_count.min(20) as i32;
+            let cand = ExploreAlbum {
+                id: format!("it-{col_id}"),
+                title: col_name.trim().to_string(),
+                artist: artist_name.trim().to_string(),
+                artist_id: item
+                    .get("artistId")
+                    .and_then(Value::as_u64)
+                    .map(|id| format!("it-{id}")),
+                cover: art,
+                year,
+                track_count,
+                record_type: Some("favorite_album".to_string()),
+            };
+            if best.as_ref().is_none_or(|(s, _)| score > *s) {
+                best = Some((score, cand));
+            }
+        }
+        best.map(|(_, alb)| alb)
+    }
+
+    async fn fetch_personalized_pick_albums(
+        &self,
+        client: &Client,
+        top_artists: &[TasteArtistSeed],
+        track_seeds: &[TasteTrackSeed],
+    ) -> Vec<ExploreAlbum> {
+        let mut seen_a = HashSet::new();
+        let artist_targets: Vec<String> = top_artists
+            .iter()
+            .filter_map(|a| {
+                let norm = normalize_artist(&a.name);
+                if !norm.is_empty() && seen_a.insert(norm) {
+                    Some(a.name.clone())
+                } else {
+                    None
+                }
+            })
+            .take(5)
+            .collect();
+
+        let mut seen_sa = HashSet::new();
+        let song_targets: Vec<TasteTrackSeed> = track_seeds
+            .iter()
+            .filter(|t| {
+                let norm = normalize_artist(&t.artist);
+                !norm.is_empty() && seen_sa.insert(norm)
+            })
+            .take(3)
+            .cloned()
+            .collect();
+
+        let new_futs = artist_targets
+            .iter()
+            .map(|name| self.fetch_artist_latest_album(client, name));
+        let song_futs = song_targets
+            .iter()
+            .map(|seed| self.fetch_album_for_seed_track(client, seed));
+
+        let (new_res, song_res) = tokio::join!(join_all(new_futs), join_all(song_futs));
+        let new_releases: Vec<ExploreAlbum> = new_res.into_iter().flatten().collect();
+        let liked_albums: Vec<ExploreAlbum> = song_res.into_iter().flatten().collect();
+
+        pick_best_personal_albums(new_releases, liked_albums, 6)
+    }
+
     pub async fn generate_personalized_home(
         &self,
         client: &Client,
@@ -1929,6 +2218,7 @@ impl RecommendService {
                 daily_mixes: Vec::new(),
                 because_you_listened: None,
                 recommended_tracks: rec_tracks,
+                pick_albums: Vec::new(),
                 playlists: spotify_feed.playlists,
                 saved_playlists: spotify_feed.saved_playlists,
                 personal: spotify_feed.personal,
@@ -1976,6 +2266,7 @@ impl RecommendService {
         // Filter out colliding Deezer artist graphs (keeping weights strictly paired with graphs)
         let mut verified_graphs: Vec<DeezerArtistGraph> = Vec::with_capacity(graphs.len());
         let mut verified_weights: Vec<f64> = Vec::with_capacity(graphs.len());
+        let mut colliding_artists: HashSet<String> = HashSet::new();
         for (idx, g) in graphs.into_iter().enumerate() {
             if is_deezer_graph_consistent(
                 &g,
@@ -1990,6 +2281,8 @@ impl RecommendService {
                     .unwrap_or(2.0);
                 verified_graphs.push(g);
                 verified_weights.push(w);
+            } else {
+                colliding_artists.insert(normalize_artist(&g.artist.name));
             }
         }
         let graphs = verified_graphs;
@@ -2418,11 +2711,22 @@ impl RecommendService {
             None
         };
 
+        // Fetch personalized Top Picks albums (skip namesakes flagged by Deezer/YTM cross-check!)
+        let safe_pick_artists: Vec<TasteArtistSeed> = effective_artists
+            .iter()
+            .filter(|a| !colliding_artists.contains(&normalize_artist(&a.name)))
+            .cloned()
+            .collect();
+        let pick_albums = self
+            .fetch_personalized_pick_albums(client, &safe_pick_artists, &req.track_seeds)
+            .await;
+
         PersonalizedHomeResponse {
             mode: "personalized".to_string(),
             daily_mixes,
             because_you_listened,
             recommended_tracks,
+            pick_albums,
             playlists: spotify_feed.playlists,
             saved_playlists: spotify_feed.saved_playlists,
             personal: spotify_feed.personal,
@@ -2848,6 +3152,41 @@ mod tests {
         assert_eq!(ranked.len(), 3);
         assert_eq!(ranked[2].title, "Stale Hit");
         assert_eq!(ranked[0].title, "Night Vibe");
+    }
+
+    #[test]
+    fn blends_new_releases_and_favorite_albums_with_exact_artist_match() {
+        assert!(artist_matches_target("sufr, Arpit Bala & toorjo dey", "arpit bala"));
+        assert!(!artist_matches_target("Mika Singh", "gunda"));
+        assert!(!artist_matches_target("Varinder Brar & Rav Dhaliwal", "gunda"));
+
+        let mk_alb = |id: &str, title: &str, artist: &str, year: &str| ExploreAlbum {
+            id: id.into(),
+            title: title.into(),
+            artist: artist.into(),
+            artist_id: None,
+            cover: "https://example.com/c.jpg".into(),
+            year: year.into(),
+            track_count: 8,
+            record_type: None,
+        };
+        let blended = pick_best_personal_albums(
+            vec![
+                mk_alb("1", "Keychain Laalu", "Arpit Bala", "2025"),
+                mk_alb("2", "Classmate", "Nanku", "2024"),
+            ],
+            vec![
+                mk_alb("3", "Superpower 2020", "Lifafa", "2021"),
+                mk_alb("4", "Keychain Laalu", "Arpit Bala", "2025"), // duplicate must drop
+            ],
+            4,
+        );
+        assert_eq!(blended.len(), 3);
+        assert_eq!(blended[0].title, "Keychain Laalu");
+        assert_eq!(blended[0].record_type.as_deref(), Some("new_release"));
+        assert_eq!(blended[1].title, "Classmate");
+        assert_eq!(blended[2].title, "Superpower 2020");
+        assert_eq!(blended[2].record_type.as_deref(), Some("favorite_album"));
     }
 
     #[test]

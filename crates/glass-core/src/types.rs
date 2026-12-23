@@ -313,6 +313,8 @@ pub struct PersonalizedHomeResponse {
     pub daily_mixes: Vec<PlaylistDetail>,
     pub because_you_listened: Option<BecauseYouListenedShelf>,
     pub recommended_tracks: Vec<Track>,
+    #[serde(default)]
+    pub pick_albums: Vec<ExploreAlbum>,
     pub playlists: Vec<PlaylistSummary>,
     pub saved_playlists: Vec<PlaylistSummary>,
     pub personal: Option<PersonalSpotify>,

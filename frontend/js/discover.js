@@ -290,25 +290,36 @@ export function initDiscoverModule(ctx) {
      ======================================================================== */
 
   let lastHotAlbums = [];
+  let lastPickAlbums = [];
   let lastDailyMixes = [];
 
-  function updateTopPicks({ hotAlbums = null, dailyMixes = null } = {}) {
+  function updateTopPicks({ hotAlbums = null, pickAlbums = null, dailyMixes = null } = {}) {
     if (Array.isArray(hotAlbums)) lastHotAlbums = hotAlbums;
+    if (Array.isArray(pickAlbums)) lastPickAlbums = pickAlbums;
     if (Array.isArray(dailyMixes)) lastDailyMixes = dailyMixes;
     if (!ui.homePicksSection || !ui.homePicksShelf) return;
 
     const merged = [];
     const seenTitles = new Set();
+    const hasPersonal = lastPickAlbums.length > 0 || lastDailyMixes.length > 0;
+    const albumSource = hasPersonal ? lastPickAlbums : lastHotAlbums;
+    const maxAlbums = lastDailyMixes.length > 0 ? 4 : 6;
 
-    for (const alb of lastHotAlbums.slice(0, 4)) {
+    for (const alb of albumSource.slice(0, maxAlbums)) {
       if (!alb || !alb.title || !alb.cover) continue;
-      const key = alb.title.toLowerCase();
+      const key = `${alb.title.toLowerCase()}|${(alb.artist || "").toLowerCase()}`;
       if (seenTitles.has(key)) continue;
       seenTitles.add(key);
+      let kicker = alb.year ? `Featured Album · ${alb.year}` : "Featured Album";
+      if (alb.recordType === "new_release") {
+        kicker = alb.year ? `New Release · ${alb.year}` : "New Release";
+      } else if (alb.recordType === "favorite_album") {
+        kicker = alb.year ? `From Your Taste · ${alb.year}` : "From Your Taste";
+      }
       merged.push({
         type: "album",
         id: alb.id,
-        kicker: alb.year ? `Featured Album · ${alb.year}` : "Featured Album",
+        kicker,
         title: alb.title,
         artist: alb.artist || "",
         artistId: alb.artistId || "",

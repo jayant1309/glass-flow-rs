@@ -2223,7 +2223,10 @@ export function initMonochromeShell(ctx) {
     closePlaylistPicker,
     isPlaylistPickerOpen: () => Boolean(ui.pickerModal && !ui.pickerModal.hidden),
     onHomeDataLoaded: (data) => {
-      discover?.updateSpotlight?.({ dailyMixes: data?.dailyMixes || [] });
+      discover?.updateSpotlight?.({
+        pickAlbums: data?.pickAlbums || [],
+        dailyMixes: data?.dailyMixes || [],
+      });
     },
     onLibraryUpdated: () => {
       if (activePage === "library") renderLibrary();
