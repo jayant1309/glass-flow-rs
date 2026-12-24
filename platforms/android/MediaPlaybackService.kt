@@ -12,8 +12,6 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
@@ -125,41 +123,19 @@ class MediaPlaybackService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var mediaSession: MediaSessionCompat
     private var wakeLock: PowerManager.WakeLock? = null
-    private var audioManager: AudioManager? = null
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var resumeOnFocusGain: Boolean = false
     private var noisyReceiverRegistered: Boolean = false
     private var currentData: PlaybackData? = null
     private var loadingArtUrl: String = ""
     private var isInForeground: Boolean = false
 
+    // Do NOT request AudioFocus in MediaPlaybackService: Chromium WebView's own
+    // AudioFocusDelegate already holds AudioFocus for <audio> in this process.
+    // Requesting a second AUDIOFOCUS_GAIN here triggers a self-cancelling ping-pong
+    // AUDIOFOCUS_LOSS loop that immediately pauses playback at ~0:00.
     private val becomingNoisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                resumeOnFocusGain = false
                 sendLocalCommand("""{"action":"pause"}""")
-            }
-        }
-    }
-
-    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                resumeOnFocusGain = false
-                sendLocalCommand("""{"action":"pause"}""")
-            }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                if (currentData?.isPlaying == true) {
-                    resumeOnFocusGain = true
-                    sendLocalCommand("""{"action":"pause"}""")
-                }
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                if (resumeOnFocusGain) {
-                    resumeOnFocusGain = false
-                    sendLocalCommand("""{"action":"play"}""")
-                }
             }
         }
     }
@@ -195,7 +171,6 @@ class MediaPlaybackService : Service() {
             // Non-fatal
         }
 
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         try {
             registerReceiver(
                 becomingNoisyReceiver,
@@ -207,48 +182,6 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun requestAudioFocus() {
-        val am = audioManager ?: return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(attrs)
-                    .setAcceptsDelayedFocusGain(true)
-                    .setOnAudioFocusChangeListener(audioFocusListener)
-                    .build()
-                    .also { audioFocusRequest = it }
-                am.requestAudioFocus(req)
-            } else {
-                @Suppress("DEPRECATION")
-                am.requestAudioFocus(
-                    audioFocusListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN
-                )
-            }
-        } catch (_: Throwable) {
-            // Ignore on restricted OEM builds
-        }
-    }
-
-    private fun abandonAudioFocus() {
-        val am = audioManager ?: return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
-            } else {
-                @Suppress("DEPRECATION")
-                am.abandonAudioFocus(audioFocusListener)
-            }
-        } catch (_: Throwable) {
-            // Ignore
-        }
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_PREV -> sendLocalCommand("""{"action":"prev"}""")
@@ -257,7 +190,6 @@ class MediaPlaybackService : Service() {
             ACTION_LIKE -> sendLocalCommand("""{"action":"toggle_like"}""")
             ACTION_STOP -> {
                 sendLocalCommand("""{"action":"pause"}""")
-                abandonAudioFocus()
                 releaseWakeLock()
                 stopSelf()
                 return START_NOT_STICKY
@@ -290,7 +222,6 @@ class MediaPlaybackService : Service() {
             }
             noisyReceiverRegistered = false
         }
-        abandonAudioFocus()
         releaseWakeLock()
         try {
             mediaSession.isActive = false
@@ -338,7 +269,6 @@ class MediaPlaybackService : Service() {
 
         if (data.isPlaying) {
             acquireWakeLock()
-            requestAudioFocus()
         } else {
             releaseWakeLock()
         }

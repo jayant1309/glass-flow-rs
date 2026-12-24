@@ -3995,11 +3995,13 @@ function bindUIEvents() {
   });
 
   dom.islandOpenPlayer.addEventListener("click", (e) => {
+    const isMobileShell =
+      document.body.classList.contains("is-mobile") && !document.body.classList.contains("is-tv");
     if (
       e.target.closest?.(".more-anchor") ||
       e.target.closest?.("#btn-like") ||
       e.target.closest?.("#btn-dock-add-playlist") ||
-      e.target.closest?.("#dock-artist")
+      (!isMobileShell && e.target.closest?.("#dock-artist"))
     ) {
       return;
     }
