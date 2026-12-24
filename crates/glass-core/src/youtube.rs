@@ -1798,7 +1798,300 @@ fn score_match(
     score
 }
 
+static VISITOR_DATA_CACHE: LazyLock<RwLock<Option<(Instant, String)>>> =
+    LazyLock::new(|| RwLock::new(None));
+const VISITOR_DATA_TTL: Duration = Duration::from_secs(1800);
+
+async fn get_visitor_data(client: &Client, force_refresh: bool) -> Option<String> {
+    if !force_refresh {
+        let guard = VISITOR_DATA_CACHE.read().await;
+        if let Some((ts, ref vd)) = *guard {
+            if ts.elapsed() < VISITOR_DATA_TTL && !vd.is_empty() {
+                return Some(vd.clone());
+            }
+        }
+    }
+
+    let resp = client
+        .post("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+        .header("User-Agent", WEB_UA)
+        .json(&json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB",
+                    "clientVersion": WEB_CLIENT_VERSION,
+                    "hl": "en",
+                    "gl": "US"
+                }
+            }
+        }))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let data = resp.json::<Value>().await.ok()?;
+    let vd = data
+        .pointer("/responseContext/visitorData")
+        .and_then(Value::as_str)?
+        .trim()
+        .to_string();
+    if vd.is_empty() {
+        return None;
+    }
+    *VISITOR_DATA_CACHE.write().await = Some((Instant::now(), vd.clone()));
+    Some(vd)
+}
+
+async fn url_allows_beyond_1mib(client: &Client, url: &str, ua: &str, content_length: Option<u64>) -> bool {
+    let range_hdr = if content_length.is_some_and(|len| len <= 1_048_576) {
+        "bytes=0-"
+    } else {
+        "bytes=1048576-1048576"
+    };
+    let Ok(resp) = client
+        .get(url)
+        .header("User-Agent", ua)
+        .header("Accept-Encoding", "identity")
+        .header("Range", range_hdr)
+        .timeout(Duration::from_secs(4))
+        .send()
+        .await
+    else {
+        return false;
+    };
+    let code = resp.status().as_u16();
+    code == 206 || code == 200
+}
+
+fn pick_innertube_audio_format<'a>(audio_fmts: &[&'a Value], quality: &str) -> Option<&'a Value> {
+    let prefer_mp4 = cfg!(target_os = "macos") || cfg!(target_os = "android");
+    let is_mp4 = |f: &&Value| {
+        f.get("mimeType")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m.starts_with("audio/mp4"))
+    };
+    let br = |f: &&Value| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0);
+
+    match quality {
+        "low" => {
+            if prefer_mp4 {
+                audio_fmts
+                    .iter()
+                    .filter(|f| is_mp4(f))
+                    .min_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(u64::MAX))
+                    .or_else(|| {
+                        audio_fmts
+                            .iter()
+                            .min_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(u64::MAX))
+                    })
+                    .copied()
+            } else {
+                audio_fmts
+                    .iter()
+                    .min_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(u64::MAX))
+                    .copied()
+            }
+        }
+        "medium" => audio_fmts
+            .iter()
+            .filter(|f| is_mp4(f))
+            .max_by_key(|f| br(f))
+            .or_else(|| audio_fmts.first())
+            .copied(),
+        _ => {
+            if prefer_mp4 {
+                audio_fmts
+                    .iter()
+                    .filter(|f| is_mp4(f))
+                    .max_by_key(|f| br(f))
+                    .or_else(|| audio_fmts.iter().max_by_key(|f| br(f)))
+                    .copied()
+            } else {
+                audio_fmts.iter().max_by_key(|f| br(f)).copied()
+            }
+        }
+    }
+}
+
+async fn try_innertube_client(
+    client: &Client,
+    video_id: &str,
+    quality: &str,
+    client_name_id: &str,
+    client_ver: &str,
+    ua: &str,
+    ctx: Value,
+    visitor_data: Option<&str>,
+    verify_uncapped: bool,
+) -> (Option<StreamInfo>, bool) {
+    let mut req = client
+        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .header("User-Agent", ua)
+        .header("X-YouTube-Client-Name", client_name_id)
+        .header("X-YouTube-Client-Version", client_ver);
+    if let Some(vd) = visitor_data {
+        req = req.header("X-Goog-Visitor-Id", vd);
+    }
+    let Ok(resp) = req
+        .json(&json!({
+            "context": ctx,
+            "videoId": video_id,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+        }))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+    else {
+        return (None, false);
+    };
+
+    if !resp.status().is_success() {
+        return (None, false);
+    }
+    let Ok(data) = resp.json::<Value>().await else {
+        return (None, false);
+    };
+    let status = data
+        .pointer("/playabilityStatus/status")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if status == "LOGIN_REQUIRED" {
+        return (None, true);
+    }
+
+    let Some(formats) = data
+        .pointer("/streamingData/adaptiveFormats")
+        .and_then(Value::as_array)
+    else {
+        return (None, false);
+    };
+
+    let audio_fmts: Vec<&Value> = formats
+        .iter()
+        .filter(|f| {
+            f.get("url").and_then(Value::as_str).is_some()
+                && f.get("mimeType")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| m.starts_with("audio/"))
+        })
+        .collect();
+
+    if audio_fmts.is_empty() {
+        return (None, false);
+    }
+
+    let Some(chosen) = pick_innertube_audio_format(&audio_fmts, quality) else {
+        return (None, false);
+    };
+    let Some(url) = chosen.get("url").and_then(Value::as_str) else {
+        return (None, false);
+    };
+    let content_length = chosen
+        .get("contentLength")
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse::<u64>().ok());
+
+    // Guard against YouTube's 1 MiB / open-range HTTP 403 experiment bucket:
+    // signal needs_refresh so VISIONOS rotates visitorData, and reject capped URLs
+    // on fallback clients so we never shadow NewPipeBridge or yt-dlp.
+    if verify_uncapped && !url_allows_beyond_1mib(client, url, ua, content_length).await {
+        return (None, true);
+    }
+
+    let mime_raw = chosen
+        .get("mimeType")
+        .and_then(Value::as_str)
+        .unwrap_or("audio/mp4");
+    let mime = mime_raw.split(';').next().unwrap_or("audio/mp4").trim().to_string();
+    let bitrate_kbps =
+        (chosen.get("bitrate").and_then(Value::as_u64).unwrap_or(128000) / 1000) as u32;
+    let codec = friendly_codec(mime_raw, if mime.contains("webm") { "webm" } else { "m4a" });
+    let title = data
+        .pointer("/videoDetails/title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let duration = data
+        .pointer("/videoDetails/lengthSeconds")
+        .and_then(Value::as_str)
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+
+    let mut http_headers = HashMap::new();
+    http_headers.insert("User-Agent".to_string(), ua.to_string());
+
+    (
+        Some(StreamInfo {
+            video_id: video_id.to_string(),
+            quality: quality.to_string(),
+            url: url.to_string(),
+            mime_type: mime,
+            codec,
+            bitrate_kbps,
+            content_length,
+            http_headers,
+            title,
+            duration,
+        }),
+        false,
+    )
+}
+
 async fn try_innertube_player(client: &Client, video_id: &str, quality: &str) -> Option<StreamInfo> {
+    let visionos_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+    let mut visitor_data = get_visitor_data(client, false).await;
+
+    // 1. Primary: VISIONOS with visitorData returns uncapped full-track audio URLs
+    // (no JS deciphering or PO token required). Some freshly issued visitorData tokens
+    // land in YouTube's 403/1 MiB experiment bucket, so probe and rotate up to 3 times.
+    for attempt in 0..3 {
+        if let Some(ref vd) = visitor_data {
+            let ctx = json!({
+                "client": {
+                    "clientName": "VISIONOS",
+                    "clientVersion": "1.02",
+                    "deviceMake": "Apple",
+                    "deviceModel": "RealityDevice17,1",
+                    "osName": "visionOS",
+                    "osVersion": "26.0",
+                    "hl": "en",
+                    "gl": "US",
+                    "visitorData": vd
+                }
+            });
+            let (stream, needs_refresh) = try_innertube_client(
+                client,
+                video_id,
+                quality,
+                "101",
+                "1.02",
+                visionos_ua,
+                ctx,
+                Some(vd.as_str()),
+                true,
+            )
+            .await;
+            if stream.is_some() {
+                return stream;
+            }
+            if needs_refresh {
+                *VISITOR_DATA_CACHE.write().await = None;
+                if attempt < 2 {
+                    visitor_data = get_visitor_data(client, true).await;
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+
+    // 2. Fallbacks: ANDROID / IOS / ANDROID_VR (probed past 1 MiB so capped URLs
+    // never shadow NewPipeBridge or yt-dlp fallbacks).
+    let vd_ref = visitor_data.as_deref();
     let clients: [(&str, &str, &str, Value); 3] = [
         (
             "3",
@@ -1835,12 +2128,12 @@ async fn try_innertube_player(client: &Client, video_id: &str, quality: &str) ->
         ),
         (
             "28",
-            "1.60.19",
-            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            "1.65.10",
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
             json!({
                 "client": {
                     "clientName": "ANDROID_VR",
-                    "clientVersion": "1.60.19",
+                    "clientVersion": "1.65.10",
                     "deviceMake": "Oculus",
                     "deviceModel": "Quest 3",
                     "osName": "Android",
@@ -1853,133 +2146,27 @@ async fn try_innertube_player(client: &Client, video_id: &str, quality: &str) ->
         ),
     ];
 
-    for (client_name_id, client_ver, ua, ctx) in clients {
-        let Ok(resp) = client
-            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-            .header("User-Agent", ua)
-            .header("X-YouTube-Client-Name", client_name_id)
-            .header("X-YouTube-Client-Version", client_ver)
-            .json(&json!({
-                "context": ctx,
-                "videoId": video_id,
-                "contentCheckOk": true,
-                "racyCheckOk": true,
-            }))
-            .timeout(Duration::from_secs(5))
-            .send()
-            .await
-        else {
-            continue;
-        };
-
-        if !resp.status().is_success() {
-            continue;
-        }
-        let Ok(data) = resp.json::<Value>().await else {
-            continue;
-        };
-        let Some(formats) = data
-            .pointer("/streamingData/adaptiveFormats")
-            .and_then(Value::as_array)
-        else {
-            continue;
-        };
-
-        let audio_fmts: Vec<&Value> = formats
-            .iter()
-            .filter(|f| {
-                f.get("url").and_then(Value::as_str).is_some()
-                    && f.get("mimeType")
-                        .and_then(Value::as_str)
-                        .is_some_and(|m| m.starts_with("audio/"))
-            })
-            .collect();
-
-        if audio_fmts.is_empty() {
-            continue;
-        }
-
-        let prefer_mp4 = cfg!(target_os = "macos") || cfg!(target_os = "android");
-        let chosen = match quality {
-            "low" => audio_fmts
-                .iter()
-                .min_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(u64::MAX)),
-            "medium" => audio_fmts
-                .iter()
-                .filter(|f| {
-                    f.get("mimeType")
-                        .and_then(Value::as_str)
-                        .is_some_and(|m| m.starts_with("audio/mp4"))
-                })
-                .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-                .or_else(|| audio_fmts.first()),
-            _ => {
-                if prefer_mp4 {
-                    audio_fmts
-                        .iter()
-                        .filter(|f| {
-                            f.get("mimeType")
-                                .and_then(Value::as_str)
-                                .is_some_and(|m| m.starts_with("audio/mp4"))
-                        })
-                        .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-                        .or_else(|| {
-                            audio_fmts
-                                .iter()
-                                .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-                        })
-                } else {
-                    audio_fmts
-                        .iter()
-                        .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-                }
+    for (client_name_id, client_ver, ua, mut ctx) in clients {
+        if let Some(vd) = vd_ref {
+            if let Some(obj) = ctx.get_mut("client").and_then(Value::as_object_mut) {
+                obj.insert("visitorData".to_string(), Value::String(vd.to_string()));
             }
-        };
-
-        let Some(chosen) = chosen else {
-            continue;
-        };
-        let Some(url) = chosen.get("url").and_then(Value::as_str) else {
-            continue;
-        };
-        let mime_raw = chosen
-            .get("mimeType")
-            .and_then(Value::as_str)
-            .unwrap_or("audio/mp4");
-        let mime = mime_raw.split(';').next().unwrap_or("audio/mp4").trim().to_string();
-        let bitrate_kbps =
-            (chosen.get("bitrate").and_then(Value::as_u64).unwrap_or(128000) / 1000) as u32;
-        let codec = friendly_codec(mime_raw, if mime.contains("webm") { "webm" } else { "m4a" });
-        let content_length = chosen
-            .get("contentLength")
-            .and_then(Value::as_str)
-            .and_then(|s| s.parse::<u64>().ok());
-        let title = data
-            .pointer("/videoDetails/title")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let duration = data
-            .pointer("/videoDetails/lengthSeconds")
-            .and_then(Value::as_str)
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-
-        let mut http_headers = HashMap::new();
-        http_headers.insert("User-Agent".to_string(), ua.to_string());
-
-        return Some(StreamInfo {
-            video_id: video_id.to_string(),
-            quality: quality.to_string(),
-            url: url.to_string(),
-            mime_type: mime,
-            codec,
-            bitrate_kbps,
-            content_length,
-            http_headers,
-            title,
-            duration,
-        });
+        }
+        let (stream, _) = try_innertube_client(
+            client,
+            video_id,
+            quality,
+            client_name_id,
+            client_ver,
+            ua,
+            ctx,
+            vd_ref,
+            true,
+        )
+        .await;
+        if stream.is_some() {
+            return stream;
+        }
     }
 
     None
