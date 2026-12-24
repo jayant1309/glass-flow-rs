@@ -3475,22 +3475,10 @@ body.is-mobile:not(.is-tv) {
   --glass-blur: 20px;
 }
 
-/* Subtle top status-bar gradient scrim so scrolled content fades softly below clock/cutout */
+/* Subtle top status-bar gradient scrim lives on .top-bar::before (z-index: -1) so it never dims buttons */
 body.is-mobile:not(.is-tv)::before {
-  content: "";
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: calc(var(--safe-top) + 60px);
-  background: linear-gradient(
-    180deg,
-    rgba(0, 0, 0, 0.9) 0%,
-    rgba(0, 0, 0, 0.48) 66%,
-    transparent 100%
-  );
-  pointer-events: none;
-  z-index: 62;
+  display: none !important;
+  content: none !important;
 }
 
 body.is-mobile .glass-sheen {
@@ -11175,6 +11163,29 @@ body.is-mobile:not(.is-tv) .top-bar {
   pointer-events: none;
 }
 
+body.is-mobile:not(.is-tv) .top-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.88) 0%,
+    rgba(0, 0, 0, 0.46) 66%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: -1;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .top-bar::before {
+  background: linear-gradient(
+    180deg,
+    rgba(250, 250, 252, 0.94) 0%,
+    rgba(250, 250, 252, 0.56) 66%,
+    transparent 100%
+  );
+}
+
 body.is-mobile:not(.is-tv) .top-bar > * {
   pointer-events: auto;
 }
@@ -11696,6 +11707,10 @@ body.is-mobile:not(.is-tv) .mobile-icon-btn,
 body.is-mobile:not(.is-tv) .search-results,
 body.is-mobile:not(.is-tv).view-home.detail-tint-active .top-bar::before,
 body.is-mobile:not(.is-tv).view-player .lyrics-panel,
+body.is-mobile:not(.is-tv) #taste-tuner,
+body.is-mobile:not(.is-tv) #view-transition-veil,
+body.is-mobile:not(.is-tv) #scrubber-tooltip,
+body.is-mobile:not(.is-tv) #btn-empty-go-home,
 body.is-mobile:not(.is-tv) .mobile-sheet-backdrop,
 body.is-mobile:not(.is-tv) .is-portaled-popover,
 body.is-mobile:not(.is-tv) #more-popover,
@@ -11704,6 +11719,15 @@ body.is-mobile:not(.is-tv) #volume-popover,
 body.is-mobile:not(.is-tv) #queue-drawer {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+body.is-mobile:not(.is-tv) #taste-tuner {
+  background: rgba(18, 18, 24, 0.92);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) #taste-tuner {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(9, 9, 11, 0.12);
 }
 
 body.is-mobile:not(.is-tv) .mobile-icon-btn {
@@ -11746,17 +11770,18 @@ body.is-mobile:not(.is-tv) .is-portaled-popover::before {
   touch-action: none;
 }
 
+/* Narrow center drag-handle hit zone so it NEVER blocks < Browse, CD, or Visualizer buttons */
 body.is-mobile:not(.is-tv).view-player .stage-sheet-handle {
   display: flex;
   align-items: flex-start;
   justify-content: center;
   position: fixed;
   top: 0;
-  left: 0;
-  right: 0;
-  height: calc(var(--safe-top) + 46px);
+  left: 112px;
+  right: 112px;
+  height: calc(var(--safe-top) + 32px);
   padding-top: calc(var(--safe-top) + 8px);
-  z-index: 92;
+  z-index: 90;
   touch-action: none;
   pointer-events: auto;
 }
@@ -11765,7 +11790,11 @@ body.is-mobile:not(.is-tv).view-player .stage-sheet-handle span {
   width: 40px;
   height: 4.5px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.36);
+  background: rgba(255, 255, 255, 0.44);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .stage-sheet-handle span {
+  background: rgba(9, 9, 11, 0.28);
 }
 
 /* Restore Stage Top Controls ONLY on Fullscreen Player (NEVER on Home!) */
@@ -11775,10 +11804,27 @@ body.is-mobile:not(.is-tv).view-player .stage-top-controls {
   top: calc(var(--safe-top) + 18px);
   left: 14px;
   right: 14px;
-  z-index: 88;
+  z-index: 94;
   align-items: center;
   justify-content: space-between;
+  pointer-events: none;
+}
+
+body.is-mobile:not(.is-tv).view-player .stage-top-controls button {
   pointer-events: auto;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .stage-pill-btn,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .stage-icon-pill {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(9, 9, 11, 0.14);
+  color: #09090d;
+  box-shadow: 0 4px 14px rgba(9, 9, 11, 0.1);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .stage-pill-inner,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .stage-icon-pill svg {
+  color: #09090d;
 }
 
 body.is-mobile:not(.is-tv).view-player #btn-stage-exit,
@@ -11918,15 +11964,45 @@ body.is-mobile:not(.is-tv).view-player .lyrics-panel {
   top: calc(var(--safe-top) + 68px);
   bottom: calc(var(--safe-bottom) + 272px);
   border-radius: 26px;
-  background: rgba(12, 12, 16, 0.56);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  background: rgba(12, 12, 18, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.12);
   padding: 10px 14px 12px;
   opacity: 0;
   transform: translate3d(0, 18px, 0) scale(0.98);
   pointer-events: none;
   transition: opacity 260ms ease, transform 320ms var(--ease-fluid);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .lyrics-panel {
+  background: rgba(250, 250, 252, 0.96);
+  border-color: rgba(9, 9, 11, 0.12);
+  box-shadow: 0 12px 32px rgba(9, 9, 11, 0.1);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .lyrics-mini-header {
+  border-bottom-color: rgba(9, 9, 11, 0.1);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .lyrics-mini-title,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .lyric-line.is-active {
+  color: #09090d;
+  text-shadow: none;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .lyrics-mini-artist,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .lyric-line {
+  color: rgba(9, 9, 11, 0.56);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .lyrics-edit-btn,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .lyrics-resync-btn {
+  color: #09090d;
+  border-color: rgba(9, 9, 11, 0.18);
+  background: rgba(9, 9, 11, 0.06);
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .lyrics-badge {
+  color: rgba(9, 9, 11, 0.56);
 }
 
 body.is-mobile:not(.is-tv).view-player.lyrics-open .lyrics-panel {
@@ -11940,9 +12016,7 @@ body.is-mobile:not(.is-tv) .mobile-sheet-backdrop {
   display: block;
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.56);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(0, 0, 0, 0.66);
   opacity: 0;
   pointer-events: none;
   z-index: 120;
@@ -12163,6 +12237,18 @@ body.is-mobile:not(.is-tv) .am-pick-card {
   border-radius: 20px;
 }
 
+body.is-mobile:not(.is-tv) .am-pick-artist {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.is-mobile:not(.is-tv) .album-card-peek.am-pick-peek {
+  min-width: 36px;
+  min-height: 36px;
+}
+
 body.is-mobile:not(.is-tv) #home-tab-hot-new .am-page-title-group {
   display: flex;
   flex-direction: column;
@@ -12206,9 +12292,9 @@ body.is-mobile:not(.is-tv) #page-library .section-actions::-webkit-scrollbar {
 body.is-mobile:not(.is-tv) #page-library .section-actions > button {
   flex: 0 0 auto;
   white-space: nowrap;
-  min-height: 36px;
-  padding: 0 11px;
-  font-size: 11.5px;
+  min-height: 40px;
+  padding: 0 13px;
+  font-size: 12px;
   border-radius: 9999px;
 }
 
@@ -12256,8 +12342,17 @@ body.is-mobile:not(.is-tv) .lib-tabs-row .mono-inline-search {
 /* Hide redundant in-page H1 when top header already shows the tab name cleanly */
 body.is-mobile:not(.is-tv) #page-library > .mono-page-header,
 body.is-mobile:not(.is-tv) #page-library > .am-page-header,
-body.is-mobile:not(.is-tv) #page-search > .am-page-header {
+body.is-mobile:not(.is-tv) #page-search > .am-page-header,
+body.is-mobile:not(.is-tv) #page-settings > .mono-page-header {
   display: none;
+}
+
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .am-pick-card,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .am-latest-release,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv) .settings-card {
+  border-color: rgba(9, 9, 11, 0.12);
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 4px 16px rgba(9, 9, 11, 0.06);
 }
 
 /* ---- Phase 5: Light Theme (Paper) Contrast, Compact 360px & Settings Polish ---- */

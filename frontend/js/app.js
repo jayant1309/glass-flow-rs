@@ -2202,8 +2202,11 @@ async function loadHomeFeed(silent = false) {
       updateSpotifyConnectUI(null);
     }
 
-    // Show cold-start taste tuner automatically when user has no taste history yet
-    if (!state.tasteTunerDismissed && !hasTasteProfile() && !data.personal) {
+    // Show cold-start taste tuner automatically on desktop when user has no taste history yet;
+    // keep it collapsed behind the header "Tune Taste" button on mobile so music stays above the fold.
+    const isMobileShell =
+      document.body.classList.contains("is-mobile") && !document.body.classList.contains("is-tv");
+    if (!isMobileShell && !state.tasteTunerDismissed && !hasTasteProfile() && !data.personal) {
       renderTasteChips();
       dom.tasteTuner.hidden = false;
     }
@@ -4046,13 +4049,14 @@ function bindUIEvents() {
         if (!tracking || e.touches.length !== 1) return;
         const dx = e.touches[0].clientX - startX;
         const dy = e.touches[0].clientY - startY;
-        if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy)) {
+        if (!dragged && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.15) {
           tracking = false;
           applyDrag?.(0, true);
           return;
         }
-        const match = direction === "up" ? dy < -6 : dy > 6;
-        if (match && applyDrag) {
+        const match = direction === "up" ? dy < -10 : dy > 10;
+        const axisClear = Math.abs(dy) > Math.abs(dx) * 1.3;
+        if (match && axisClear && applyDrag) {
           dragged = true;
           applyDrag(dy, false);
         }
@@ -4143,7 +4147,7 @@ function bindUIEvents() {
     bindVerticalSwipe(el, {
       direction: "down",
       threshold: 42,
-      canStart: () => isOpenFn(),
+      canStart: () => isOpenFn() && (!el || el.scrollTop <= 2),
       applyDrag: (dy, reset) => {
         if (!el) return;
         if (reset) {

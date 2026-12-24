@@ -1077,17 +1077,26 @@ export class CoverFlowCarousel {
       if (
         document.body.classList.contains("is-mobile") &&
         this.movedDistance < 12 &&
-        Math.abs(dy) > 16 &&
-        Math.abs(dy) > Math.abs(dx) * 1.4
+        Math.abs(dy) > 14 &&
+        Math.abs(dy) > Math.abs(dx) * 1.35
       ) {
-        // Yield vertical pull-down gesture to Now Playing sheet dismiss
+        // Yield vertical pull-down gesture to Now Playing sheet dismiss and restore cover position
         this.isDragging = false;
+        this.position = this.dragStartPos;
+        this.renderFrame();
         this.stageEl.classList.remove("is-dragging");
         try {
           this.viewportEl.releasePointerCapture(e.pointerId);
         } catch {
           // Ignore
         }
+        return;
+      }
+      if (
+        document.body.classList.contains("is-mobile") &&
+        this.movedDistance < 10 &&
+        Math.abs(dx) < 10
+      ) {
         return;
       }
       this.movedDistance = Math.max(this.movedDistance, Math.abs(dx));
