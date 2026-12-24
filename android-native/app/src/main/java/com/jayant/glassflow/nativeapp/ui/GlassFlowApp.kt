@@ -95,7 +95,7 @@ fun GlassFlowApp(
     val playback by player.state.collectAsState()
 
     val palette = themeById(storeState.themeId)
-    val accent = rememberArtworkAccent(playback.activeTrack?.bestArtwork, palette.defaultAccent)
+    val accent = rememberArtworkAccent(playback.activeTrack?.bestArtwork, palette.defaultAccent, palette.isLight)
 
     LaunchedEffect(palette.isLight) {
         onLightBarsChanged(palette.isLight)
@@ -221,11 +221,16 @@ fun GlassFlowApp(
         }
 
         // Main Tabbed Content Layer (Home / Explore / Library / Search)
+        val homeLayerAlpha by animateFloatAsState(
+            targetValue = if (playerExpanded) 0f else 1f,
+            animationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
+            label = "homeLayerAlpha",
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = statusTop)
-                .alpha(1f - (if (playerExpanded) 0.92f else 0f)),
+                .alpha(homeLayerAlpha),
         ) {
             // Crisp Native Top Bar
             Row(

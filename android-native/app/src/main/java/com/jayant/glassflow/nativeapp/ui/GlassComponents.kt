@@ -265,9 +265,7 @@ fun AlbumSquareCard(
 ) {
     val sizeMod = if (width != null) modifier.width(width) else modifier.fillMaxWidth()
     Column(
-        modifier = sizeMod
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
+        modifier = sizeMod.clickable(onClick = onClick),
     ) {
         Box(
             modifier = Modifier
@@ -301,7 +299,7 @@ fun AlbumSquareCard(
                 )
             }
         }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = album.title,
             color = palette.textPrimary,
@@ -309,6 +307,7 @@ fun AlbumSquareCard(
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
         Text(
             text = listOfNotNull(album.year.takeIf { it.isNotBlank() }, album.artist.takeIf { it.isNotBlank() }).joinToString(" · "),
@@ -316,6 +315,7 @@ fun AlbumSquareCard(
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
     }
 }

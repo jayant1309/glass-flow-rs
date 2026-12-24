@@ -11,6 +11,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,8 +43,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -114,9 +114,9 @@ fun GlassDock(
     val shape = RoundedCornerShape(dockRadius)
     val bgBrush = Brush.verticalGradient(
         if (palette.isLight) {
-            listOf(Color.White.copy(alpha = 0.94f), Color(0xFFF3F4F6).copy(alpha = 0.96f))
+            listOf(Color.White.copy(alpha = 0.96f), Color(0xFFF3F4F6).copy(alpha = 0.98f))
         } else {
-            listOf(Color(0xFF1D1E26).copy(alpha = 0.88f), Color(0xFF0E0E14).copy(alpha = 0.95f))
+            listOf(Color(0xFF1A1B23).copy(alpha = 0.95f), Color(0xFF0D0D13).copy(alpha = 0.98f))
         }
     )
     val playFg = contrastOn(accent)
@@ -297,35 +297,75 @@ fun GlassDock(
                     }
                     IconButton(
                         onClick = onOpenAddPlaylist,
-                        modifier = Modifier.size(40.dp).clip(CircleShape).background(palette.border.copy(alpha = 0.25f)),
+                        modifier = Modifier.size(38.dp).clip(CircleShape).background(palette.border.copy(alpha = 0.3f)),
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Add to playlist", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = "Add to playlist", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
                     }
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(8.dp))
                     IconButton(
                         onClick = onOpenMore,
-                        modifier = Modifier.size(40.dp).clip(CircleShape).background(palette.border.copy(alpha = 0.25f)),
+                        modifier = Modifier.size(38.dp).clip(CircleShape).background(palette.border.copy(alpha = 0.3f)),
                     ) {
-                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "More", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "More", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
                     }
                 }
 
-                // Scrubber + timestamps
+                // Sleek Apple-Music-style thin rounded scrubber + circular thumb
                 Column {
-                    Slider(
-                        value = dragSeek ?: progress,
-                        onValueChange = { dragSeek = it },
-                        onValueChangeFinished = {
-                            dragSeek?.let { frac -> onSeek((frac * playback.durationMs).toLong()) }
-                            dragSeek = null
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = accent,
-                            activeTrackColor = accent,
-                            inactiveTrackColor = palette.border,
-                        ),
-                        modifier = Modifier.fillMaxWidth().height(24.dp),
-                    )
+                    val shownFrac = (dragSeek ?: progress).coerceIn(0f, 1f)
+                    androidx.compose.foundation.layout.BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp)
+                            .pointerInput(playback.durationMs) {
+                                detectTapGestures { offset ->
+                                    val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    onSeek((frac * playback.durationMs).toLong())
+                                }
+                            }
+                            .pointerInput(playback.durationMs) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        dragSeek = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        dragSeek = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    },
+                                    onDragEnd = {
+                                        dragSeek?.let { frac -> onSeek((frac * playback.durationMs).toLong()) }
+                                        dragSeek = null
+                                    },
+                                    onDragCancel = { dragSeek = null },
+                                )
+                            },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        val thumbSize = if (dragSeek != null) 14.dp else 11.dp
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (dragSeek != null) 5.dp else 4.dp)
+                                .clip(CircleShape)
+                                .background(palette.textPrimary.copy(alpha = 0.16f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(shownFrac)
+                                    .height(if (dragSeek != null) 5.dp else 4.dp)
+                                    .clip(CircleShape)
+                                    .background(accent),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .padding(start = ((maxWidth - thumbSize) * shownFrac).coerceAtLeast(0.dp))
+                                .size(thumbSize)
+                                .shadow(6.dp, CircleShape, ambientColor = accent.copy(alpha = 0.5f))
+                                .clip(CircleShape)
+                                .background(accent),
+                        )
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
                             formatMs(if (dragSeek != null) (dragSeek!! * playback.durationMs).toLong() else playback.positionMs),

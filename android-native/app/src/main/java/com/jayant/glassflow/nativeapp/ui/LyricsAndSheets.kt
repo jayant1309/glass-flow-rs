@@ -203,8 +203,26 @@ fun LyricsPanelCard(
                         dist == 2 -> 0.34f
                         else -> 0.22f
                     }
+                    val styledText = if (isActive && lyrics.karaoke && line.words.isNotEmpty()) {
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            line.words.forEach { w ->
+                                val lit = curSec >= w.start
+                                pushStyle(
+                                    androidx.compose.ui.text.SpanStyle(
+                                        color = if (lit) palette.textPrimary else palette.textPrimary.copy(alpha = 0.34f),
+                                        fontWeight = if (lit) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    )
+                                )
+                                append(w.text)
+                                pop()
+                                if (w.spaceAfter) append(" ")
+                            }
+                        }
+                    } else {
+                        androidx.compose.ui.text.AnnotatedString(line.text)
+                    }
                     Text(
-                        text = line.text,
+                        text = styledText,
                         color = if (isActive) palette.textPrimary else palette.textPrimary.copy(alpha = targetAlpha),
                         fontSize = if (isActive) 22.sp else 18.sp,
                         fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
