@@ -194,7 +194,25 @@ export class AudioEngine {
           }
         }
         emit("onLoading", false);
-        emit("onError", "Could not stream this track. Skipping or retrying may help.");
+        const failSrc = deck.getAttribute("src") || "";
+        if (failSrc && failSrc.startsWith("/api/stream")) {
+          fetch(failSrc, { headers: { Range: "bytes=0-0" } })
+            .then(async (r) => {
+              if (!r.ok) {
+                const data = await r.json().catch(() => null);
+                if (data?.detail) {
+                  emit("onError", data.detail);
+                  return;
+                }
+              }
+              emit("onError", "Could not stream this track. Skipping or retrying may help.");
+            })
+            .catch(() => {
+              emit("onError", "Could not stream this track. Skipping or retrying may help.");
+            });
+        } else {
+          emit("onError", "Could not stream this track. Skipping or retrying may help.");
+        }
       });
     });
   }

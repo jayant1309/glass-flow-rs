@@ -83,8 +83,13 @@ object NewPipeBridge {
 
             reqBuilder.header("User-Agent", EXTRACTOR_UA)
             for ((k, vals) in request.headers()) {
-                for (v in vals) {
-                    reqBuilder.addHeader(k, v)
+                val first = vals.firstOrNull() ?: continue
+                if (vals.size == 1) {
+                    // Replace default header instead of duplicating User-Agent
+                    reqBuilder.header(k, first)
+                } else {
+                    reqBuilder.removeHeader(k)
+                    for (v in vals) reqBuilder.addHeader(k, v)
                 }
             }
 
@@ -323,7 +328,7 @@ object NewPipeBridge {
         extractor.fetchPage()
 
         val streams: List<AudioStream> = extractor.audioStreams
-            .filter { !it.content.isNullOrBlank() }
+            .filter { it.isUrl && !it.content.isNullOrBlank() }
 
         if (streams.isEmpty()) {
             throw IllegalStateException("No audio streams returned by NewPipeExtractor")
@@ -370,7 +375,7 @@ object NewPipeBridge {
                 ?: streams.maxBy { it.averageBitrate }
 
             else -> streams
-                .sortedWith(compareByDescending<AudioStream> { it.averageBitrate }.thenByDescending { isM4a(it) })
+                .sortedWith(compareByDescending<AudioStream> { isM4a(it) }.thenByDescending { it.averageBitrate })
                 .first()
         }
     }

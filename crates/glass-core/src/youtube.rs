@@ -700,10 +700,13 @@ async fn extract_stream_via_bridge(
         .map_err(|e| format!("Local extractor bridge error: {e}"))?;
 
     if !resp.status().is_success() {
-        return Err(format!(
-            "Local extractor bridge HTTP {}",
-            resp.status().as_u16()
-        ));
+        let code = resp.status().as_u16();
+        if let Ok(val) = resp.json::<Value>().await {
+            if let Some(msg) = val.get("error").and_then(Value::as_str) {
+                return Err(format!("Bridge HTTP {code}: {msg}"));
+            }
+        }
+        return Err(format!("Local extractor bridge HTTP {code}"));
     }
     let val: Value = resp
         .json()
@@ -1308,14 +1311,11 @@ impl YouTubeService {
         }
 
         let info = if let Some(bridge_url) = external_extractor_url() {
-            // Android / Fire TV Stick standalone Kotlin NewPipeExtractor bridge,
-            // with direct InnerTube fallback if NewPipeExtractor hits a YouTube change.
-            match extract_stream_via_bridge(client, &bridge_url, video_id, q).await {
-                Ok(stream) => stream,
-                Err(bridge_err) => match try_innertube_player(client, video_id, q).await {
-                    Some(stream) => stream,
-                    None => return Err(bridge_err),
-                },
+            // On Android / Fire TV: try fast multi-client InnerTube player first (<0.5s,
+            // zero Rhino JS overhead), then fall back to Kotlin NewPipeExtractor bridge.
+            match try_innertube_player(client, video_id, q).await {
+                Some(stream) => stream,
+                None => extract_stream_via_bridge(client, &bridge_url, video_id, q).await?,
             }
         } else {
             // Circuit-breaker: skip InnerTube player probe for 10 min after a LOGIN_REQUIRED miss
@@ -1799,130 +1799,190 @@ fn score_match(
 }
 
 async fn try_innertube_player(client: &Client, video_id: &str, quality: &str) -> Option<StreamInfo> {
-    let ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
-    let ctx = json!({
-        "client": {
-            "clientName": "ANDROID_VR",
-            "clientVersion": "1.60.19",
-            "deviceMake": "Oculus",
-            "deviceModel": "Quest 3",
-            "osName": "Android",
-            "osVersion": "12L",
-            "androidSdkVersion": 32,
-            "hl": "en",
-            "gl": "US"
+    let clients: [(&str, &str, &str, Value); 3] = [
+        (
+            "3",
+            "20.10.38",
+            "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip",
+            json!({
+                "client": {
+                    "clientName": "ANDROID",
+                    "clientVersion": "20.10.38",
+                    "osName": "Android",
+                    "osVersion": "14",
+                    "androidSdkVersion": 34,
+                    "hl": "en",
+                    "gl": "US"
+                }
+            }),
+        ),
+        (
+            "5",
+            "20.10.4",
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            json!({
+                "client": {
+                    "clientName": "IOS",
+                    "clientVersion": "20.10.4",
+                    "deviceMake": "Apple",
+                    "deviceModel": "iPhone16,2",
+                    "osName": "iPhone",
+                    "osVersion": "18.3.2.22D82",
+                    "hl": "en",
+                    "gl": "US"
+                }
+            }),
+        ),
+        (
+            "28",
+            "1.60.19",
+            "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+            json!({
+                "client": {
+                    "clientName": "ANDROID_VR",
+                    "clientVersion": "1.60.19",
+                    "deviceMake": "Oculus",
+                    "deviceModel": "Quest 3",
+                    "osName": "Android",
+                    "osVersion": "12L",
+                    "androidSdkVersion": 32,
+                    "hl": "en",
+                    "gl": "US"
+                }
+            }),
+        ),
+    ];
+
+    for (client_name_id, client_ver, ua, ctx) in clients {
+        let Ok(resp) = client
+            .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .header("User-Agent", ua)
+            .header("X-YouTube-Client-Name", client_name_id)
+            .header("X-YouTube-Client-Version", client_ver)
+            .json(&json!({
+                "context": ctx,
+                "videoId": video_id,
+                "contentCheckOk": true,
+                "racyCheckOk": true,
+            }))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+        else {
+            continue;
+        };
+
+        if !resp.status().is_success() {
+            continue;
         }
-    });
+        let Ok(data) = resp.json::<Value>().await else {
+            continue;
+        };
+        let Some(formats) = data
+            .pointer("/streamingData/adaptiveFormats")
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
 
-    let resp = client
-        .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .header("User-Agent", ua)
-        .header("X-YouTube-Client-Name", "28")
-        .header("X-YouTube-Client-Version", "1.60.19")
-        .json(&json!({
-            "context": ctx,
-            "videoId": video_id,
-            "contentCheckOk": true,
-            "racyCheckOk": true,
-        }))
-        .timeout(Duration::from_secs(4))
-        .send()
-        .await
-        .ok()?;
-
-    let data: Value = resp.json().await.ok()?;
-    let formats = data
-        .pointer("/streamingData/adaptiveFormats")
-        .and_then(Value::as_array)?;
-
-    let audio_fmts: Vec<&Value> = formats
-        .iter()
-        .filter(|f| {
-            f.get("url").and_then(Value::as_str).is_some()
-                && f.get("mimeType")
-                    .and_then(Value::as_str)
-                    .is_some_and(|m| m.starts_with("audio/"))
-        })
-        .collect();
-
-    if audio_fmts.is_empty() {
-        return None;
-    }
-
-    let chosen = match quality {
-        "low" => audio_fmts
-            .iter()
-            .min_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(u64::MAX)),
-        "medium" => audio_fmts
+        let audio_fmts: Vec<&Value> = formats
             .iter()
             .filter(|f| {
-                f.get("mimeType")
-                    .and_then(Value::as_str)
-                    .is_some_and(|m| m.starts_with("audio/mp4"))
+                f.get("url").and_then(Value::as_str).is_some()
+                    && f.get("mimeType")
+                        .and_then(Value::as_str)
+                        .is_some_and(|m| m.starts_with("audio/"))
             })
-            .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-            .or_else(|| audio_fmts.first()),
-        _ => {
-            if cfg!(target_os = "macos") {
-                audio_fmts
-                    .iter()
-                    .filter(|f| {
-                        f.get("mimeType")
-                            .and_then(Value::as_str)
-                            .is_some_and(|m| m.starts_with("audio/mp4"))
-                    })
-                    .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-                    .or_else(|| {
-                        audio_fmts
-                            .iter()
-                            .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-                    })
-            } else {
-                audio_fmts
-                    .iter()
-                    .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
-            }
+            .collect();
+
+        if audio_fmts.is_empty() {
+            continue;
         }
-    }?;
 
-    let url = chosen.get("url")?.as_str()?.to_string();
-    let mime_raw = chosen
-        .get("mimeType")
-        .and_then(Value::as_str)
-        .unwrap_or("audio/mp4");
-    let mime = mime_raw.split(';').next().unwrap_or("audio/mp4").trim().to_string();
-    let bitrate_kbps = (chosen.get("bitrate").and_then(Value::as_u64).unwrap_or(128000) / 1000) as u32;
-    let codec = friendly_codec(mime_raw, if mime.contains("webm") { "webm" } else { "m4a" });
-    let content_length = chosen
-        .get("contentLength")
-        .and_then(Value::as_str)
-        .and_then(|s| s.parse::<u64>().ok());
-    let title = data
-        .pointer("/videoDetails/title")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let duration = data
-        .pointer("/videoDetails/lengthSeconds")
-        .and_then(Value::as_str)
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
+        let prefer_mp4 = cfg!(target_os = "macos") || cfg!(target_os = "android");
+        let chosen = match quality {
+            "low" => audio_fmts
+                .iter()
+                .min_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(u64::MAX)),
+            "medium" => audio_fmts
+                .iter()
+                .filter(|f| {
+                    f.get("mimeType")
+                        .and_then(Value::as_str)
+                        .is_some_and(|m| m.starts_with("audio/mp4"))
+                })
+                .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
+                .or_else(|| audio_fmts.first()),
+            _ => {
+                if prefer_mp4 {
+                    audio_fmts
+                        .iter()
+                        .filter(|f| {
+                            f.get("mimeType")
+                                .and_then(Value::as_str)
+                                .is_some_and(|m| m.starts_with("audio/mp4"))
+                        })
+                        .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
+                        .or_else(|| {
+                            audio_fmts
+                                .iter()
+                                .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
+                        })
+                } else {
+                    audio_fmts
+                        .iter()
+                        .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
+                }
+            }
+        };
 
-    let mut http_headers = HashMap::new();
-    http_headers.insert("User-Agent".to_string(), ua.to_string());
+        let Some(chosen) = chosen else {
+            continue;
+        };
+        let Some(url) = chosen.get("url").and_then(Value::as_str) else {
+            continue;
+        };
+        let mime_raw = chosen
+            .get("mimeType")
+            .and_then(Value::as_str)
+            .unwrap_or("audio/mp4");
+        let mime = mime_raw.split(';').next().unwrap_or("audio/mp4").trim().to_string();
+        let bitrate_kbps =
+            (chosen.get("bitrate").and_then(Value::as_u64).unwrap_or(128000) / 1000) as u32;
+        let codec = friendly_codec(mime_raw, if mime.contains("webm") { "webm" } else { "m4a" });
+        let content_length = chosen
+            .get("contentLength")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse::<u64>().ok());
+        let title = data
+            .pointer("/videoDetails/title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let duration = data
+            .pointer("/videoDetails/lengthSeconds")
+            .and_then(Value::as_str)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
 
-    Some(StreamInfo {
-        video_id: video_id.to_string(),
-        quality: quality.to_string(),
-        url,
-        mime_type: mime,
-        codec,
-        bitrate_kbps,
-        content_length,
-        http_headers,
-        title,
-        duration,
-    })
+        let mut http_headers = HashMap::new();
+        http_headers.insert("User-Agent".to_string(), ua.to_string());
+
+        return Some(StreamInfo {
+            video_id: video_id.to_string(),
+            quality: quality.to_string(),
+            url: url.to_string(),
+            mime_type: mime,
+            codec,
+            bitrate_kbps,
+            content_length,
+            http_headers,
+            title,
+            duration,
+        });
+    }
+
+    None
 }
 
 fn parse_extracted_json(info: &Value, video_id: &str, quality: &str) -> Result<StreamInfo, String> {
