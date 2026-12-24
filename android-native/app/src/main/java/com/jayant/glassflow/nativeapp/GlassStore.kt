@@ -1,0 +1,108 @@
+package com.jayant.glassflow.nativeapp
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.UUID
+
+class GlassStore(context: Context) {
+    private val file = File(context.filesDir, "glass_native_state.json")
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
+
+    private val _state = MutableStateFlow(loadSync())
+    val state: StateFlow<GlassStoreSnapshot> = _state.asStateFlow()
+
+    private fun loadSync(): GlassStoreSnapshot {
+        return try {
+            if (!file.exists()) return GlassStoreSnapshot()
+            json.decodeFromString<GlassStoreSnapshot>(file.readText())
+        } catch (_: Throwable) {
+            GlassStoreSnapshot()
+        }
+    }
+
+    private suspend fun persist(next: GlassStoreSnapshot) {
+        _state.value = next
+        withContext(Dispatchers.IO) {
+            try {
+                file.writeText(json.encodeToString(next))
+            } catch (_: Throwable) {
+                // Ignore disk write error
+            }
+        }
+    }
+
+    suspend fun setTheme(themeId: String) = persist(_state.value.copy(themeId = themeId))
+
+    suspend fun setQuality(quality: AudioQuality) = persist(_state.value.copy(quality = quality.apiValue))
+
+    fun isLiked(track: Track?): Boolean {
+        if (track == null) return false
+        return _state.value.likedTracks.any { it.stableKey == track.stableKey }
+    }
+
+    suspend fun toggleLike(track: Track): Boolean {
+        val cur = _state.value.likedTracks
+        val exists = cur.any { it.stableKey == track.stableKey }
+        val next = if (exists) {
+            cur.filterNot { it.stableKey == track.stableKey }
+        } else {
+            listOf(track) + cur
+        }
+        persist(_state.value.copy(likedTracks = next))
+        return !exists
+    }
+
+    suspend fun recordRecent(track: Track) {
+        val deduped = _state.value.recentTracks.filterNot { it.stableKey == track.stableKey }
+        persist(_state.value.copy(recentTracks = (listOf(track) + deduped).take(40)))
+    }
+
+    suspend fun toggleTasteArtist(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val cur = _state.value.tasteArtists
+        val exists = cur.any { it.equals(clean, ignoreCase = true) }
+        val next = if (exists) cur.filterNot { it.equals(clean, ignoreCase = true) } else cur + clean
+        persist(_state.value.copy(tasteArtists = next))
+    }
+
+    suspend fun createPlaylist(name: String): CustomPlaylist {
+        val pl = CustomPlaylist(id = UUID.randomUUID().toString(), name = name.trim().ifEmpty { "My Playlist" })
+        persist(_state.value.copy(customPlaylists = listOf(pl) + _state.value.customPlaylists))
+        return pl
+    }
+
+    suspend fun addTrackToPlaylist(playlistId: String, track: Track) {
+        val next = _state.value.customPlaylists.map { pl ->
+            if (pl.id != playlistId) pl
+            else {
+                val tracks = if (pl.tracks.any { it.stableKey == track.stableKey }) pl.tracks else pl.tracks + track
+                pl.copy(tracks = tracks, cover = pl.cover.ifBlank { track.bestArtwork })
+            }
+        }
+        persist(_state.value.copy(customPlaylists = next))
+    }
+
+    suspend fun importPlaylist(detail: PlaylistDetail) {
+        val existing = _state.value.customPlaylists.any { it.name.equals(detail.name, ignoreCase = true) && it.tracks.size == detail.tracks.size }
+        if (existing) return
+        val pl = CustomPlaylist(
+            id = "sp-${detail.id.ifBlank { UUID.randomUUID().toString() }}",
+            name = detail.name.ifBlank { "Imported Playlist" },
+            tracks = detail.tracks,
+            cover = detail.cover.ifBlank { detail.tracks.firstOrNull()?.bestArtwork.orEmpty() },
+        )
+        persist(_state.value.copy(customPlaylists = listOf(pl) + _state.value.customPlaylists))
+    }
+
+    suspend fun deletePlaylist(playlistId: String) {
+        persist(_state.value.copy(customPlaylists = _state.value.customPlaylists.filterNot { it.id == playlistId }))
+    }
+}

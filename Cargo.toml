@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/glass-core",
     "crates/glass-server",
+    "crates/glass-android-ffi",
     "src-tauri",
 ]
 

@@ -1,0 +1,133 @@
+package com.jayant.glassflow.nativeapp
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+object GlassApi {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+        coerceInputValues = true
+    }
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+    fun streamUrl(videoId: String, quality: String): String =
+        "${RustCore.baseUrl}/api/stream?id=${enc(videoId)}&quality=${enc(quality)}"
+
+    private suspend inline fun <reified T> getJson(pathAndQuery: String): T =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("${RustCore.baseUrl}$pathAndQuery")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    error("HTTP ${resp.code} on $pathAndQuery")
+                }
+                val body = resp.body?.string().orEmpty()
+                json.decodeFromString<T>(body)
+            }
+        }
+
+    private suspend inline fun <reified Req, reified Res> postJson(
+        path: String,
+        payload: Req,
+    ): Res = withContext(Dispatchers.IO) {
+        val bodyStr = json.encodeToString(payload)
+        val req = Request.Builder()
+            .url("${RustCore.baseUrl}$path")
+            .post(bodyStr.toRequestBody(jsonMedia))
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                error("HTTP ${resp.code} on $path")
+            }
+            val body = resp.body?.string().orEmpty()
+            json.decodeFromString<Res>(body)
+        }
+    }
+
+    suspend fun waitForHealth(): Boolean = withContext(Dispatchers.IO) {
+        repeat(20) {
+            try {
+                val req = Request.Builder().url("${RustCore.baseUrl}/api/health").get().build()
+                client.newCall(req).execute().use { if (it.isSuccessful) return@withContext true }
+            } catch (_: Throwable) {
+                // Retry while Tokio finishes binding
+            }
+            Thread.sleep(150)
+        }
+        false
+    }
+
+    suspend fun recommendHome(req: RecommendHomeRequest): PersonalizedHomeResponse =
+        postJson("/api/recommend/home", req)
+
+    suspend fun explore(refresh: Boolean = false): ExploreResponse =
+        getJson("/api/explore${if (refresh) "?refresh=1" else ""}")
+
+    suspend fun searchAll(query: String): UnifiedSearchResponse =
+        getJson("/api/search/all?q=${enc(query)}")
+
+    suspend fun searchTracks(query: String): List<Track> =
+        try {
+            searchAll(query).tracks
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
+    suspend fun albumDetail(id: String): PlaylistDetail =
+        getJson("/api/deezer/album?id=${enc(id)}")
+
+    suspend fun spotifyPlaylist(urlOrId: String): PlaylistDetail =
+        getJson("/api/spotify/playlist?url=${enc(urlOrId)}")
+
+    suspend fun artistDetail(name: String, id: String? = null): ArtistDetail {
+        val q = buildString {
+            append("/api/artist?name=").append(enc(name))
+            if (!id.isNullOrBlank()) append("&id=").append(enc(id))
+        }
+        return getJson(q)
+    }
+
+    suspend fun resolveTrack(track: Track): ResolveResponse {
+        val q = buildString {
+            append("/api/resolve?title=").append(enc(track.title))
+            if (track.artist.isNotBlank()) append("&artist=").append(enc(track.artist))
+            if (track.duration > 0) append("&duration=").append(track.duration)
+        }
+        return getJson(q)
+    }
+
+    suspend fun prepare(videoId: String, quality: String): PrepareResponse =
+        getJson("/api/prepare?id=${enc(videoId)}&quality=${enc(quality)}")
+
+    suspend fun lyrics(track: Track): LyricsResponse {
+        val q = buildString {
+            append("/api/lyrics?title=").append(enc(track.title))
+            if (track.artist.isNotBlank()) append("&artist=").append(enc(track.artist))
+            if (track.duration > 0) append("&duration=").append(track.duration)
+            append("&mode=karaoke")
+        }
+        return getJson(q)
+    }
+
+    suspend fun smartRadio(req: SmartRadioRequest): List<Track> =
+        postJson<SmartRadioRequest, RadioResponse>("/api/recommend/radio", req).tracks
+}

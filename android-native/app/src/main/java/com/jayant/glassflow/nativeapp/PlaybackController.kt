@@ -1,0 +1,365 @@
+package com.jayant.glassflow.nativeapp
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class PlaybackUiState(
+    val queue: List<Track> = emptyList(),
+    val activeIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isLoading: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val quality: AudioQuality = AudioQuality.HIGH,
+    val codecLabel: String = "",
+    val shuffle: Boolean = false,
+    val repeat: RepeatMode = RepeatMode.OFF,
+    val lyrics: LyricsResponse? = null,
+    val lyricsLoading: Boolean = false,
+    val error: String? = null,
+) {
+    val activeTrack: Track?
+        get() = queue.getOrNull(activeIndex)
+}
+
+class PlaybackController(
+    private val context: Context,
+    private val store: GlassStore,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var controller: MediaController? = null
+    private var progressJob: Job? = null
+    private var loadJob: Job? = null
+    private var radioJob: Job? = null
+    private var lyricsJob: Job? = null
+
+    private val _state = MutableStateFlow(
+        PlaybackUiState(
+            quality = AudioQuality.entries.firstOrNull { it.apiValue == store.state.value.quality }
+                ?: AudioQuality.HIGH
+        )
+    )
+    val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
+
+    init {
+        connectService()
+    }
+
+    private fun connectService() {
+        val token = SessionToken(context, ComponentName(context, GlassPlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        future.addListener(
+            {
+                try {
+                    val mc = future.get()
+                    controller = mc
+                    mc.addListener(playerListener)
+                    startProgressPolling()
+                } catch (_: Throwable) {
+                    // Retry if service not yet ready
+                }
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _state.value = _state.value.copy(isPlaying = isPlaying)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            val loading = playbackState == Player.STATE_BUFFERING
+            _state.value = _state.value.copy(isLoading = loading)
+            if (playbackState == Player.STATE_ENDED) {
+                if (_state.value.repeat == RepeatMode.ONE) {
+                    seekTo(0L)
+                    controller?.play()
+                } else {
+                    skipNext(autoAdvance = true)
+                }
+            }
+        }
+    }
+
+    private fun startProgressPolling() {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            while (isActive) {
+                val mc = controller
+                if (mc != null) {
+                    val pos = mc.currentPosition.coerceAtLeast(0L)
+                    val dur = mc.duration.takeIf { it > 0L }
+                        ?: ((_state.value.activeTrack?.duration ?: 0L) * 1000L)
+                    if (pos != _state.value.positionMs || dur != _state.value.durationMs) {
+                        _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
+                    }
+                }
+                delay(65L)
+            }
+        }
+    }
+
+    fun playQueue(tracks: List<Track>, startIndex: Int = 0, expandRadio: Boolean = true) {
+        if (tracks.isEmpty()) return
+        val idx = startIndex.coerceIn(0, tracks.lastIndex)
+        _state.value = _state.value.copy(queue = tracks, activeIndex = idx, error = null)
+        playIndex(idx)
+        if (expandRadio) {
+            expandSmartRadio(tracks[idx])
+        }
+    }
+
+    fun playIndex(index: Int) {
+        val list = _state.value.queue
+        if (index !in list.indices) return
+        val track = list[index]
+        _state.value = _state.value.copy(
+            activeIndex = index,
+            isLoading = true,
+            positionMs = 0L,
+            durationMs = track.duration * 1000L,
+            error = null,
+            lyrics = null,
+            codecLabel = "",
+        )
+        fetchLyricsFor(track)
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            try {
+                val resolvedId = if (!track.id.isNullOrBlank()) {
+                    track.id
+                } else {
+                    val res = GlassApi.resolveTrack(track)
+                    val updated = track.copy(
+                        id = res.videoId,
+                        duration = if (track.duration > 0) track.duration else res.duration,
+                        thumbnail = track.thumbnail.ifBlank { res.thumbnail },
+                        thumbnailFallback = track.thumbnailFallback.ifBlank { res.thumbnailFallback },
+                    )
+                    val q = _state.value.queue.toMutableList()
+                    if (index in q.indices && q[index].stableKey == track.stableKey) {
+                        q[index] = updated
+                        _state.value = _state.value.copy(queue = q)
+                    }
+                    res.videoId
+                }
+
+                val qVal = _state.value.quality.apiValue
+                val currentTrack = _state.value.queue.getOrNull(index) ?: track
+                val item = MediaItem.Builder()
+                    .setMediaId(resolvedId)
+                    .setUri(GlassApi.streamUrl(resolvedId, qVal))
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(currentTrack.title)
+                            .setArtist(currentTrack.artist)
+                            .setArtworkUri(currentTrack.bestArtwork.takeIf { it.isNotBlank() }?.let(Uri::parse))
+                            .build()
+                    )
+                    .build()
+
+                val mc = controller
+                if (mc != null) {
+                    mc.setMediaItem(item)
+                    mc.prepare()
+                    mc.play()
+                }
+                store.recordRecent(currentTrack.copy(id = resolvedId))
+
+                // Populate live codec/bitrate badge & pre-cache next track head in RAM
+                launch {
+                    try {
+                        val prep = GlassApi.prepare(resolvedId, qVal)
+                        if (_state.value.activeTrack?.id == resolvedId) {
+                            _state.value = _state.value.copy(codecLabel = "${prep.codec} ${prep.bitrateKbps}k")
+                        }
+                    } catch (_: Throwable) {
+                        // Optional metadata
+                    }
+                }
+                prefetchNeighbor(index + 1)
+            } catch (t: Throwable) {
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    error = t.message ?: "Playback failed",
+                )
+            }
+        }
+    }
+
+    private fun prefetchNeighbor(idx: Int) {
+        val tr = _state.value.queue.getOrNull(idx) ?: return
+        val id = tr.id ?: return
+        val qVal = _state.value.quality.apiValue
+        scope.launch {
+            try {
+                GlassApi.prepare(id, qVal)
+            } catch (_: Throwable) {
+                // Ignore prefetch error
+            }
+        }
+    }
+
+    private fun expandSmartRadio(seed: Track) {
+        radioJob?.cancel()
+        radioJob = scope.launch {
+            try {
+                val cur = _state.value.queue
+                val recs = GlassApi.smartRadio(
+                    SmartRadioRequest(
+                        currentTrack = TasteTrackSeed(id = seed.id, title = seed.title, artist = seed.artist, duration = seed.duration),
+                        recentTracks = store.state.value.recentTracks.take(8).map {
+                            TasteTrackSeed(id = it.id, title = it.title, artist = it.artist, duration = it.duration)
+                        },
+                        excludeIds = cur.mapNotNull { it.id },
+                        excludeKeys = cur.map { it.stableKey },
+                        limit = 22,
+                    )
+                )
+                if (recs.isNotEmpty() && _state.value.activeTrack?.stableKey == seed.stableKey) {
+                    val existing = _state.value.queue.map { it.stableKey }.toSet()
+                    val fresh = recs.filterNot { it.stableKey in existing }
+                    if (fresh.isNotEmpty()) {
+                        _state.value = _state.value.copy(queue = _state.value.queue + fresh)
+                    }
+                }
+            } catch (_: Throwable) {
+                // Ignore radio expansion failure
+            }
+        }
+    }
+
+    private fun fetchLyricsFor(track: Track) {
+        lyricsJob?.cancel()
+        _state.value = _state.value.copy(lyricsLoading = true)
+        lyricsJob = scope.launch {
+            try {
+                val res = GlassApi.lyrics(track)
+                if (_state.value.activeTrack?.stableKey == track.stableKey) {
+                    _state.value = _state.value.copy(lyrics = res, lyricsLoading = false)
+                }
+            } catch (_: Throwable) {
+                if (_state.value.activeTrack?.stableKey == track.stableKey) {
+                    _state.value = _state.value.copy(lyricsLoading = false)
+                }
+            }
+        }
+    }
+
+    fun togglePlayPause() {
+        val mc = controller ?: return
+        if (mc.isPlaying) {
+            mc.pause()
+        } else if (mc.mediaItemCount > 0) {
+            mc.play()
+        } else if (_state.value.queue.isNotEmpty()) {
+            playIndex(_state.value.activeIndex.coerceAtLeast(0))
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        controller?.seekTo(positionMs.coerceAtLeast(0L))
+        _state.value = _state.value.copy(positionMs = positionMs.coerceAtLeast(0L))
+    }
+
+    fun skipNext(autoAdvance: Boolean = false) {
+        val list = _state.value.queue
+        if (list.isEmpty()) return
+        val next = when {
+            _state.value.shuffle && list.size > 1 -> {
+                var r = list.indices.random()
+                if (r == _state.value.activeIndex) r = (r + 1) % list.size
+                r
+            }
+            _state.value.activeIndex + 1 < list.size -> _state.value.activeIndex + 1
+            _state.value.repeat == RepeatMode.ALL || !autoAdvance -> 0
+            else -> return
+        }
+        playIndex(next)
+        if (next >= list.size - 3) {
+            list.getOrNull(next)?.let { expandSmartRadio(it) }
+        }
+    }
+
+    fun skipPrevious() {
+        if (_state.value.positionMs > 4000L) {
+            seekTo(0L)
+            return
+        }
+        val list = _state.value.queue
+        if (list.isEmpty()) return
+        val prev = if (_state.value.activeIndex > 0) _state.value.activeIndex - 1 else list.lastIndex
+        playIndex(prev)
+    }
+
+    fun toggleShuffle() {
+        _state.value = _state.value.copy(shuffle = !_state.value.shuffle)
+    }
+
+    fun cycleRepeat() {
+        val next = when (_state.value.repeat) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        _state.value = _state.value.copy(repeat = next)
+    }
+
+    fun setQuality(quality: AudioQuality) {
+        val pos = _state.value.positionMs
+        _state.value = _state.value.copy(quality = quality)
+        scope.launch { store.setQuality(quality) }
+        if (_state.value.activeIndex in _state.value.queue.indices) {
+            playIndex(_state.value.activeIndex)
+            scope.launch {
+                delay(300L)
+                if (pos > 0L) seekTo(pos)
+            }
+        }
+    }
+
+    fun removeFromQueue(index: Int) {
+        val cur = _state.value.queue
+        if (index !in cur.indices || index == _state.value.activeIndex) return
+        val next = cur.toMutableList().apply { removeAt(index) }
+        val nextActive = if (index < _state.value.activeIndex) _state.value.activeIndex - 1 else _state.value.activeIndex
+        _state.value = _state.value.copy(queue = next, activeIndex = nextActive)
+    }
+
+    fun clearUpcoming() {
+        val active = _state.value.activeTrack ?: return
+        _state.value = _state.value.copy(queue = listOf(active), activeIndex = 0)
+    }
+
+    fun clearError() {
+        _state.value = _state.value.copy(error = null)
+    }
+
+    fun release() {
+        progressJob?.cancel()
+        loadJob?.cancel()
+        radioJob?.cancel()
+        lyricsJob?.cancel()
+        controller?.removeListener(playerListener)
+        controller?.release()
+        controller = null
+    }
+}

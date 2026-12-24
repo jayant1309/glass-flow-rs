@@ -1,0 +1,244 @@
+package com.jayant.glassflow.nativeapp
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Track(
+    val id: String? = null,
+    val spotifyId: String? = null,
+    val title: String = "",
+    val artist: String = "",
+    val rawTitle: String? = null,
+    val duration: Long = 0,
+    val thumbnail: String = "",
+    val thumbnailFallback: String = "",
+    val artHydrated: Boolean = false,
+    val source: String = "",
+    val reason: String? = null,
+    val album: String? = null,
+) {
+    val stableKey: String
+        get() = "${title.trim().lowercase()}|${artist.trim().lowercase()}"
+
+    val bestArtwork: String
+        get() = thumbnail.ifBlank { thumbnailFallback }
+}
+
+@Serializable
+data class PlaylistSummary(
+    val id: String = "",
+    val name: String = "",
+    val subtitle: String = "",
+    val cover: String = "",
+    val trackCount: Int = 0,
+    val url: String = "",
+    val source: String = "",
+)
+
+@Serializable
+data class PlaylistDetail(
+    val id: String = "",
+    val name: String = "",
+    val subtitle: String = "",
+    val cover: String = "",
+    val trackCount: Int = 0,
+    val url: String = "",
+    val source: String = "",
+    val artist: String? = null,
+    val artistId: String? = null,
+    val year: String? = null,
+    val tracks: List<Track> = emptyList(),
+)
+
+@Serializable
+data class ExploreAlbum(
+    val id: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val artistId: String? = null,
+    val cover: String = "",
+    val year: String = "",
+    val trackCount: Int = 0,
+    val recordType: String? = null,
+)
+
+@Serializable
+data class ArtistSummary(
+    val id: String = "",
+    val name: String = "",
+    val picture: String = "",
+    val fans: Long = 0,
+    val source: String = "",
+)
+
+@Serializable
+data class ArtistDetail(
+    val id: String = "",
+    val name: String = "",
+    val picture: String = "",
+    val banner: String = "",
+    val fans: Long = 0,
+    val albumCount: Int = 0,
+    val source: String = "",
+    val topTracks: List<Track> = emptyList(),
+    val albums: List<ExploreAlbum> = emptyList(),
+    val relatedArtists: List<ArtistSummary> = emptyList(),
+)
+
+@Serializable
+data class ExploreResponse(
+    val hotAlbums: List<ExploreAlbum> = emptyList(),
+    val hotTracks: List<Track> = emptyList(),
+    val hotArtists: List<ArtistSummary> = emptyList(),
+)
+
+@Serializable
+data class UnifiedSearchResponse(
+    val query: String = "",
+    val tracks: List<Track> = emptyList(),
+    val albums: List<ExploreAlbum> = emptyList(),
+    val artists: List<ArtistSummary> = emptyList(),
+)
+
+@Serializable
+data class BecauseYouListenedShelf(
+    val seedArtist: String = "",
+    val subtitle: String = "",
+    val tracks: List<Track> = emptyList(),
+)
+
+@Serializable
+data class PersonalizedHomeResponse(
+    val mode: String = "",
+    val dailyMixes: List<PlaylistDetail> = emptyList(),
+    val becauseYouListened: BecauseYouListenedShelf? = null,
+    val recommendedTracks: List<Track> = emptyList(),
+    val pickAlbums: List<ExploreAlbum> = emptyList(),
+    val playlists: List<PlaylistSummary> = emptyList(),
+    val savedPlaylists: List<PlaylistSummary> = emptyList(),
+    val authError: Boolean = false,
+)
+
+@Serializable
+data class TasteArtistSeed(
+    val name: String,
+    val weight: Double = 1.0,
+)
+
+@Serializable
+data class TasteTrackSeed(
+    val id: String? = null,
+    val title: String,
+    val artist: String = "",
+    val duration: Long = 0,
+    val weight: Double = 1.0,
+)
+
+@Serializable
+data class RecommendHomeRequest(
+    val artistSeeds: List<TasteArtistSeed> = emptyList(),
+    val trackSeeds: List<TasteTrackSeed> = emptyList(),
+    val recentKeys: List<String> = emptyList(),
+    val likedKeys: List<String> = emptyList(),
+    val cooldownKeys: List<String> = emptyList(),
+    val boostArtists: List<TasteArtistSeed> = emptyList(),
+    val dislikedKeys: List<String> = emptyList(),
+    val dislikedArtists: List<String> = emptyList(),
+    val savedPlaylists: List<String> = emptyList(),
+    val refreshSeed: Long = 0,
+)
+
+@Serializable
+data class SmartRadioRequest(
+    val currentTrack: TasteTrackSeed,
+    val recentTracks: List<TasteTrackSeed> = emptyList(),
+    val likedArtists: List<TasteArtistSeed> = emptyList(),
+    val excludeIds: List<String> = emptyList(),
+    val excludeKeys: List<String> = emptyList(),
+    val limit: Int = 25,
+)
+
+@Serializable
+data class RadioResponse(
+    val tracks: List<Track> = emptyList(),
+)
+
+@Serializable
+data class ResolveResponse(
+    val videoId: String = "",
+    val duration: Long = 0,
+    val thumbnail: String = "",
+    val thumbnailFallback: String = "",
+)
+
+@Serializable
+data class PrepareResponse(
+    val videoId: String = "",
+    val quality: String = "high",
+    val codec: String = "AAC",
+    val bitrateKbps: Int = 128,
+    val cachedHeadBytes: Int = 0,
+)
+
+@Serializable
+data class KaraokeWord(
+    val start: Double = 0.0,
+    val end: Double = 0.0,
+    val text: String = "",
+    val spaceAfter: Boolean = true,
+)
+
+@Serializable
+data class LyricsLine(
+    val time: Double = 0.0,
+    val end: Double? = null,
+    val text: String = "",
+    val words: List<KaraokeWord> = emptyList(),
+)
+
+@Serializable
+data class LyricsResponse(
+    val found: Boolean = false,
+    val synced: Boolean = false,
+    val karaoke: Boolean = false,
+    val instrumental: Boolean = false,
+    val source: String = "",
+    val trackName: String = "",
+    val artistName: String = "",
+    val lines: List<LyricsLine> = emptyList(),
+    val plainLyrics: String = "",
+)
+
+@Serializable
+data class CustomPlaylist(
+    val id: String,
+    val name: String,
+    val tracks: List<Track> = emptyList(),
+    val cover: String = "",
+)
+
+@Serializable
+data class GlassStoreSnapshot(
+    val themeId: String = "black",
+    val quality: String = "high",
+    val likedTracks: List<Track> = emptyList(),
+    val recentTracks: List<Track> = emptyList(),
+    val customPlaylists: List<CustomPlaylist> = emptyList(),
+    val tasteArtists: List<String> = emptyList(),
+    val savedSpotifyPlaylistIds: List<String> = emptyList(),
+)
+
+enum class AppTab(val label: String) {
+    HOME("Home"),
+    EXPLORE("Explore"),
+    LIBRARY("Library"),
+    SEARCH("Search"),
+}
+
+enum class AudioQuality(val apiValue: String, val label: String) {
+    LOW("low", "Low"),
+    MEDIUM("medium", "Std"),
+    HIGH("high", "High"),
+}
+
+enum class RepeatMode { OFF, ALL, ONE }
