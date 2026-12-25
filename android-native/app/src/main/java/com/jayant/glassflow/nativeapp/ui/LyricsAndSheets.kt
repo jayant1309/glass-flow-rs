@@ -179,12 +179,7 @@ fun LyricsPanelCard(
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text(
-                    when {
-                        lyrics?.karaoke == true -> "KARAOKE"
-                        lyrics?.synced == true -> "SYNCED"
-                        lyrics?.instrumental == true -> "INSTRUMENTAL"
-                        else -> "LYRICS"
-                    },
+                    "LYRICS",
                     color = accent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,

@@ -1,5 +1,3 @@
-import { formatLyricsSourceLabel } from "./api.js";
-
 export class LyricsView {
   constructor(scrollEl, badgeEl, resyncBtn, callbacks = {}) {
     this.scrollEl = scrollEl;
@@ -35,17 +33,26 @@ export class LyricsView {
     const markManualScroll = () => {
       if ((this.mode !== "synced" && this.mode !== "karaoke") || !this.isVisible) return;
       this._cancelScrollAnim();
-      this.manualScrollUntil = performance.now() + 3500;
+      this.manualScrollUntil = performance.now() + 4500;
       this.resyncBtn.hidden = false;
     };
 
     this.scrollEl.addEventListener("wheel", markManualScroll, { passive: true });
     this.scrollEl.addEventListener("touchmove", markManualScroll, { passive: true });
+    this.scrollEl.addEventListener("pointerdown", (e) => {
+      // Catch scrollbar dragging without interfering with line clicks
+      if (e.target === this.scrollEl) markManualScroll();
+    });
 
     this.resyncBtn.addEventListener("click", () => {
       this.manualScrollUntil = 0;
       this.resyncBtn.hidden = true;
-      this._scrollToActive(true);
+      this._cancelScrollAnim();
+      if (this.activeIndex >= 0) {
+        this._scrollToActive(true);
+      } else {
+        this.scrollEl.scrollTo({ top: 0, behavior: "smooth" });
+      }
     });
   }
 
@@ -67,11 +74,12 @@ export class LyricsView {
     this.activeIndex = -1;
     this.resyncBtn.hidden = true;
     this.badgeEl.classList.remove("is-karaoke");
-    this.badgeEl.textContent = "Lyrics";
+    this.badgeEl.textContent = "";
+    this.badgeEl.hidden = true;
     this.scrollEl.innerHTML = `
       <div class="lyrics-state">
         Ready for lyrics
-        <div class="lyrics-state-sub">Play any song to view live word-synced karaoke lyrics.</div>
+        <div class="lyrics-state-sub">Play any song to view live lyrics.</div>
       </div>
     `;
   }
@@ -84,7 +92,8 @@ export class LyricsView {
     this.activeIndex = -1;
     this.resyncBtn.hidden = true;
     this.badgeEl.classList.remove("is-karaoke");
-    this.badgeEl.textContent = "Searching Lyrics...";
+    this.badgeEl.textContent = "";
+    this.badgeEl.hidden = true;
     this.scrollEl.innerHTML = `
       <div class="lyrics-state">
         <div class="shimmer-box" style="height:28px;width:72%;margin-bottom:16px"></div>
@@ -103,10 +112,11 @@ export class LyricsView {
     this.manualScrollUntil = 0;
     this.resyncBtn.hidden = true;
     this.badgeEl.classList.remove("is-karaoke");
+    this.badgeEl.textContent = "";
+    this.badgeEl.hidden = true;
 
     if (!data || !data.found) {
       this.mode = "empty";
-      this.badgeEl.textContent = "Lyrics";
       this.scrollEl.innerHTML = `
         <div class="lyrics-state">
           No lyrics found for this track.
@@ -116,11 +126,8 @@ export class LyricsView {
       return;
     }
 
-    const srcLabel = formatLyricsSourceLabel(data.source);
-
     if (data.instrumental) {
       this.mode = "instrumental";
-      this.badgeEl.textContent = srcLabel ? `Instrumental · ${srcLabel}` : "Instrumental";
       this.scrollEl.innerHTML = `
         <div class="lyrics-state">
           <div class="lyric-interlude"><span></span><span></span><span></span></div>
@@ -138,8 +145,6 @@ export class LyricsView {
     if (hasKaraokeWords) {
       this.mode = "karaoke";
       this.lines = data.lines;
-      this.badgeEl.textContent = srcLabel ? `Karaoke · ${srcLabel}` : "Karaoke · Word-Synced";
-      this.badgeEl.classList.add("is-karaoke");
       this._renderTimedLines(true);
       return;
     }
@@ -147,14 +152,12 @@ export class LyricsView {
     if (data.synced && Array.isArray(data.lines) && data.lines.length > 0) {
       this.mode = "synced";
       this.lines = data.lines;
-      this.badgeEl.textContent = srcLabel ? `Synced · ${srcLabel}` : "Synced Lyrics";
       this._renderTimedLines(false);
       return;
     }
 
     if (data.plainLyrics) {
       this.mode = "plain";
-      this.badgeEl.textContent = srcLabel ? `Plain · ${srcLabel}` : "Lyrics (Unsynced)";
       const div = document.createElement("div");
       div.className = "lyrics-plain";
       div.textContent = data.plainLyrics;
@@ -226,9 +229,11 @@ export class LyricsView {
     if ((this.mode !== "synced" && this.mode !== "karaoke") || !this.lines.length) return;
 
     const now = performance.now();
+    let resyncedFromTimer = false;
     if (this.manualScrollUntil > 0 && now >= this.manualScrollUntil) {
       this.manualScrollUntil = 0;
       this.resyncBtn.hidden = true;
+      resyncedFromTimer = true;
     }
 
     // Small lead for crisp human rhythm feel
@@ -252,7 +257,7 @@ export class LyricsView {
     }
 
     const prevActive = this.activeIndex;
-    if (found !== this.activeIndex || forceScroll) {
+    if (found !== this.activeIndex || forceScroll || resyncedFromTimer) {
       this.activeIndex = found;
       this._applyDepthStyles(found);
 
@@ -261,7 +266,7 @@ export class LyricsView {
         this._syncWordGroupRange(prevActive, found, t);
       }
 
-      if (this.isVisible && (forceScroll || now >= this.manualScrollUntil)) {
+      if (this.isVisible && (forceScroll || resyncedFromTimer || now >= this.manualScrollUntil)) {
         this._scrollToActive(true);
       }
     }
@@ -331,9 +336,11 @@ export class LyricsView {
   _scrollToActive(smooth = true) {
     if (this.activeIndex < 0 || !this.lineEls[this.activeIndex]) return;
     const activeEl = this.lineEls[this.activeIndex];
+    const scrollRect = this.scrollEl.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    const elTopInScroll = elRect.top - scrollRect.top + this.scrollEl.scrollTop;
     const maxScroll = Math.max(0, this.scrollEl.scrollHeight - this.scrollEl.clientHeight);
-    const rawTarget =
-      activeEl.offsetTop - this.scrollEl.clientHeight * 0.46 + activeEl.offsetHeight * 0.5;
+    const rawTarget = elTopInScroll - this.scrollEl.clientHeight * 0.44 + elRect.height * 0.5;
     const targetTop = Math.max(0, Math.min(maxScroll, rawTarget));
 
     if (!smooth || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
@@ -386,6 +393,9 @@ export class LyricsView {
         sub.textContent = tr;
         btn.appendChild(sub);
       });
+      if (this.isVisible && performance.now() >= this.manualScrollUntil) {
+        requestAnimationFrame(() => this._scrollToActive(false));
+      }
     } else if (this.mode === "plain") {
       const plainEl = this.scrollEl.querySelector(".lyrics-plain");
       if (!plainEl) return;

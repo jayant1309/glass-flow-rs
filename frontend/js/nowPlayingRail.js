@@ -4,7 +4,7 @@
  * completely untouched!
  */
 
-import { applyThumbWithFallback, formatLyricsSourceLabel } from "./api.js";
+import { applyThumbWithFallback } from "./api.js";
 import { primaryArtistName } from "./discover.js";
 
 function escapeHtml(str) {
@@ -332,11 +332,13 @@ export function initNowPlayingRail(ctx) {
     previewActiveWords = [];
     manualScrollUntil = 0;
     if (ui.lyricsResync) ui.lyricsResync.hidden = true;
-    if (ui.lyricsBadge) ui.lyricsBadge.classList.remove("is-karaoke");
+    if (ui.lyricsBadge) {
+      ui.lyricsBadge.textContent = "Lyrics";
+      ui.lyricsBadge.classList.remove("is-karaoke");
+    }
 
     if (!data || !data.found) {
       lyricsMode = "empty";
-      if (ui.lyricsBadge) ui.lyricsBadge.textContent = "Lyrics";
       const msg = `<div class="np-lyric-state">No lyrics found for this track.</div>`;
       if (ui.lyricsPreview) ui.lyricsPreview.innerHTML = msg;
       if (ui.lyricsFullScroll) {
@@ -345,13 +347,8 @@ export function initNowPlayingRail(ctx) {
       return;
     }
 
-    const srcLabel = formatLyricsSourceLabel(data.source);
-
     if (data.instrumental) {
       lyricsMode = "instrumental";
-      if (ui.lyricsBadge) {
-        ui.lyricsBadge.textContent = srcLabel ? `Instrumental · ${srcLabel}` : "Instrumental";
-      }
       const msg = `<div class="np-lyric-state">Instrumental track</div>`;
       if (ui.lyricsPreview) ui.lyricsPreview.innerHTML = msg;
       if (ui.lyricsFullScroll) ui.lyricsFullScroll.innerHTML = msg;
@@ -366,10 +363,6 @@ export function initNowPlayingRail(ctx) {
     if (hasKaraoke) {
       lyricsMode = "karaoke";
       lyricsLines = data.lines;
-      if (ui.lyricsBadge) {
-        ui.lyricsBadge.textContent = srcLabel ? `Karaoke · ${srcLabel}` : "Karaoke";
-        ui.lyricsBadge.classList.add("is-karaoke");
-      }
       renderFullTimedLines(true);
       renderMiniPreview(-1, 0);
       return;
@@ -378,9 +371,6 @@ export function initNowPlayingRail(ctx) {
     if (data.synced && Array.isArray(data.lines) && data.lines.length > 0) {
       lyricsMode = "synced";
       lyricsLines = data.lines;
-      if (ui.lyricsBadge) {
-        ui.lyricsBadge.textContent = srcLabel ? `Synced · ${srcLabel}` : "Synced Lyrics";
-      }
       renderFullTimedLines(false);
       renderMiniPreview(-1, 0);
       return;
@@ -388,9 +378,6 @@ export function initNowPlayingRail(ctx) {
 
     if (data.plainLyrics) {
       lyricsMode = "plain";
-      if (ui.lyricsBadge) {
-        ui.lyricsBadge.textContent = srcLabel ? `Plain · ${srcLabel}` : "Lyrics";
-      }
       const firstLines = data.plainLyrics
         .split("\n")
         .map((s) => s.trim())
@@ -616,12 +603,15 @@ export function initNowPlayingRail(ctx) {
   function scrollFullToActive(smooth = true) {
     if (!ui.lyricsFullScroll || activeLineIdx < 0 || !fullLineEls[activeLineIdx]) return;
     const activeEl = fullLineEls[activeLineIdx];
+    const scrollRect = ui.lyricsFullScroll.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    const elTopInScroll = elRect.top - scrollRect.top + ui.lyricsFullScroll.scrollTop;
     const maxScroll = Math.max(
       0,
       ui.lyricsFullScroll.scrollHeight - ui.lyricsFullScroll.clientHeight
     );
     const target = clamp(
-      activeEl.offsetTop - ui.lyricsFullScroll.clientHeight * 0.44 + activeEl.offsetHeight * 0.5,
+      elTopInScroll - ui.lyricsFullScroll.clientHeight * 0.44 + elRect.height * 0.5,
       0,
       maxScroll
     );
@@ -655,9 +645,11 @@ export function initNowPlayingRail(ctx) {
   function syncLyricsTime(currentTime, forceScroll = false) {
     if ((lyricsMode !== "synced" && lyricsMode !== "karaoke") || !lyricsLines.length) return;
     const now = performance.now();
+    let resyncedFromTimer = false;
     if (manualScrollUntil > 0 && now >= manualScrollUntil) {
       manualScrollUntil = 0;
       if (ui.lyricsResync) ui.lyricsResync.hidden = true;
+      resyncedFromTimer = true;
     }
 
     const t = currentTime + (lyricsMode === "karaoke" ? 0.08 : 0.18);
@@ -680,7 +672,7 @@ export function initNowPlayingRail(ctx) {
       updateKaraokeWords(previewActiveWords, t);
     }
 
-    if (found !== activeLineIdx || forceScroll) {
+    if (found !== activeLineIdx || forceScroll || resyncedFromTimer) {
       const prev = activeLineIdx;
       activeLineIdx = found;
       applyFullDepthStyles(found);
@@ -693,7 +685,7 @@ export function initNowPlayingRail(ctx) {
           else if (i === prev || i > found) g.forEach((w) => { w.el.style.setProperty("--p", "0%"); w.el.style.setProperty("--lift", "0px"); });
         }
       }
-      if (isOpen && lyricsExpanded && (forceScroll || now >= manualScrollUntil)) {
+      if (isOpen && lyricsExpanded && (forceScroll || resyncedFromTimer || now >= manualScrollUntil)) {
         scrollFullToActive(true);
       }
     } else if (lyricsExpanded && lyricsMode === "karaoke" && found >= 0 && fullWordGroups[found]) {
@@ -867,15 +859,23 @@ export function initNowPlayingRail(ctx) {
   const markManualScroll = () => {
     if ((lyricsMode !== "synced" && lyricsMode !== "karaoke") || !lyricsExpanded) return;
     cancelFullScrollAnim();
-    manualScrollUntil = performance.now() + 3500;
+    manualScrollUntil = performance.now() + 4500;
     if (ui.lyricsResync) ui.lyricsResync.hidden = false;
   };
   ui.lyricsFullScroll?.addEventListener("wheel", markManualScroll, { passive: true });
   ui.lyricsFullScroll?.addEventListener("touchmove", markManualScroll, { passive: true });
+  ui.lyricsFullScroll?.addEventListener("pointerdown", (e) => {
+    if (e.target === ui.lyricsFullScroll) markManualScroll();
+  });
   ui.lyricsResync?.addEventListener("click", () => {
     manualScrollUntil = 0;
     if (ui.lyricsResync) ui.lyricsResync.hidden = true;
-    scrollFullToActive(true);
+    cancelFullScrollAnim();
+    if (activeLineIdx >= 0) {
+      scrollFullToActive(true);
+    } else {
+      ui.lyricsFullScroll?.scrollTo({ top: 0, behavior: "smooth" });
+    }
   });
 
   ui.btnQRefresh?.addEventListener("click", () => ctx.onRefreshQueue?.());
@@ -916,6 +916,9 @@ export function initNowPlayingRail(ctx) {
           sub.textContent = tr;
           btn.appendChild(sub);
         });
+        if (isOpen && lyricsExpanded && performance.now() >= manualScrollUntil) {
+          requestAnimationFrame(() => scrollFullToActive(false));
+        }
       } else if (lyricsMode === "plain") {
         const plainEl = ui.lyricsFullScroll.querySelector(".np-lyrics-plain");
         if (!plainEl) return;

@@ -24,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -807,6 +809,7 @@ private fun BorderlessLyricsStage(
     val scope = rememberCoroutineScope()
     var userScrolledAtMs by remember { mutableLongStateOf(0L) }
     var showJumpPill by remember { mutableStateOf(false) }
+    var resyncNonce by remember { mutableIntStateOf(0) }
     var translateOn by remember { mutableStateOf(false) }
     var translating by remember { mutableStateOf(false) }
     var translatedLines by remember(track?.stableKey, lyrics?.source) { mutableStateOf<List<String>>(emptyList()) }
@@ -838,24 +841,27 @@ private fun BorderlessLyricsStage(
         }
     }
 
-    // Detect manual user scrolling so auto-scroll pauses cleanly for ~3.5s instead of fighting your thumb.
+    // Only pause auto-scroll on real user drags (never on programmatic animateScrollToItem!)
     LaunchedEffect(listState) {
-        var wasDragging = false
-        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (scrolling) {
-                wasDragging = true
-            } else if (wasDragging) {
-                wasDragging = false
-                userScrolledAtMs = System.currentTimeMillis()
-                showJumpPill = true
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> {
+                    showJumpPill = true
+                    userScrolledAtMs = 0L
+                }
+                is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                    userScrolledAtMs = System.currentTimeMillis()
+                }
             }
         }
     }
 
     LaunchedEffect(userScrolledAtMs) {
         if (userScrolledAtMs == 0L) return@LaunchedEffect
-        delay(3500L)
+        delay(4500L)
         showJumpPill = false
+        userScrolledAtMs = 0L
+        resyncNonce += 1
     }
 
     val isIntroGap = lyrics != null && lyrics.synced && lyrics.lines.isNotEmpty() && posSec < (lyrics.lines[0].time - 0.6)
@@ -896,36 +902,13 @@ private fun BorderlessLyricsStage(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        track?.artist ?: "",
-                        color = palette.textSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    val srcName = lyrics?.source
-                        ?.takeIf { it.isNotBlank() && it != "none" }
-                        ?.let { LyricsSource.fromId(it).label }
-                        .orEmpty()
-                    val badge = when {
-                        lyrics?.karaoke == true -> if (srcName.isNotEmpty()) "KARAOKE · ${srcName.uppercase()}" else "KARAOKE"
-                        lyrics?.synced == true -> if (srcName.isNotEmpty()) "SYNCED · ${srcName.uppercase()}" else "SYNCED"
-                        !lyrics?.plainLyrics.isNullOrBlank() -> if (srcName.isNotEmpty()) "PLAIN · ${srcName.uppercase()}" else "PLAIN"
-                        else -> ""
-                    }
-                    if (badge.isNotEmpty()) {
-                        Text(
-                            badge,
-                            color = accent,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
+                Text(
+                    track?.artist ?: "",
+                    color = palette.textSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Spacer(Modifier.width(8.dp))
             Box(
@@ -998,12 +981,14 @@ private fun BorderlessLyricsStage(
             val targetScrollOffset = -(viewportHeightPx * 0.28f).toInt()
             val itemOffset = if (isIntroGap) 1 else 0
 
-            LaunchedEffect(activeIdx, showJumpPill, viewportHeightPx) {
-                if (activeIdx >= 0 && !showJumpPill && lyrics?.synced == true) {
+            LaunchedEffect(activeIdx, resyncNonce, viewportHeightPx) {
+                if (!showJumpPill && lyrics?.synced == true) {
+                    val targetIdx = if (activeIdx >= 0) activeIdx + itemOffset else 0
+                    val offset = if (activeIdx >= 0) targetScrollOffset else 0
                     try {
                         listState.animateScrollToItem(
-                            index = activeIdx + itemOffset,
-                            scrollOffset = targetScrollOffset,
+                            index = targetIdx,
+                            scrollOffset = offset,
                         )
                     } catch (_: Throwable) {
                         // Ignore layout cancellation
@@ -1206,12 +1191,8 @@ private fun BorderlessLyricsStage(
                         .clickable {
                             haptics.tick()
                             showJumpPill = false
-                            scope.launch {
-                                listState.animateScrollToItem(
-                                    index = activeIdx + itemOffset,
-                                    scrollOffset = targetScrollOffset,
-                                )
-                            }
+                            userScrolledAtMs = 0L
+                            resyncNonce += 1
                         }
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
