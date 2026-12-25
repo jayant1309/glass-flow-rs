@@ -1,10 +1,12 @@
 package com.jayant.glassflow.nativeapp.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,6 +75,17 @@ fun CloudSyncSettingsCard(
         unfocusedBorderColor = palette.border,
         cursorColor = accent,
     )
+    val primaryBtnColors = ButtonDefaults.buttonColors(
+        containerColor = accent,
+        contentColor = contrastOn(accent),
+        disabledContainerColor = palette.textPrimary.copy(alpha = 0.14f),
+        disabledContentColor = palette.textSecondary.copy(alpha = 0.8f),
+    )
+    val outlinedBtnColors = ButtonDefaults.outlinedButtonColors(
+        contentColor = palette.textPrimary,
+        disabledContentColor = palette.textSecondary.copy(alpha = 0.65f),
+    )
+    val connectedColor = if (palette.isLight) Color(0xFF059669) else Color(0xFF34D399)
 
     Text("Glass Account & Cloud Sync", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(8.dp))
@@ -87,7 +100,7 @@ fun CloudSyncSettingsCard(
     ) {
         if (status?.signedIn == true) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.CloudDone, null, tint = Color(0xFF34D399), modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.CloudDone, null, tint = connectedColor, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(status.email.ifBlank { "Signed in" }, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -102,7 +115,7 @@ fun CloudSyncSettingsCard(
                 Button(
                     onClick = { haptics.tap(); onSyncNow() },
                     enabled = !syncing,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = contrastOn(accent)),
+                    colors = primaryBtnColors,
                     modifier = Modifier.weight(1f),
                 ) {
                     if (syncing) {
@@ -114,8 +127,13 @@ fun CloudSyncSettingsCard(
                     }
                     Text(if (syncing) "Syncing…" else "Sync Now", fontWeight = FontWeight.SemiBold)
                 }
-                OutlinedButton(onClick = { haptics.tick(); onLogout() }, modifier = Modifier.weight(0.75f)) {
-                    Text("Sign Out", color = palette.textPrimary)
+                OutlinedButton(
+                    onClick = { haptics.tick(); onLogout() },
+                    border = BorderStroke(1.dp, palette.border),
+                    colors = outlinedBtnColors,
+                    modifier = Modifier.weight(0.75f),
+                ) {
+                    Text("Sign Out", fontWeight = FontWeight.SemiBold)
                 }
             }
         } else {
@@ -125,7 +143,7 @@ fun CloudSyncSettingsCard(
             ) {
                 Text(
                     if (status?.configured == true) "Supabase connected" else "Setup Supabase server",
-                    color = if (status?.configured == true) Color(0xFF34D399) else palette.textPrimary,
+                    color = if (status?.configured == true) connectedColor else palette.textPrimary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -157,7 +175,7 @@ fun CloudSyncSettingsCard(
                         keyInput = ""
                     },
                     enabled = urlInput.isNotBlank() && (keyInput.isNotBlank() || status?.hasAnonKey == true),
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = contrastOn(accent)),
+                    colors = primaryBtnColors,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("Save Server Config", fontWeight = FontWeight.SemiBold)
@@ -186,17 +204,21 @@ fun CloudSyncSettingsCard(
                     Button(
                         onClick = { haptics.tap(); onLogin(emailInput.trim(), passwordInput) },
                         enabled = !syncing && emailInput.isNotBlank() && passwordInput.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = contrastOn(accent)),
+                        colors = primaryBtnColors,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Sign In", fontWeight = FontWeight.SemiBold)
+                        Text("Sign In", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { haptics.tap(); onSignup(emailInput.trim(), passwordInput) },
                         enabled = !syncing && emailInput.isNotBlank() && passwordInput.length >= 6,
+                        border = BorderStroke(1.dp, palette.border),
+                        colors = outlinedBtnColors,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Create Account", color = palette.textPrimary)
+                        Text("Create Account", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
             }

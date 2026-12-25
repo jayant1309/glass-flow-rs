@@ -145,6 +145,9 @@ fun EqualizerBottomSheet(
                                 thumbColor = if (eqEnabled) accent else palette.textSecondary,
                                 activeTrackColor = accent,
                                 inactiveTrackColor = palette.border,
+                                disabledThumbColor = palette.textSecondary.copy(alpha = 0.3f),
+                                disabledActiveTrackColor = palette.border,
+                                disabledInactiveTrackColor = palette.border.copy(alpha = 0.5f),
                             ),
                             modifier = Modifier.weight(1f).height(32.dp),
                         )
