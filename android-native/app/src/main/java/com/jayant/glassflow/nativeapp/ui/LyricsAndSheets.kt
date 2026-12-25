@@ -33,11 +33,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -61,11 +64,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.jayant.glassflow.nativeapp.AudioQuality
+import com.jayant.glassflow.nativeapp.BuildConfig
 import com.jayant.glassflow.nativeapp.CustomPlaylist
 import com.jayant.glassflow.nativeapp.PlaybackUiState
 import com.jayant.glassflow.nativeapp.PlaylistDetail
 import com.jayant.glassflow.nativeapp.RepeatMode
 import com.jayant.glassflow.nativeapp.Track
+import com.jayant.glassflow.nativeapp.UpdateInfo
 import com.jayant.glassflow.nativeapp.theme.GlassPalette
 import com.jayant.glassflow.nativeapp.theme.GlassThemes
 import com.jayant.glassflow.nativeapp.theme.contrastOn
@@ -441,12 +446,6 @@ fun AddToPlaylistSheet(
         }
     }
 }
-
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
-import com.jayant.glassflow.nativeapp.BuildConfig
-import com.jayant.glassflow.nativeapp.UpdateInfo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
