@@ -1,6 +1,9 @@
 package com.jayant.glassflow.nativeapp.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -8,6 +11,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -283,22 +288,30 @@ fun NowPlayingStage(
 
                         Spacer(Modifier.weight(1f))
 
-                        // 2-line live synced lyric peek (tap to open full-screen borderless lyrics)
-                        val peekLine = if (lyrics != null && lyrics.synced && activeLyricIdx in lyrics.lines.indices) {
-                            lyrics.lines[activeLyricIdx]
-                        } else if (lyrics != null && lyrics.synced && lyrics.lines.isNotEmpty() && activeLyricIdx < 0) {
-                            lyrics.lines.first()
-                        } else null
-                        val nextPeekLine = if (lyrics != null && lyrics.synced && activeLyricIdx >= 0 && activeLyricIdx + 1 in lyrics.lines.indices) {
-                            lyrics.lines[activeLyricIdx + 1]
-                        } else null
+                        // 2-line live synced lyric peek — bigger, soft edge-masked glide (tap for full-screen lyrics)
+                        val peekIdx = if (lyrics != null && lyrics.synced && lyrics.lines.isNotEmpty()) {
+                            if (activeLyricIdx in lyrics.lines.indices) activeLyricIdx else 0
+                        } else -1
 
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
+                                .height(88.dp)
                                 .padding(horizontal = 24.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to Color.Transparent,
+                                            0.14f to Color.Black,
+                                            0.84f to Color.Black,
+                                            1f to Color.Transparent,
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                                .clip(RoundedCornerShape(16.dp))
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
@@ -306,43 +319,65 @@ fun NowPlayingStage(
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (peekLine != null) {
+                            if (peekIdx >= 0 && lyrics != null) {
+                                val enterEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                                val exitEase = CubicBezierEasing(0.4f, 0f, 0.8f, 1f)
                                 AnimatedContent(
-                                    targetState = peekLine.time to (peekLine.text to (nextPeekLine?.text ?: "")),
+                                    targetState = peekIdx,
                                     transitionSpec = {
-                                        (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 2 }) togetherWith
-                                            (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 2 })
+                                        (
+                                            fadeIn(tween(420, easing = FastOutSlowInEasing)) +
+                                                slideInVertically(tween(480, easing = enterEase)) { (it * 0.44f).toInt() } +
+                                                scaleIn(tween(460, easing = enterEase), initialScale = 0.96f)
+                                            ) togetherWith (
+                                            fadeOut(tween(300, easing = FastOutSlowInEasing)) +
+                                                slideOutVertically(tween(360, easing = exitEase)) { -(it * 0.38f).toInt() } +
+                                                scaleOut(tween(320, easing = exitEase), targetScale = 0.96f)
+                                            ) using SizeTransform(clip = false)
                                     },
+                                    contentAlignment = Alignment.Center,
                                     label = "lyricPeek",
-                                ) { (_, linesPair) ->
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        Text(
-                                            text = if (lyrics?.karaoke == true && peekLine.words.isNotEmpty()) {
-                                                karaokeSpan(peekLine, posSec, palette.textPrimary)
-                                            } else {
-                                                buildAnnotatedString {
-                                                    withStyle(SpanStyle(color = palette.textPrimary)) { append(linesPair.first) }
-                                                }
-                                            },
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        if (linesPair.second.isNotBlank()) {
+                                ) { slotIdx ->
+                                    val slotLine = lyrics.lines.getOrNull(slotIdx)
+                                    val slotNext = lyrics.lines.getOrNull(slotIdx + 1)
+                                    if (slotLine != null) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
                                             Text(
-                                                text = linesPair.second,
-                                                color = palette.textPrimary.copy(alpha = 0.42f),
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                text = if (lyrics.karaoke && slotLine.words.isNotEmpty() && slotIdx == peekIdx) {
+                                                    karaokeSpan(slotLine, posSec, palette.textPrimary)
+                                                } else {
+                                                    buildAnnotatedString {
+                                                        withStyle(SpanStyle(color = palette.textPrimary)) {
+                                                            append(slotLine.text)
+                                                        }
+                                                    }
+                                                },
+                                                fontSize = 18.5.sp,
+                                                lineHeight = 25.sp,
+                                                letterSpacing = (-0.2).sp,
+                                                fontWeight = FontWeight.Bold,
                                                 textAlign = TextAlign.Center,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                            if (slotNext != null && slotNext.text.isNotBlank()) {
+                                                Text(
+                                                    text = slotNext.text,
+                                                    color = palette.textPrimary.copy(alpha = 0.44f),
+                                                    fontSize = 15.sp,
+                                                    lineHeight = 21.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -350,7 +385,7 @@ fun NowPlayingStage(
                                 Text(
                                     "Loading lyrics…",
                                     color = palette.textSecondary.copy(alpha = 0.6f),
-                                    fontSize = 12.5.sp,
+                                    fontSize = 14.sp,
                                 )
                             }
                         }

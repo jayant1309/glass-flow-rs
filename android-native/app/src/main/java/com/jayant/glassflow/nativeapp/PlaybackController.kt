@@ -59,6 +59,8 @@ class PlaybackController(
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     init {
+        MediaSessionTransport.onNext = { skipNext(autoAdvance = false) }
+        MediaSessionTransport.onPrev = { skipPrevious() }
         connectService()
     }
 
