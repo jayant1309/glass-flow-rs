@@ -3860,9 +3860,10 @@ function renderDevicesList() {
     const subEl = document.createElement("div");
     subEl.className = "device-row-sub";
     const pinHint = peer.pairingRequired && !peer.paired ? " · PIN" : "";
+    const cloudHint = peer.viaCloud ? " · Cloud" : "";
     subEl.textContent = (peer.isPlaying && peer.nowPlayingTitle
       ? `Playing · ${peer.nowPlayingTitle}`
-      : `Ready · ${peer.ip}`) + pinHint;
+      : peer.viaCloud ? "Ready · Over Internet" : `Ready · ${peer.ip}`) + (peer.isPlaying ? cloudHint : "") + pinHint;
     meta.appendChild(nameEl);
     meta.appendChild(subEl);
 

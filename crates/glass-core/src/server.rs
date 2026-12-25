@@ -185,6 +185,10 @@ pub async fn spawn_server_with_window_ctl(
             .connect
             .clone()
             .start_discovery(state.http.clone(), addr.port());
+        state
+            .connect
+            .clone()
+            .start_cloud_relay(state.cloud.clone(), state.http.clone());
     }
     let router = build_router(state);
 
@@ -1633,7 +1637,22 @@ async fn api_connect_remote_state(
     if !is_loopback_addr(peer_addr) {
         return deny_non_loopback("Remote state proxy");
     }
-    match state.connect.fetch_remote_state(&state.http, &peer_id).await {
+    let has_lan = state.connect.has_lan_peer(&peer_id).await;
+    let has_cloud = state.connect.has_cloud_peer(&peer_id).await;
+    let result = if has_lan {
+        match state.connect.fetch_remote_state(&state.http, &peer_id).await {
+            Ok(snap) => Ok(snap),
+            Err(lan_err) if has_cloud && !lan_err.starts_with("PAIRING_REQUIRED:") => {
+                state.cloud.fetch_connect_device_state(&state.http, &peer_id).await
+            }
+            Err(lan_err) => Err(lan_err),
+        }
+    } else if has_cloud {
+        state.cloud.fetch_connect_device_state(&state.http, &peer_id).await
+    } else {
+        state.connect.fetch_remote_state(&state.http, &peer_id).await
+    };
+    match result {
         Ok(snap) => Json(snap).into_response(),
         Err(msg) => {
             let status = if msg.starts_with("PAIRING_REQUIRED:") {
@@ -1653,6 +1672,36 @@ async fn api_connect_remote_state(
     }
 }
 
+async fn send_command_lan_or_cloud(
+    state: &AppState,
+    peer_id: &str,
+    cmd: &RemoteCommand,
+) -> Result<(), String> {
+    let has_lan = state.connect.has_lan_peer(peer_id).await;
+    let has_cloud = state.connect.has_cloud_peer(peer_id).await;
+    if has_lan {
+        match state.connect.send_remote_command(&state.http, peer_id, cmd).await {
+            Ok(()) => Ok(()),
+            Err(lan_err) if has_cloud && !lan_err.starts_with("PAIRING_REQUIRED:") => {
+                let self_id = state.connect.get_self_info().await.device_id;
+                state
+                    .cloud
+                    .send_connect_command(&state.http, peer_id, &self_id, cmd)
+                    .await
+            }
+            Err(lan_err) => Err(lan_err),
+        }
+    } else if has_cloud {
+        let self_id = state.connect.get_self_info().await.device_id;
+        state
+            .cloud
+            .send_connect_command(&state.http, peer_id, &self_id, cmd)
+            .await
+    } else {
+        state.connect.send_remote_command(&state.http, peer_id, cmd).await
+    }
+}
+
 async fn api_connect_remote_command(
     State(state): State<Arc<AppState>>,
     OptionalConnectInfo(peer_addr): OptionalConnectInfo,
@@ -1662,11 +1711,7 @@ async fn api_connect_remote_command(
     if !is_loopback_addr(peer_addr) {
         return deny_non_loopback("Remote command proxy");
     }
-    match state
-        .connect
-        .send_remote_command(&state.http, &peer_id, &cmd)
-        .await
-    {
+    match send_command_lan_or_cloud(&state, &peer_id, &cmd).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(msg) => {
             let status = if msg.starts_with("PAIRING_REQUIRED:") {
@@ -1694,11 +1739,13 @@ async fn api_connect_transfer(
     if !is_loopback_addr(peer_addr) {
         return deny_non_loopback("Transfer");
     }
-    match state
-        .connect
-        .transfer_to_peer(&state.http, &req.target_peer_id)
-        .await
-    {
+    let snap = state.connect.get_interpolated_state().await;
+    let cmd = RemoteCommand {
+        action: "transferIn".to_string(),
+        snapshot: Some(snap),
+        ..Default::default()
+    };
+    match send_command_lan_or_cloud(&state, &req.target_peer_id, &cmd).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(msg) => {
             let status = if msg.starts_with("PAIRING_REQUIRED:") {
@@ -1787,6 +1834,7 @@ async fn api_cloud_logout(
         return deny_non_loopback("Cloud sync");
     }
     let status = state.cloud.logout().await;
+    state.connect.clear_cloud_peers().await;
     Json(json!({ "ok": true, "status": status })).into_response()
 }
 
@@ -1800,7 +1848,14 @@ async fn api_cloud_sync(
     }
     match state.cloud.sync(&state.http, req.local_state).await {
         Ok(res) => Json(res).into_response(),
-        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+        Err(msg) => {
+            let code = if msg == "Not signed in" {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            (code, Json(json!({ "detail": msg }))).into_response()
+        }
     }
 }
 

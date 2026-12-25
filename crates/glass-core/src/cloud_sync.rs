@@ -1,3 +1,4 @@
+use crate::types::{DeviceInfo, PeerDevice, PlaybackSnapshot, RemoteCommand};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -234,6 +235,14 @@ impl CloudSyncService {
         }
     }
 
+    pub async fn is_signed_in(&self) -> bool {
+        let st = self.inner.read().await;
+        !st.supabase_url.trim().is_empty()
+            && !st.anon_key.trim().is_empty()
+            && !st.access_token.is_empty()
+            && !st.user_id.is_empty()
+    }
+
     pub async fn update_config(&self, req: CloudConfigRequest) -> Result<CloudStatus, String> {
         let url = req.supabase_url.trim().trim_end_matches('/').to_string();
         if !url.is_empty() && !url.starts_with("https://") && !url.starts_with("http://") {
@@ -428,6 +437,226 @@ impl CloudSyncService {
         })
     }
 
+    /// Upsert this device's live presence & playback snapshot for WAN Glass Connect.
+    pub async fn upsert_connect_device(
+        &self,
+        http: &Client,
+        info: &DeviceInfo,
+        snap: &PlaybackSnapshot,
+    ) -> Result<(), String> {
+        let (base_url, anon_key, access_token, user_id) = self.ensure_valid_session(http).await?;
+        let now = now_unix_ms().max(0);
+        let url = format!("{base_url}/rest/v1/connect_devices?on_conflict=user_id,device_id");
+        let payload = json!({
+            "user_id": user_id,
+            "device_id": info.device_id,
+            "name": info.name,
+            "device_type": info.device_type,
+            "is_playing": snap.is_playing,
+            "now_playing_title": info.now_playing_title,
+            "now_playing_artist": info.now_playing_artist,
+            "state": serde_json::to_value(snap).unwrap_or_else(|_| json!({})),
+            "updated_at_ms": now,
+        });
+        let resp = http
+            .post(&url)
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .header("Content-Type", "application/json")
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
+            .json(&payload)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("Cloud device upsert failed: {e}"))?;
+        if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            let txt = resp.text().await.unwrap_or_default();
+            return Err(format_table_error("connect_devices", code, &txt));
+        }
+        Ok(())
+    }
+
+    /// List other online devices under the same Supabase account within `max_age_ms`.
+    pub async fn list_connect_devices(
+        &self,
+        http: &Client,
+        self_device_id: &str,
+        max_age_ms: i64,
+    ) -> Result<Vec<PeerDevice>, String> {
+        let (base_url, anon_key, access_token, user_id) = self.ensure_valid_session(http).await?;
+        let cutoff = (now_unix_ms() - max_age_ms).max(0);
+        let url = format!(
+            "{base_url}/rest/v1/connect_devices?user_id=eq.{user_id}&updated_at_ms=gte.{cutoff}&select=device_id,name,device_type,is_playing,now_playing_title,now_playing_artist,updated_at_ms"
+        );
+        let resp = http
+            .get(&url)
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("Cloud device list failed: {e}"))?;
+        if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            let txt = resp.text().await.unwrap_or_default();
+            return Err(format_table_error("connect_devices", code, &txt));
+        }
+        let rows: Vec<Value> = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid cloud devices payload: {e}"))?;
+        Ok(rows
+            .iter()
+            .filter_map(|row| row_to_cloud_peer(row, self_device_id))
+            .collect())
+    }
+
+    /// Read full PlaybackSnapshot for one remote device under the same Supabase account.
+    pub async fn fetch_connect_device_state(
+        &self,
+        http: &Client,
+        device_id: &str,
+    ) -> Result<PlaybackSnapshot, String> {
+        let (base_url, anon_key, access_token, user_id) = self.ensure_valid_session(http).await?;
+        let encoded_id = urlencoding_component(device_id);
+        let url = format!(
+            "{base_url}/rest/v1/connect_devices?user_id=eq.{user_id}&device_id=eq.{encoded_id}&select=state,updated_at_ms&limit=1"
+        );
+        let resp = http
+            .get(&url)
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("Cloud state fetch failed: {e}"))?;
+        if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            let txt = resp.text().await.unwrap_or_default();
+            return Err(format_table_error("connect_devices", code, &txt));
+        }
+        let rows: Vec<Value> = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid cloud state payload: {e}"))?;
+        let Some(row) = rows.first() else {
+            return Err("Device is no longer online in Cloud Connect".to_string());
+        };
+        let mut snap: PlaybackSnapshot = row
+            .get("state")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        if let Some(ts) = row.get("updated_at_ms").and_then(Value::as_i64) {
+            snap.updated_at_ms = snap.updated_at_ms.max(ts.max(0) as u64);
+        }
+        Ok(snap)
+    }
+
+    /// Queue a RemoteCommand for another signed-in device over the internet.
+    pub async fn send_connect_command(
+        &self,
+        http: &Client,
+        target_device_id: &str,
+        sender_device_id: &str,
+        cmd: &RemoteCommand,
+    ) -> Result<(), String> {
+        let (base_url, anon_key, access_token, user_id) = self.ensure_valid_session(http).await?;
+        let url = format!("{base_url}/rest/v1/connect_commands");
+        let payload = json!({
+            "user_id": user_id,
+            "target_device_id": target_device_id,
+            "sender_device_id": sender_device_id,
+            "command": serde_json::to_value(cmd).unwrap_or_else(|_| json!({})),
+            "created_at_ms": now_unix_ms().max(0),
+        });
+        let resp = http
+            .post(&url)
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .header("Content-Type", "application/json")
+            .header("Prefer", "return=minimal")
+            .json(&payload)
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("Cloud command send failed: {e}"))?;
+        if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            let txt = resp.text().await.unwrap_or_default();
+            return Err(format_table_error("connect_commands", code, &txt));
+        }
+        Ok(())
+    }
+
+    /// Poll and immediately delete pending RemoteCommands addressed to this device.
+    pub async fn poll_connect_commands(
+        &self,
+        http: &Client,
+        self_device_id: &str,
+        max_age_ms: i64,
+    ) -> Result<Vec<RemoteCommand>, String> {
+        let (base_url, anon_key, access_token, user_id) = self.ensure_valid_session(http).await?;
+        let encoded_id = urlencoding_component(self_device_id);
+        let url = format!(
+            "{base_url}/rest/v1/connect_commands?user_id=eq.{user_id}&target_device_id=eq.{encoded_id}&select=id,command,created_at_ms&order=id.asc&limit=20"
+        );
+        let resp = http
+            .get(&url)
+            .header("apikey", &anon_key)
+            .header("Authorization", format!("Bearer {access_token}"))
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+            .map_err(|e| format!("Cloud command poll failed: {e}"))?;
+        if !resp.status().is_success() {
+            let code = resp.status().as_u16();
+            let txt = resp.text().await.unwrap_or_default();
+            return Err(format_table_error("connect_commands", code, &txt));
+        }
+        let rows: Vec<Value> = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid cloud commands payload: {e}"))?;
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let cutoff = now_unix_ms() - max_age_ms;
+        let mut ids = Vec::with_capacity(rows.len());
+        let mut cmds = Vec::new();
+        for row in &rows {
+            if let Some(id) = row.get("id").and_then(Value::as_i64) {
+                ids.push(id.to_string());
+            }
+            let created_ms = row.get("created_at_ms").and_then(Value::as_i64).unwrap_or(0);
+            if created_ms > 0 && created_ms < cutoff {
+                continue;
+            }
+            if let Some(cmd_val) = row.get("command") {
+                if let Ok(cmd) = serde_json::from_value::<RemoteCommand>(cmd_val.clone()) {
+                    cmds.push(cmd);
+                }
+            }
+        }
+
+        if !ids.is_empty() {
+            let id_list = ids.join(",");
+            let del_url = format!(
+                "{base_url}/rest/v1/connect_commands?user_id=eq.{user_id}&id=in.({id_list})"
+            );
+            let _ = http
+                .delete(&del_url)
+                .header("apikey", &anon_key)
+                .header("Authorization", format!("Bearer {access_token}"))
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await;
+        }
+        Ok(cmds)
+    }
+
     async fn require_config(&self) -> Result<(String, String), String> {
         let st = self.inner.read().await;
         let url = st.supabase_url.trim().trim_end_matches('/').to_string();
@@ -523,6 +752,74 @@ fn extract_supabase_error(body: &Value, status_code: u16) -> String {
         .and_then(Value::as_str)
         .map(|s| s.to_string())
         .unwrap_or_else(|| format!("Auth failed (HTTP {status_code})"))
+}
+
+pub fn is_missing_table_error(msg: &str) -> bool {
+    msg.starts_with("MISSING_TABLE:")
+}
+
+fn format_table_error(table: &str, code: u16, body: &str) -> String {
+    if code == 404 || body.contains("PGRST205") || body.contains("42P01") {
+        return format!("MISSING_TABLE:Run updated supabase/schema.sql to create public.{table}");
+    }
+    format!(
+        "Supabase {table} HTTP {code}: {}",
+        body.chars().take(180).collect::<String>()
+    )
+}
+
+fn urlencoding_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn row_to_cloud_peer(row: &Value, self_device_id: &str) -> Option<PeerDevice> {
+    let device_id = row.get("device_id").and_then(Value::as_str)?.trim();
+    if device_id.is_empty() || device_id == self_device_id {
+        return None;
+    }
+    Some(PeerDevice {
+        device_id: device_id.to_string(),
+        name: row
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("Glass Device")
+            .to_string(),
+        device_type: row
+            .get("device_type")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_string(),
+        ip: "cloud".to_string(),
+        port: 0,
+        is_playing: row.get("is_playing").and_then(Value::as_bool).unwrap_or(false),
+        now_playing_title: row
+            .get("now_playing_title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        now_playing_artist: row
+            .get("now_playing_artist")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        manual: false,
+        last_seen_ms: row
+            .get("updated_at_ms")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            .max(0) as u64,
+        pairing_required: false,
+        paired: true,
+        via_cloud: true,
+    })
 }
 
 fn track_stable_key(v: &Value) -> String {
@@ -671,5 +968,29 @@ mod tests {
         assert_eq!(merged.taste_artists.len(), 2);
         let p1_tracks = merged.custom_playlists[0]["tracks"].as_array().unwrap();
         assert_eq!(p1_tracks.len(), 2);
+    }
+
+    #[test]
+    fn converts_cloud_device_row_and_skips_self() {
+        let self_row = json!({
+            "device_id": "gf-self",
+            "name": "My Mac",
+            "device_type": "macos",
+            "is_playing": true,
+            "now_playing_title": "Song",
+            "now_playing_artist": "Artist",
+            "updated_at_ms": 123456
+        });
+        assert!(row_to_cloud_peer(&self_row, "gf-self").is_none());
+
+        let peer = row_to_cloud_peer(&self_row, "gf-other").expect("peer");
+        assert_eq!(peer.device_id, "gf-self");
+        assert_eq!(peer.ip, "cloud");
+        assert!(peer.via_cloud);
+        assert!(peer.paired);
+        assert!(!peer.pairing_required);
+        assert!(is_missing_table_error(&format_table_error("connect_devices", 404, "not found")));
+        assert!(is_missing_table_error(&format_table_error("connect_devices", 400, "PGRST205")));
+        assert!(!is_missing_table_error(&format_table_error("connect_devices", 401, "jwt expired")));
     }
 }

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::{TcpStream, UdpSocket};
-use tokio::sync::{broadcast, RwLock, Semaphore};
+use tokio::sync::{broadcast, Notify, RwLock, Semaphore};
 
 pub const DISCOVERY_PORT: u16 = 17421;
 pub const PREFERRED_HTTP_PORT: u16 = 17420;
@@ -379,6 +379,7 @@ pub fn parse_beacon_packet(bytes: &[u8], src_ip: IpAddr, self_id: &str) -> Optio
         last_seen_ms: now_unix_ms(),
         pairing_required,
         paired: false,
+        via_cloud: false,
     })
 }
 
@@ -406,6 +407,8 @@ pub struct ConnectService {
     local_state: RwLock<PlaybackSnapshot>,
     last_state_instant: RwLock<Option<Instant>>,
     peers: RwLock<HashMap<String, (Instant, PeerDevice)>>,
+    cloud_peers: RwLock<HashMap<String, (Instant, PeerDevice)>>,
+    cloud_push_notify: Arc<Notify>,
     event_tx: broadcast::Sender<ConnectEvent>,
     next_cmd_seq: AtomicU64,
     command_log: RwLock<VecDeque<SequencedCommand>>,
@@ -453,6 +456,8 @@ impl ConnectService {
             local_state: RwLock::new(PlaybackSnapshot::default()),
             last_state_instant: RwLock::new(None),
             peers: RwLock::new(HashMap::new()),
+            cloud_peers: RwLock::new(HashMap::new()),
+            cloud_push_notify: Arc::new(Notify::new()),
             event_tx,
             next_cmd_seq: AtomicU64::new(1),
             command_log: RwLock::new(VecDeque::with_capacity(MAX_COMMAND_LOG)),
@@ -648,6 +653,7 @@ impl ConnectService {
             last_seen_ms: now_unix_ms(),
             pairing_required: info.pairing_required,
             paired: has_pin,
+            via_cloud: false,
         };
         guard.insert(peer.device_id.clone(), (Instant::now(), peer.clone()));
         Ok(peer)
@@ -791,7 +797,10 @@ impl ConnectService {
                 info.device_type = trimmed;
             }
         }
-        info.clone()
+        let out = info.clone();
+        drop(info);
+        self.cloud_push_notify.notify_one();
+        out
     }
 
     pub async fn update_local_state(&self, http: &Client, mut snap: PlaybackSnapshot) {
@@ -818,6 +827,7 @@ impl ConnectService {
             *self.last_state_instant.write().await = Some(Instant::now());
         }
         let _ = self.event_tx.send(ConnectEvent::State(snap.clone()));
+        self.cloud_push_notify.notify_one();
 
         // Mirror live playback state to Android's native MediaSessionCompat / Now Playing notification
         #[cfg(target_os = "android")]
@@ -886,22 +896,68 @@ impl ConnectService {
         (latest, items)
     }
 
+    pub async fn replace_cloud_peers(&self, list: Vec<PeerDevice>) -> usize {
+        let now = Instant::now();
+        let mut guard = self.cloud_peers.write().await;
+        guard.clear();
+        for mut peer in list {
+            peer.via_cloud = true;
+            peer.paired = true;
+            peer.pairing_required = false;
+            guard.insert(peer.device_id.clone(), (now, peer));
+        }
+        guard.len()
+    }
+
+    pub async fn clear_cloud_peers(&self) {
+        self.cloud_peers.write().await.clear();
+    }
+
+    pub async fn has_cloud_peer(&self, peer_id: &str) -> bool {
+        let mut guard = self.cloud_peers.write().await;
+        guard.retain(|_, (ts, _)| ts.elapsed() < PEER_TTL);
+        guard.contains_key(peer_id)
+    }
+
+    pub async fn has_lan_peer(&self, peer_id: &str) -> bool {
+        let mut guard = self.peers.write().await;
+        guard.retain(|_, (ts, p)| p.manual || ts.elapsed() < PEER_TTL);
+        guard.contains_key(peer_id)
+    }
+
+    pub fn notify_cloud_push(&self) {
+        self.cloud_push_notify.notify_one();
+    }
+
     pub async fn list_peers(&self) -> (DeviceInfo, Vec<PeerDevice>) {
         let self_info = self.get_self_info().await;
         let pins = self.peer_pins.read().await;
-        let mut guard = self.peers.write().await;
-        guard.retain(|_, (ts, p)| p.manual || ts.elapsed() < PEER_TTL);
-        let mut list: Vec<PeerDevice> = guard
-            .values()
-            .map(|(_, p)| {
+        let mut list: Vec<PeerDevice> = Vec::new();
+        let mut lan_ids = std::collections::HashSet::new();
+        {
+            let mut guard = self.peers.write().await;
+            guard.retain(|_, (ts, p)| p.manual || ts.elapsed() < PEER_TTL);
+            for (_, p) in guard.values() {
                 let mut copy = p.clone();
                 copy.paired = pins.contains_key(&copy.device_id);
-                copy
-            })
-            .collect();
+                copy.via_cloud = false;
+                lan_ids.insert(copy.device_id.clone());
+                list.push(copy);
+            }
+        }
+        {
+            let mut cguard = self.cloud_peers.write().await;
+            cguard.retain(|_, (ts, _)| ts.elapsed() < PEER_TTL);
+            for (_, p) in cguard.values() {
+                if !lan_ids.contains(&p.device_id) {
+                    list.push(p.clone());
+                }
+            }
+        }
         list.sort_by(|a, b| {
             b.is_playing
                 .cmp(&a.is_playing)
+                .then_with(|| a.via_cloud.cmp(&b.via_cloud))
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         (self_info, list)
@@ -998,6 +1054,7 @@ impl ConnectService {
             last_seen_ms: now_unix_ms(),
             pairing_required: info.pairing_required,
             paired: has_pin,
+            via_cloud: false,
         };
 
         self.peers
@@ -1119,6 +1176,126 @@ impl ConnectService {
         // with handleIncomingCommand() and disconnect the remote session.
         self.send_remote_command(http, target_peer_id, &cmd).await?;
         Ok(())
+    }
+
+    pub fn start_cloud_relay(
+        self: Arc<Self>,
+        cloud: Arc<crate::cloud_sync::CloudSyncService>,
+        http: Client,
+    ) {
+        tokio::spawn(async move {
+            let mut last_publish: Option<Instant> = None;
+            let mut last_peers: Option<Instant> = None;
+            let mut dirty = true;
+            let mut has_other_online = false;
+
+            loop {
+                if !cloud.is_signed_in().await {
+                    self.clear_cloud_peers().await;
+                    last_publish = None;
+                    last_peers = None;
+                    has_other_online = false;
+                    dirty = true;
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(4)) => {}
+                        _ = self.cloud_push_notify.notified() => {
+                            dirty = true;
+                        }
+                    }
+                    continue;
+                }
+
+                let info = self.get_self_info().await;
+                let snap = self.get_interpolated_state().await;
+                let active = snap.is_playing || has_other_online;
+                let publish_interval = if active {
+                    Duration::from_secs(12)
+                } else {
+                    Duration::from_secs(25)
+                };
+                let peers_interval = if active {
+                    Duration::from_secs(5)
+                } else {
+                    Duration::from_secs(15)
+                };
+                let poll_interval = if active {
+                    Duration::from_millis(2500)
+                } else {
+                    Duration::from_secs(7)
+                };
+
+                let mut missing_table = false;
+
+                // 1. Publish device presence & PlaybackSnapshot
+                let due_publish = last_publish.is_none_or(|t| t.elapsed() >= publish_interval)
+                    || (dirty && last_publish.is_none_or(|t| t.elapsed() >= Duration::from_millis(1200)));
+                if due_publish {
+                    match cloud.upsert_connect_device(&http, &info, &snap).await {
+                        Ok(()) => {
+                            last_publish = Some(Instant::now());
+                            dirty = false;
+                        }
+                        Err(err) => {
+                            if crate::cloud_sync::is_missing_table_error(&err) {
+                                missing_table = true;
+                            }
+                            last_publish = Some(Instant::now());
+                        }
+                    }
+                }
+
+                // 2. Refresh online peers under the same Supabase account
+                if !missing_table && last_peers.is_none_or(|t| t.elapsed() >= peers_interval) {
+                    match cloud
+                        .list_connect_devices(&http, &info.device_id, PEER_TTL.as_millis() as i64)
+                        .await
+                    {
+                        Ok(peers) => {
+                            has_other_online = !peers.is_empty();
+                            self.replace_cloud_peers(peers).await;
+                            last_peers = Some(Instant::now());
+                        }
+                        Err(err) => {
+                            if crate::cloud_sync::is_missing_table_error(&err) {
+                                missing_table = true;
+                            }
+                            last_peers = Some(Instant::now());
+                        }
+                    }
+                }
+
+                // 3. Poll and execute queued WAN remote commands addressed to this device
+                if !missing_table {
+                    match cloud
+                        .poll_connect_commands(&http, &info.device_id, 60_000)
+                        .await
+                    {
+                        Ok(cmds) => {
+                            for cmd in cmds {
+                                self.emit_local_command(cmd).await;
+                            }
+                        }
+                        Err(err) => {
+                            if crate::cloud_sync::is_missing_table_error(&err) {
+                                missing_table = true;
+                            }
+                        }
+                    }
+                }
+
+                if missing_table {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    continue;
+                }
+
+                tokio::select! {
+                    _ = tokio::time::sleep(poll_interval) => {}
+                    _ = self.cloud_push_notify.notified() => {
+                        dirty = true;
+                    }
+                }
+            }
+        });
     }
 
     pub fn start_discovery(self: Arc<Self>, http: Client, http_port: u16) {
@@ -1493,5 +1670,81 @@ mod tests {
         assert_eq!(svc2.pin_for_peer("gf-peer-x").await.as_deref(), Some("4321"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn list_peers_prefers_lan_over_cloud_and_keeps_cloud_only() {
+        let svc = ConnectService::with_state_path(None);
+        let both_id = "gf-both".to_string();
+        let cloud_only_id = "gf-remote".to_string();
+
+        svc.peers.write().await.insert(
+            both_id.clone(),
+            (
+                Instant::now(),
+                PeerDevice {
+                    device_id: both_id.clone(),
+                    name: "Mac LAN".to_string(),
+                    device_type: "macos".to_string(),
+                    ip: "192.168.1.50".to_string(),
+                    port: 17420,
+                    is_playing: false,
+                    now_playing_title: String::new(),
+                    now_playing_artist: String::new(),
+                    manual: false,
+                    last_seen_ms: now_unix_ms(),
+                    pairing_required: false,
+                    paired: false,
+                    via_cloud: false,
+                },
+            ),
+        );
+        svc.replace_cloud_peers(vec![
+            PeerDevice {
+                device_id: both_id.clone(),
+                name: "Mac Cloud".to_string(),
+                device_type: "macos".to_string(),
+                ip: "cloud".to_string(),
+                port: 0,
+                is_playing: false,
+                now_playing_title: String::new(),
+                now_playing_artist: String::new(),
+                manual: false,
+                last_seen_ms: now_unix_ms(),
+                pairing_required: false,
+                paired: true,
+                via_cloud: true,
+            },
+            PeerDevice {
+                device_id: cloud_only_id.clone(),
+                name: "Phone Away".to_string(),
+                device_type: "android".to_string(),
+                ip: "cloud".to_string(),
+                port: 0,
+                is_playing: true,
+                now_playing_title: "Track".to_string(),
+                now_playing_artist: "Artist".to_string(),
+                manual: false,
+                last_seen_ms: now_unix_ms(),
+                pairing_required: false,
+                paired: true,
+                via_cloud: true,
+            },
+        ])
+        .await;
+
+        let (_, peers) = svc.list_peers().await;
+        assert_eq!(peers.len(), 2);
+        let remote = peers.iter().find(|p| p.device_id == cloud_only_id).unwrap();
+        assert!(remote.via_cloud);
+        assert!(remote.paired);
+        let both = peers.iter().find(|p| p.device_id == both_id).unwrap();
+        assert!(!both.via_cloud);
+        assert_eq!(both.ip, "192.168.1.50");
+
+        svc.clear_cloud_peers().await;
+        let (_, after) = svc.list_peers().await;
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].device_id, both_id);
     }
 }

@@ -272,6 +272,8 @@ fun DevicesBottomSheet(
                                 Text(peer.name.ifBlank { peer.ip }, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val sub = if (liveTitle.isNotBlank()) {
                                     if (liveArtist.isNotBlank()) "$liveTitle · $liveArtist" else liveTitle
+                                } else if (peer.viaCloud) {
+                                    "Over Internet · Idle"
                                 } else {
                                     "${peer.ip}:${peer.port} · Idle"
                                 }
@@ -298,6 +300,22 @@ fun DevicesBottomSheet(
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 ) {
                                     Text("ACTIVE", color = contrastOn(accent), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                }
+                            } else if (peer.viaCloud) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF38BDF8).copy(alpha = 0.16f))
+                                        .border(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), CircleShape)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        "CLOUD",
+                                        color = if (palette.isLight) Color(0xFF0369A1) else Color(0xFF7DD3FC),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.4.sp,
+                                    )
                                 }
                             }
                         }

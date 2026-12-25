@@ -326,6 +326,7 @@ data class ConnectPeerDevice(
     val lastSeenMs: Long = 0L,
     val pairingRequired: Boolean = false,
     val paired: Boolean = false,
+    val viaCloud: Boolean = false,
 )
 
 @Serializable

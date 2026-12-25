@@ -377,6 +377,8 @@ pub struct PeerDevice {
     pub pairing_required: bool,
     #[serde(default)]
     pub paired: bool,
+    #[serde(default)]
+    pub via_cloud: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
