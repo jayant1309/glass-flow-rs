@@ -442,16 +442,28 @@ fun AddToPlaylistSheet(
     }
 }
 
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import com.jayant.glassflow.nativeapp.BuildConfig
+import com.jayant.glassflow.nativeapp.UpdateInfo
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsBottomSheet(
     currentThemeId: String,
     currentQuality: AudioQuality,
+    updateInfo: UpdateInfo?,
+    checkingUpdate: Boolean,
+    downloadingUpdate: Boolean,
+    downloadProgress: Float,
     palette: GlassPalette,
     accent: Color,
     onDismiss: () -> Unit,
     onSelectTheme: (String) -> Unit,
     onSelectQuality: (AudioQuality) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onInstallUpdate: (UpdateInfo) -> Unit,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -512,8 +524,75 @@ fun SettingsBottomSheet(
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
+            Text("App Updates", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surface)
+                    .border(0.8.dp, palette.border, RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when {
+                                downloadingUpdate -> "Downloading ${updateInfo?.latestVersion.orEmpty()}…"
+                                checkingUpdate -> "Checking GitHub Releases…"
+                                updateInfo?.updateAvailable == true -> "Update ready: ${updateInfo.latestVersion}"
+                                updateInfo != null -> updateInfo.message
+                                else -> "Current version: ${BuildConfig.VERSION_NAME}"
+                            },
+                            color = palette.textPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        val notes = updateInfo?.notes?.takeIf { updateInfo.updateAvailable && it.isNotBlank() }
+                        if (notes != null) {
+                            Spacer(Modifier.height(3.dp))
+                            Text(notes, color = palette.textSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    val canInstall = updateInfo?.updateAvailable == true && !downloadingUpdate
+                    Button(
+                        onClick = {
+                            if (canInstall && updateInfo != null) onInstallUpdate(updateInfo)
+                            else onCheckUpdate()
+                        },
+                        enabled = !checkingUpdate && !downloadingUpdate,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (canInstall) accent else palette.bgElevated,
+                            contentColor = if (canInstall) contrastOn(accent) else palette.textPrimary,
+                        ),
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = when {
+                                downloadingUpdate -> "${(downloadProgress * 100).toInt()}%"
+                                checkingUpdate -> "Checking…"
+                                canInstall -> "Install"
+                                else -> "Check"
+                            },
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                if (downloadingUpdate) {
+                    Spacer(Modifier.height(10.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                        color = accent,
+                        trackColor = palette.border,
+                    )
+                }
+            }
             Spacer(Modifier.height(14.dp))
-            Text("Glass Flow Native · 0.2.0 · Rust + Jetpack Compose + Media3", color = palette.textSecondary, fontSize = 11.5.sp)
+            Text("Glass Flow Native · ${BuildConfig.VERSION_NAME} · Rust + Jetpack Compose + Media3", color = palette.textSecondary, fontSize = 11.5.sp)
             Spacer(Modifier.height(28.dp))
         }
     }

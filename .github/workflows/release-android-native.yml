@@ -1,0 +1,14 @@
+name: Release Glass Flow Native Android APK
+
+on:
+  push:
+    tags:
+      - "native-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-native:
+    uses: ./.github/workflows/build-android-native.yml
+    secrets: inherit

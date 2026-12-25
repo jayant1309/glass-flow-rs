@@ -63,11 +63,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.jayant.glassflow.nativeapp.AppTab
+import com.jayant.glassflow.nativeapp.AppUpdater
 import com.jayant.glassflow.nativeapp.ExploreAlbum
 import com.jayant.glassflow.nativeapp.ExploreResponse
 import com.jayant.glassflow.nativeapp.GlassApi
@@ -77,6 +79,7 @@ import com.jayant.glassflow.nativeapp.PlaybackController
 import com.jayant.glassflow.nativeapp.PlaylistDetail
 import com.jayant.glassflow.nativeapp.RecommendHomeRequest
 import com.jayant.glassflow.nativeapp.TasteArtistSeed
+import com.jayant.glassflow.nativeapp.UpdateInfo
 import com.jayant.glassflow.nativeapp.theme.contrastOn
 import com.jayant.glassflow.nativeapp.theme.rememberArtworkAccent
 import com.jayant.glassflow.nativeapp.theme.themeById
@@ -91,6 +94,7 @@ fun GlassFlowApp(
     onLightBarsChanged: (Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val storeState by store.state.collectAsState()
     val playback by player.state.collectAsState()
 
@@ -116,6 +120,10 @@ fun GlassFlowApp(
     var homeLoading by remember { mutableStateOf(false) }
     var exploreData by remember { mutableStateOf<ExploreResponse?>(null) }
     var exploreLoading by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
     var toast by remember { mutableStateOf<String?>(null) }
 
     var dismissDragPx by remember { mutableFloatStateOf(0f) }
@@ -169,10 +177,26 @@ fun GlassFlowApp(
         }
     }
 
+    fun checkForUpdates(silent: Boolean = false) {
+        if (checkingUpdate || downloadingUpdate) return
+        scope.launch {
+            checkingUpdate = true
+            val info = AppUpdater.checkForUpdate()
+            updateInfo = info
+            checkingUpdate = false
+            if (info.updateAvailable) {
+                showToast("Update ${info.latestVersion} available in Settings")
+            } else if (!silent) {
+                showToast(info.message)
+            }
+        }
+    }
+
     LaunchedEffect(serverReady) {
         if (serverReady) {
             loadHome()
             loadExplore()
+            checkForUpdates(silent = true)
         }
     }
 
@@ -634,11 +658,31 @@ fun GlassFlowApp(
             SettingsBottomSheet(
                 currentThemeId = storeState.themeId,
                 currentQuality = playback.quality,
+                updateInfo = updateInfo,
+                checkingUpdate = checkingUpdate,
+                downloadingUpdate = downloadingUpdate,
+                downloadProgress = downloadProgress,
                 palette = palette,
                 accent = accent,
                 onDismiss = { settingsOpen = false },
                 onSelectTheme = { id -> scope.launch { store.setTheme(id) } },
                 onSelectQuality = { player.setQuality(it) },
+                onCheckUpdate = { checkForUpdates(silent = false) },
+                onInstallUpdate = { info ->
+                    if (downloadingUpdate) return@SettingsBottomSheet
+                    scope.launch {
+                        downloadingUpdate = true
+                        downloadProgress = 0f
+                        val res = AppUpdater.downloadAndInstall(context, info) { p ->
+                            scope.launch { downloadProgress = p }
+                        }
+                        downloadingUpdate = false
+                        res.fold(
+                            onSuccess = { showToast(it) },
+                            onFailure = { showToast(it.message ?: "Update failed") },
+                        )
+                    }
+                },
             )
         }
         detailSheet?.let { det ->
