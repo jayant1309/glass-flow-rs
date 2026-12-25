@@ -72,12 +72,15 @@ fn resolve_cloud_state_path() -> Option<PathBuf> {
     None
 }
 
+const DEFAULT_SUPABASE_URL: &str = "https://zhbtwmgzydqqhuvdosci.supabase.co";
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY: &str = "sb_publishable_qUv04IQZQXZ5V9w_3EdEJg_YWQutO4S";
+
 fn default_supabase_url() -> String {
     std::env::var("GLASS_SUPABASE_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| option_env!("GLASS_SUPABASE_URL").map(|s| s.to_string()))
-        .unwrap_or_default()
+        .unwrap_or_else(|| DEFAULT_SUPABASE_URL.to_string())
         .trim()
         .trim_end_matches('/')
         .to_string()
@@ -88,7 +91,7 @@ fn default_supabase_anon_key() -> String {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| option_env!("GLASS_SUPABASE_ANON_KEY").map(|s| s.to_string()))
-        .unwrap_or_default()
+        .unwrap_or_else(|| DEFAULT_SUPABASE_PUBLISHABLE_KEY.to_string())
         .trim()
         .to_string()
 }
