@@ -75,6 +75,7 @@ import androidx.compose.ui.zIndex
 import com.jayant.glassflow.nativeapp.AppTab
 import com.jayant.glassflow.nativeapp.AppUpdater
 import com.jayant.glassflow.nativeapp.ArtistDetail
+import com.jayant.glassflow.nativeapp.CloudStatusResponse
 import com.jayant.glassflow.nativeapp.ConnectDeviceInfo
 import com.jayant.glassflow.nativeapp.ConnectPeerDevice
 import com.jayant.glassflow.nativeapp.ConnectPlaybackSnapshot
@@ -174,6 +175,9 @@ fun GlassFlowApp(
     var connectPeers by remember { mutableStateOf<List<ConnectPeerDevice>>(emptyList()) }
     var connectScanning by remember { mutableStateOf(false) }
     var connectStatus by remember { mutableStateOf<String?>(null) }
+    var cloudStatus by remember { mutableStateOf<CloudStatusResponse?>(null) }
+    var cloudSyncing by remember { mutableStateOf(false) }
+    var cloudMessage by remember { mutableStateOf<String?>(null) }
     var pairingPromptPeer by remember { mutableStateOf<ConnectPeerDevice?>(null) }
     var pairingPendingAction by remember { mutableStateOf("control") }
 
@@ -340,6 +344,24 @@ fun GlassFlowApp(
         }
     }
 
+    fun runCloudSync(silent: Boolean = false) {
+        if (cloudSyncing) return
+        scope.launch {
+            cloudSyncing = true
+            try {
+                val res = GlassApi.cloudSync(store.buildCloudPayload())
+                store.applyCloudState(res.state)
+                cloudStatus = cloudStatus?.copy(lastSyncMs = res.lastSyncMs) ?: GlassApi.cloudStatus()
+                cloudMessage = "Synced just now"
+                if (!silent) showToast("Library synced")
+            } catch (t: Throwable) {
+                cloudMessage = t.message ?: "Sync failed"
+                if (!silent) showToast("Sync failed")
+            }
+            cloudSyncing = false
+        }
+    }
+
     LaunchedEffect(serverReady) {
         if (serverReady) {
             val sysName = try {
@@ -360,9 +382,25 @@ fun GlassFlowApp(
                 Build.MODEL.ifBlank { "Android Phone" }
             }
             GlassApi.connectUpdateIdentity(sysName, "android")
+            try {
+                val cs = GlassApi.cloudStatus()
+                cloudStatus = cs
+                if (cs.signedIn) runCloudSync(silent = true)
+            } catch (_: Throwable) {
+                // Cloud sync optional
+            }
             loadHome()
             loadExplore()
             checkForUpdates(silent = true)
+        }
+    }
+
+    // Debounced auto-sync when signed into Supabase and local library/prefs change
+    LaunchedEffect(serverReady, cloudStatus?.signedIn, storeState.libraryUpdatedAtMs) {
+        if (!serverReady || cloudStatus?.signedIn != true || storeState.libraryUpdatedAtMs == 0L) return@LaunchedEffect
+        delay(4500L)
+        if (storeState.libraryUpdatedAtMs > (cloudStatus?.lastSyncMs ?: 0L)) {
+            runCloudSync(silent = true)
         }
     }
 
@@ -1198,9 +1236,63 @@ fun GlassFlowApp(
                 checkingUpdate = checkingUpdate,
                 downloadingUpdate = downloadingUpdate,
                 downloadProgress = downloadProgress,
+                cloudStatus = cloudStatus,
+                cloudSyncing = cloudSyncing,
+                cloudMessage = cloudMessage,
                 palette = palette,
                 accent = accent,
                 onDismiss = { settingsOpen = false },
+                onCloudSaveConfig = { url, key ->
+                    scope.launch {
+                        try {
+                            cloudStatus = GlassApi.cloudConfigure(url, key)
+                            cloudMessage = "Server config saved"
+                        } catch (t: Throwable) {
+                            cloudMessage = t.message ?: "Invalid Supabase config"
+                        }
+                    }
+                },
+                onCloudLogin = { email, password ->
+                    scope.launch {
+                        cloudSyncing = true
+                        try {
+                            val res = GlassApi.cloudLogin(email, password)
+                            cloudStatus = res.status
+                            cloudMessage = "Signed in — syncing…"
+                            cloudSyncing = false
+                            runCloudSync(silent = false)
+                        } catch (t: Throwable) {
+                            cloudMessage = t.message ?: "Sign in failed"
+                            cloudSyncing = false
+                        }
+                    }
+                },
+                onCloudSignup = { email, password ->
+                    scope.launch {
+                        cloudSyncing = true
+                        try {
+                            val res = GlassApi.cloudSignup(email, password)
+                            cloudStatus = res.status
+                            cloudMessage = res.message.ifBlank { "Account created" }
+                            cloudSyncing = false
+                            if (res.status.signedIn) runCloudSync(silent = false)
+                        } catch (t: Throwable) {
+                            cloudMessage = t.message ?: "Sign up failed"
+                            cloudSyncing = false
+                        }
+                    }
+                },
+                onCloudSyncNow = { runCloudSync(silent = false) },
+                onCloudLogout = {
+                    scope.launch {
+                        try {
+                            cloudStatus = GlassApi.cloudLogout().status
+                            cloudMessage = "Signed out"
+                        } catch (t: Throwable) {
+                            cloudMessage = t.message ?: "Could not sign out"
+                        }
+                    }
+                },
                 onSelectTheme = { id -> scope.launch { store.setTheme(id) } },
                 onSelectQuality = { player.setQuality(it) },
                 onConnectSpotify = { cid ->

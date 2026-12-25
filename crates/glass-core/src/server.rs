@@ -1,4 +1,7 @@
 use crate::artwork::{is_square_studio_art, ArtworkHydrateItem, ArtworkHydrateResult, ArtworkService};
+use crate::cloud_sync::{
+    CloudAuthRequest, CloudConfigRequest, CloudSyncRequest, CloudSyncService,
+};
 use crate::connect::{is_private_lan_ip, ConnectEvent, ConnectService};
 use crate::lyrics::LyricsService;
 use crate::recommend::RecommendService;
@@ -58,6 +61,7 @@ pub struct AppState {
     pub artwork: ArtworkService,
     pub recommend: RecommendService,
     pub connect: Arc<ConnectService>,
+    pub cloud: Arc<CloudSyncService>,
     pub window_ctl: Option<WindowActionHandler>,
 }
 
@@ -89,6 +93,7 @@ impl AppState {
             artwork: ArtworkService::new(),
             recommend: RecommendService::new(),
             connect: Arc::new(ConnectService::new()),
+            cloud: Arc::new(CloudSyncService::new()),
             window_ctl,
         })
     }
@@ -141,6 +146,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/window/action", post(api_window_action))
         .route("/api/update/check", get(api_update_check))
         .route("/api/update/install", post(api_update_install))
+        // Glass Account & Cloud Sync (Supabase, loopback-only)
+        .route("/api/cloud/status", get(api_cloud_status))
+        .route("/api/cloud/config", post(api_cloud_config))
+        .route("/api/cloud/auth/signup", post(api_cloud_signup))
+        .route("/api/cloud/auth/login", post(api_cloud_login))
+        .route("/api/cloud/auth/logout", post(api_cloud_logout))
+        .route("/api/cloud/sync", post(api_cloud_sync))
         .route(
             "/api/connect/remote/{peer_id}/state",
             get(api_connect_remote_state),
@@ -1706,6 +1718,92 @@ async fn api_connect_transfer(
     }
 }
 
+async fn api_cloud_status(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Cloud sync");
+    }
+    Json(state.cloud.status().await).into_response()
+}
+
+async fn api_cloud_config(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    Json(req): Json<CloudConfigRequest>,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Cloud sync");
+    }
+    match state.cloud.update_config(req).await {
+        Ok(status) => Json(status).into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+async fn api_cloud_signup(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    Json(req): Json<CloudAuthRequest>,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Cloud sync");
+    }
+    match state.cloud.signup(&state.http, req).await {
+        Ok((status, message)) => Json(json!({
+            "ok": true,
+            "message": message,
+            "status": status,
+        }))
+        .into_response(),
+        Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+async fn api_cloud_login(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    Json(req): Json<CloudAuthRequest>,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Cloud sync");
+    }
+    match state.cloud.login(&state.http, req).await {
+        Ok(status) => Json(json!({
+            "ok": true,
+            "status": status,
+        }))
+        .into_response(),
+        Err(msg) => (StatusCode::UNAUTHORIZED, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
+async fn api_cloud_logout(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Cloud sync");
+    }
+    let status = state.cloud.logout().await;
+    Json(json!({ "ok": true, "status": status })).into_response()
+}
+
+async fn api_cloud_sync(
+    State(state): State<Arc<AppState>>,
+    OptionalConnectInfo(peer_addr): OptionalConnectInfo,
+    Json(req): Json<CloudSyncRequest>,
+) -> Response {
+    if !is_loopback_addr(peer_addr) {
+        return deny_non_loopback("Cloud sync");
+    }
+    match state.cloud.sync(&state.http, req.local_state).await {
+        Ok(res) => Json(res).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
+}
+
 #[derive(Deserialize)]
 struct WindowActionRequest {
     action: WindowAction,
@@ -1888,6 +1986,7 @@ mod tests {
             artwork: ArtworkService::new(),
             recommend: RecommendService::new(),
             connect: Arc::new(ConnectService::with_state_path(None)),
+            cloud: Arc::new(CloudSyncService::new()),
             window_ctl: None,
         });
         let pairing = state

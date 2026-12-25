@@ -221,6 +221,7 @@ data class CustomPlaylist(
 data class GlassStoreSnapshot(
     val themeId: String = "black",
     val quality: String = "high",
+    val libraryUpdatedAtMs: Long = 0L,
     val likedTracks: List<Track> = emptyList(),
     val recentTracks: List<Track> = emptyList(),
     val offlineTracks: List<Track> = emptyList(),
@@ -234,6 +235,62 @@ data class GlassStoreSnapshot(
     val eqEnabled: Boolean = false,
     val eqPreset: String = "Flat",
     val eqBandsDb: List<Float> = List(10) { 0f },
+)
+
+@Serializable
+data class CloudStatusResponse(
+    val configured: Boolean = false,
+    val supabaseUrl: String = "",
+    val hasAnonKey: Boolean = false,
+    val signedIn: Boolean = false,
+    val email: String = "",
+    val userId: String = "",
+    val lastSyncMs: Long = 0L,
+)
+
+@Serializable
+data class CloudConfigRequest(
+    val supabaseUrl: String,
+    val anonKey: String,
+)
+
+@Serializable
+data class CloudAuthRequest(
+    val email: String,
+    val password: String,
+)
+
+@Serializable
+data class CloudAuthResponse(
+    val ok: Boolean = false,
+    val message: String = "",
+    val status: CloudStatusResponse = CloudStatusResponse(),
+)
+
+@Serializable
+data class CloudSyncLibraryPayload(
+    val updatedAtMs: Long = 0L,
+    val likedTracks: List<Track> = emptyList(),
+    val recentTracks: List<Track> = emptyList(),
+    val customPlaylists: List<CustomPlaylist> = emptyList(),
+    val tasteArtists: List<String> = emptyList(),
+    val themeId: String? = null,
+    val quality: String? = null,
+    val eqEnabled: Boolean? = null,
+    val eqPreset: String? = null,
+    val eqBandsDb: List<Float>? = null,
+)
+
+@Serializable
+data class CloudSyncRequest(
+    val localState: CloudSyncLibraryPayload,
+)
+
+@Serializable
+data class CloudSyncResponse(
+    val ok: Boolean = false,
+    val lastSyncMs: Long = 0L,
+    val state: CloudSyncLibraryPayload = CloudSyncLibraryPayload(),
 )
 
 @Serializable

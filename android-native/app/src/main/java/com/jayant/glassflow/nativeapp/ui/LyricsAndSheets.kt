@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.jayant.glassflow.nativeapp.AudioQuality
 import com.jayant.glassflow.nativeapp.BuildConfig
+import com.jayant.glassflow.nativeapp.CloudStatusResponse
 import com.jayant.glassflow.nativeapp.CustomPlaylist
 import com.jayant.glassflow.nativeapp.PlaybackUiState
 import com.jayant.glassflow.nativeapp.PlaylistDetail
@@ -559,6 +560,9 @@ fun SettingsBottomSheet(
     checkingUpdate: Boolean,
     downloadingUpdate: Boolean,
     downloadProgress: Float,
+    cloudStatus: CloudStatusResponse? = null,
+    cloudSyncing: Boolean = false,
+    cloudMessage: String? = null,
     palette: GlassPalette,
     accent: Color,
     onDismiss: () -> Unit,
@@ -570,6 +574,11 @@ fun SettingsBottomSheet(
     onCopyRedirect: () -> Unit,
     onCheckUpdate: () -> Unit,
     onInstallUpdate: (UpdateInfo) -> Unit,
+    onCloudSaveConfig: (String, String) -> Unit = { _, _ -> },
+    onCloudLogin: (String, String) -> Unit = { _, _ -> },
+    onCloudSignup: (String, String) -> Unit = { _, _ -> },
+    onCloudSyncNow: () -> Unit = {},
+    onCloudLogout: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberGlassHaptics()
@@ -639,6 +648,19 @@ fun SettingsBottomSheet(
                     }
                 }
             }
+            Spacer(Modifier.height(16.dp))
+            CloudSyncSettingsCard(
+                status = cloudStatus,
+                syncing = cloudSyncing,
+                message = cloudMessage,
+                palette = palette,
+                accent = accent,
+                onSaveConfig = onCloudSaveConfig,
+                onLogin = onCloudLogin,
+                onSignup = onCloudSignup,
+                onSyncNow = onCloudSyncNow,
+                onLogout = onCloudLogout,
+            )
             Spacer(Modifier.height(16.dp))
             Text("Spotify Connect", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))

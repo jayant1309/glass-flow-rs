@@ -214,4 +214,22 @@ object GlassApi {
                 resp.isSuccessful
             }
         }
+
+    suspend fun cloudStatus(): CloudStatusResponse =
+        getJson("/api/cloud/status")
+
+    suspend fun cloudConfigure(supabaseUrl: String, anonKey: String): CloudStatusResponse =
+        postJson("/api/cloud/config", CloudConfigRequest(supabaseUrl, anonKey))
+
+    suspend fun cloudSignup(email: String, password: String): CloudAuthResponse =
+        postJson("/api/cloud/auth/signup", CloudAuthRequest(email, password))
+
+    suspend fun cloudLogin(email: String, password: String): CloudAuthResponse =
+        postJson("/api/cloud/auth/login", CloudAuthRequest(email, password))
+
+    suspend fun cloudLogout(): CloudAuthResponse =
+        postJson("/api/cloud/auth/logout", emptyMap<String, String>())
+
+    suspend fun cloudSync(payload: CloudSyncLibraryPayload): CloudSyncResponse =
+        postJson("/api/cloud/sync", CloudSyncRequest(payload))
 }

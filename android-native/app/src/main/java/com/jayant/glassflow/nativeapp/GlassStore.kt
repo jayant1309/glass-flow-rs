@@ -27,15 +27,55 @@ class GlassStore(context: Context) {
         }
     }
 
-    private suspend fun persist(next: GlassStoreSnapshot) {
-        _state.value = next
+    private suspend fun persist(next: GlassStoreSnapshot, bumpSyncTs: Boolean = true) {
+        val stamped = if (bumpSyncTs) next.copy(libraryUpdatedAtMs = System.currentTimeMillis()) else next
+        _state.value = stamped
         withContext(Dispatchers.IO) {
             try {
-                file.writeText(json.encodeToString(next))
+                file.writeText(json.encodeToString(stamped))
             } catch (_: Throwable) {
                 // Ignore disk write error
             }
         }
+    }
+
+    fun buildCloudPayload(): CloudSyncLibraryPayload {
+        val s = _state.value
+        return CloudSyncLibraryPayload(
+            updatedAtMs = s.libraryUpdatedAtMs,
+            likedTracks = s.likedTracks,
+            recentTracks = s.recentTracks,
+            customPlaylists = s.customPlaylists,
+            tasteArtists = s.tasteArtists,
+            themeId = s.themeId,
+            quality = s.quality,
+            eqEnabled = s.eqEnabled,
+            eqPreset = s.eqPreset,
+            eqBandsDb = s.eqBandsDb,
+        )
+    }
+
+    suspend fun applyCloudState(merged: CloudSyncLibraryPayload) {
+        val cur = _state.value
+        val nextEqBands = merged.eqBandsDb?.takeIf { it.size == 10 } ?: cur.eqBandsDb
+        val nextEqEnabled = merged.eqEnabled ?: cur.eqEnabled
+        val nextEqPreset = merged.eqPreset ?: cur.eqPreset
+        AudioEqBus.update(nextEqEnabled, nextEqBands)
+        persist(
+            cur.copy(
+                libraryUpdatedAtMs = merged.updatedAtMs.coerceAtLeast(cur.libraryUpdatedAtMs),
+                likedTracks = merged.likedTracks,
+                recentTracks = merged.recentTracks,
+                customPlaylists = merged.customPlaylists,
+                tasteArtists = merged.tasteArtists,
+                themeId = merged.themeId?.takeIf { it.isNotBlank() } ?: cur.themeId,
+                quality = merged.quality?.takeIf { it.isNotBlank() } ?: cur.quality,
+                eqEnabled = nextEqEnabled,
+                eqPreset = nextEqPreset,
+                eqBandsDb = nextEqBands,
+            ),
+            bumpSyncTs = false,
+        )
     }
 
     suspend fun setTheme(themeId: String) = persist(_state.value.copy(themeId = themeId))

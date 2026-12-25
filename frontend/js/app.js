@@ -85,6 +85,7 @@ import {
   updatePairingConfig,
 } from "./connect.js";
 import { detectPlatform, initTvAndMobileNav } from "./tvNav.js";
+import { initCloudSync } from "./cloudSync.js";
 
 const STORAGE_KEY = "glass_player_v2";
 const INFINITE_BUFFER_AHEAD = 14;
@@ -5066,6 +5067,12 @@ async function init() {
       dom.searchClear.hidden = !q;
       performSearch(q);
     },
+    showToast: (msg) => showToast(msg),
+  });
+
+  initCloudSync({
+    getQuality: () => state.quality,
+    setQuality: (q) => setQuality(q),
     showToast: (msg) => showToast(msg),
   });
 

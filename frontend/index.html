@@ -965,6 +965,38 @@
                   </div>
                 </div>
 
+                <div class="settings-group" data-search="cloud sync account supabase backup login">
+                  <div class="settings-group-label">GLASS ACCOUNT &amp; CLOUD SYNC</div>
+                  <div class="settings-card">
+                    <div class="settings-row">
+                      <div class="settings-row-info">
+                        <div class="settings-row-title">Supabase Cloud Sync</div>
+                        <div class="settings-row-desc" id="settings-cloud-status">Sync liked songs, playlists, history, taste, theme, and EQ across devices</div>
+                      </div>
+                      <button id="btn-cloud-toggle-cfg" class="mono-btn-outline" type="button">Server Config</button>
+                    </div>
+                    <div id="cloud-config-wrap" class="settings-row" style="flex-direction:column;align-items:stretch;gap:8px;" hidden>
+                      <input id="cloud-supabase-url" class="mono-input" type="url" placeholder="https://&lt;project-ref&gt;.supabase.co" autocomplete="off" />
+                      <input id="cloud-anon-key" class="mono-input" type="password" placeholder="Supabase anon public key" autocomplete="off" />
+                      <button id="btn-cloud-save-cfg" class="mono-btn-solid" type="button">Save Server Config</button>
+                    </div>
+                    <div id="cloud-auth-wrap" class="settings-row" style="flex-direction:column;align-items:stretch;gap:8px;" hidden>
+                      <input id="cloud-email" class="mono-input" type="email" placeholder="Email" autocomplete="email" />
+                      <input id="cloud-password" class="mono-input" type="password" placeholder="Password (6+ chars)" autocomplete="current-password" />
+                      <div class="update-btn-row">
+                        <button id="btn-cloud-login" class="mono-btn-solid" type="button">Sign In</button>
+                        <button id="btn-cloud-signup" class="mono-btn-outline" type="button">Create Account</button>
+                      </div>
+                    </div>
+                    <div id="cloud-signed-wrap" class="settings-row" hidden>
+                      <div class="update-btn-row">
+                        <button id="btn-cloud-sync" class="mono-btn-solid" type="button">Sync Now</button>
+                        <button id="btn-cloud-logout" class="mono-btn-outline" type="button">Sign Out</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 <div class="settings-group" data-search="spotify account oauth connect">
                   <div class="settings-group-label">INTEGRATIONS</div>
                   <div class="settings-card">

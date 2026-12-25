@@ -1,4 +1,5 @@
 pub mod artwork;
+pub mod cloud_sync;
 pub mod connect;
 pub mod lyrics;
 pub mod metadata;

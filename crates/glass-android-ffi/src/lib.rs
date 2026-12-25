@@ -21,7 +21,9 @@ pub extern "system" fn Java_com_jayant_glassflow_nativeapp_RustCore_nativeStartS
         let dir = dir_str.to_string_lossy().into_owned();
         if !dir.is_empty() {
             let state_path = format!("{dir}/glass_connect_state.json");
+            let cloud_path = format!("{dir}/glass_cloud_sync.json");
             std::env::set_var("GLASS_CONNECT_STATE_PATH", state_path);
+            std::env::set_var("GLASS_CLOUD_STATE_PATH", cloud_path);
             std::env::set_var("HOME", &dir);
         }
     }
