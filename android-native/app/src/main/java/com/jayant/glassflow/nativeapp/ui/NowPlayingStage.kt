@@ -1,6 +1,8 @@
 package com.jayant.glassflow.nativeapp.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -65,22 +67,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -95,7 +105,11 @@ import com.jayant.glassflow.nativeapp.PlaybackUiState
 import com.jayant.glassflow.nativeapp.theme.ArtworkColors
 import com.jayant.glassflow.nativeapp.theme.GlassPalette
 import com.jayant.glassflow.nativeapp.theme.contrastOn
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sin
 
 /**
  * Full-bleed open Apple Music-style Now Playing stage.
@@ -146,12 +160,12 @@ fun NowPlayingStage(
 
     val lyrics = playback.lyrics
     val posSec = playback.positionMs / 1000.0
-    val activeLyricIdx = remember(lyrics, (playback.positionMs / 180L)) {
+    val activeLyricIdx = remember(lyrics, (playback.positionMs / 120L)) {
         if (lyrics == null || !lyrics.synced || lyrics.lines.isEmpty()) -1
         else {
             var idx = -1
             for (i in lyrics.lines.indices) {
-                if (lyrics.lines[i].time <= posSec + 0.14) idx = i else break
+                if (lyrics.lines[i].time <= posSec + 0.16) idx = i else break
             }
             idx
         }
@@ -352,7 +366,13 @@ fun NowPlayingStage(
                                         ) {
                                             Text(
                                                 text = if (lyrics.karaoke && slotLine.words.isNotEmpty() && slotIdx == peekIdx) {
-                                                    karaokeSpan(slotLine, posSec, palette.textPrimary)
+                                                    karaokeSpan(
+                                                        line = slotLine,
+                                                        posSec = posSec,
+                                                        baseColor = palette.textPrimary,
+                                                        accent = accent,
+                                                        isLight = palette.isLight,
+                                                    )
                                                 } else {
                                                     buildAnnotatedString {
                                                         withStyle(SpanStyle(color = palette.textPrimary)) {
@@ -360,9 +380,18 @@ fun NowPlayingStage(
                                                         }
                                                     }
                                                 },
-                                                fontSize = 18.5.sp,
+                                                style = TextStyle(
+                                                    shadow = if (!palette.isLight) {
+                                                        Shadow(
+                                                            color = accent.copy(alpha = 0.28f),
+                                                            offset = Offset.Zero,
+                                                            blurRadius = 16f,
+                                                        )
+                                                    } else null,
+                                                ),
+                                                fontSize = 19.sp,
                                                 lineHeight = 25.sp,
-                                                letterSpacing = (-0.2).sp,
+                                                letterSpacing = (-0.3).sp,
                                                 fontWeight = FontWeight.Bold,
                                                 textAlign = TextAlign.Center,
                                                 maxLines = 2,
@@ -371,9 +400,10 @@ fun NowPlayingStage(
                                             if (slotNext != null && slotNext.text.isNotBlank()) {
                                                 Text(
                                                     text = slotNext.text,
-                                                    color = palette.textPrimary.copy(alpha = 0.44f),
+                                                    color = palette.textPrimary.copy(alpha = 0.40f),
                                                     fontSize = 15.sp,
                                                     lineHeight = 21.sp,
+                                                    letterSpacing = (-0.15).sp,
                                                     fontWeight = FontWeight.Medium,
                                                     textAlign = TextAlign.Center,
                                                     maxLines = 1,
@@ -753,14 +783,38 @@ private fun BorderlessLyricsStage(
     val track = playback.activeTrack
     val posSec = playback.positionMs / 1000.0
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var userScrolledAtMs by remember { mutableLongStateOf(0L) }
+    var showJumpPill by remember { mutableStateOf(false) }
 
-    LaunchedEffect(activeIdx) {
-        if (activeIdx >= 0) {
-            try {
-                listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
-            } catch (_: Throwable) {
-                // Ignore
+    // Detect manual user scrolling so auto-scroll pauses cleanly for ~3.5s instead of fighting your thumb.
+    LaunchedEffect(listState) {
+        var wasDragging = false
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) {
+                wasDragging = true
+            } else if (wasDragging) {
+                wasDragging = false
+                userScrolledAtMs = System.currentTimeMillis()
+                showJumpPill = true
             }
+        }
+    }
+
+    LaunchedEffect(userScrolledAtMs) {
+        if (userScrolledAtMs == 0L) return@LaunchedEffect
+        delay(3500L)
+        showJumpPill = false
+    }
+
+    val isIntroGap = lyrics != null && lyrics.synced && lyrics.lines.isNotEmpty() && posSec < (lyrics.lines[0].time - 0.6)
+    val inInterludeGap = remember(lyrics, activeIdx, (playback.positionMs / 250L)) {
+        if (lyrics == null || !lyrics.synced || activeIdx !in lyrics.lines.indices) false
+        else {
+            val cur = lyrics.lines[activeIdx]
+            val next = lyrics.lines.getOrNull(activeIdx + 1)
+            val gapStart = cur.end ?: (cur.time + 2.6)
+            next != null && (next.time - gapStart) >= 4.2 && posSec >= gapStart && posSec < (next.time - 0.35)
         }
     }
 
@@ -829,8 +883,8 @@ private fun BorderlessLyricsStage(
             }
         }
 
-        // Full-screen borderless lyrics with true Apple Music top + bottom DstIn fade mask
-        Box(
+        // Full-screen borderless lyrics with Apple Music-style focus scaling, depth blur & smooth centering
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -840,14 +894,31 @@ private fun BorderlessLyricsStage(
                     drawRect(
                         brush = Brush.verticalGradient(
                             0.0f to Color.Transparent,
-                            0.09f to Color.Black,
-                            0.86f to Color.Black,
+                            0.10f to Color.Black,
+                            0.84f to Color.Black,
                             1.0f to Color.Transparent,
                         ),
                         blendMode = BlendMode.DstIn,
                     )
                 },
         ) {
+            val viewportHeightPx = constraints.maxHeight
+            val targetScrollOffset = -(viewportHeightPx * 0.28f).toInt()
+            val itemOffset = if (isIntroGap) 1 else 0
+
+            LaunchedEffect(activeIdx, showJumpPill, viewportHeightPx) {
+                if (activeIdx >= 0 && !showJumpPill && lyrics?.synced == true) {
+                    try {
+                        listState.animateScrollToItem(
+                            index = activeIdx + itemOffset,
+                            scrollOffset = targetScrollOffset,
+                        )
+                    } catch (_: Throwable) {
+                        // Ignore layout cancellation
+                    }
+                }
+            }
+
             when {
                 playback.lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp)
@@ -861,25 +932,69 @@ private fun BorderlessLyricsStage(
                 lyrics.lines.isNotEmpty() -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 40.dp, bottom = 72.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 48.dp, bottom = 140.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    itemsIndexed(lyrics.lines) { idx, line ->
+                    if (isIntroGap) {
+                        item(key = "intro-dots") {
+                            BreathingLyricDots(
+                                posSec = posSec,
+                                color = palette.textPrimary,
+                                accent = accent,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                            )
+                        }
+                    }
+                    itemsIndexed(lyrics.lines, key = { i, l -> "$i-${l.time}" }) { idx, line ->
                         val isActive = idx == activeIdx
+                        val isPast = activeIdx >= 0 && idx < activeIdx
                         val dist = if (activeIdx >= 0) abs(idx - activeIdx) else 1
+                        val focusEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
                         val targetAlpha by animateFloatAsState(
                             targetValue = when {
                                 !lyrics.synced -> 0.88f
                                 isActive -> 1f
-                                dist == 1 -> 0.50f
-                                dist == 2 -> 0.30f
-                                else -> 0.18f
+                                isPast && dist == 1 -> 0.34f
+                                dist == 1 -> 0.48f
+                                dist == 2 -> 0.27f
+                                else -> 0.15f
                             },
-                            animationSpec = tween(260),
+                            animationSpec = tween(durationMillis = 360, easing = focusEase),
                             label = "lyricAlpha",
                         )
+                        // GPU-only scale transition prevents vertical layout reflow jitter!
+                        val targetScale by animateFloatAsState(
+                            targetValue = when {
+                                !lyrics.synced -> 1f
+                                isActive -> 1.035f
+                                dist == 1 -> 0.91f
+                                else -> 0.86f
+                            },
+                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 240f),
+                            label = "lyricScale",
+                        )
+                        val targetLiftDp by animateFloatAsState(
+                            targetValue = if (isActive) -2f else 0f,
+                            animationSpec = spring(dampingRatio = 0.80f, stiffness = 240f),
+                            label = "lyricLift",
+                        )
+                        val blurDp = if (!lyrics.synced || isActive || dist <= 1 || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                            0.dp
+                        } else if (dist == 2) {
+                            0.9.dp
+                        } else {
+                            1.8.dp
+                        }
+
                         val text = if (isActive && lyrics.karaoke && line.words.isNotEmpty()) {
-                            karaokeSpan(line, posSec, palette.textPrimary)
+                            karaokeSpan(
+                                line = line,
+                                posSec = posSec,
+                                baseColor = palette.textPrimary,
+                                accent = accent,
+                                isLight = palette.isLight,
+                            )
                         } else {
                             buildAnnotatedString {
                                 withStyle(SpanStyle(color = palette.textPrimary.copy(alpha = targetAlpha))) {
@@ -887,20 +1002,49 @@ private fun BorderlessLyricsStage(
                                 }
                             }
                         }
-                        Text(
-                            text = text,
-                            fontSize = if (isActive) 26.sp else 20.sp,
-                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
-                            lineHeight = if (isActive) 32.sp else 26.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(enabled = lyrics.synced) {
-                                    haptics.tick()
-                                    onSeek((line.time * 1000.0).toLong())
-                                }
-                                .padding(vertical = 2.dp),
-                        )
+
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = text,
+                                style = TextStyle(
+                                    shadow = if (isActive && !palette.isLight) {
+                                        Shadow(
+                                            color = accent.copy(alpha = 0.26f),
+                                            offset = Offset.Zero,
+                                            blurRadius = 20f,
+                                        )
+                                    } else null,
+                                ),
+                                fontSize = 25.sp,
+                                fontWeight = if (isActive || !lyrics.synced) FontWeight.ExtraBold else FontWeight.Bold,
+                                lineHeight = 32.sp,
+                                letterSpacing = (-0.4).sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        transformOrigin = TransformOrigin(0f, 0.5f)
+                                        scaleX = targetScale
+                                        scaleY = targetScale
+                                        translationY = targetLiftDp * density
+                                    }
+                                    .then(if (blurDp > 0.dp) Modifier.blur(blurDp) else Modifier)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(enabled = lyrics.synced) {
+                                        haptics.tick()
+                                        showJumpPill = false
+                                        onSeek((line.time * 1000.0).toLong())
+                                    }
+                                    .padding(vertical = 3.dp),
+                            )
+                            if (isActive && inInterludeGap) {
+                                BreathingLyricDots(
+                                    posSec = posSec,
+                                    color = palette.textPrimary,
+                                    accent = accent,
+                                    modifier = Modifier.padding(top = 14.dp, bottom = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
                 else -> LazyColumn(
@@ -911,23 +1055,142 @@ private fun BorderlessLyricsStage(
                         Text(
                             lyrics.plainLyrics,
                             color = palette.textPrimary.copy(alpha = 0.9f),
-                            fontSize = 18.sp,
-                            lineHeight = 30.sp,
+                            fontSize = 19.sp,
+                            lineHeight = 32.sp,
+                            letterSpacing = (-0.2).sp,
                             fontWeight = FontWeight.Medium,
                         )
                     }
+                }
+            }
+
+            // Floating "Jump to current" chip when user browses away from synced line
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showJumpPill && activeIdx >= 0 && lyrics?.synced == true,
+                enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.92f),
+                exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.92f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 18.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.surfaceStrong.copy(alpha = 0.90f))
+                        .border(0.8.dp, accent.copy(alpha = 0.50f), CircleShape)
+                        .clickable {
+                            haptics.tick()
+                            showJumpPill = false
+                            scope.launch {
+                                listState.animateScrollToItem(
+                                    index = activeIdx + itemOffset,
+                                    scrollOffset = targetScrollOffset,
+                                )
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        "Back to live line",
+                        color = palette.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
     }
 }
 
-private fun karaokeSpan(line: LyricsLine, posSec: Double, baseColor: Color) = buildAnnotatedString {
-    line.words.forEach { w ->
-        val sung = posSec >= w.start
-        withStyle(SpanStyle(color = baseColor.copy(alpha = if (sung) 1f else 0.36f))) {
-            append(w.text)
-            if (w.spaceAfter) append(" ")
+@Composable
+private fun BreathingLyricDots(
+    posSec: Double,
+    color: Color,
+    accent: Color,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { i ->
+            val phase = (posSec * 2.6 - i * 0.72) % (2.0 * PI)
+            val pulse = ((sin(phase) + 1.0) * 0.5).toFloat()
+            val dotAlpha = 0.25f + pulse * 0.72f
+            val dotScale = 0.80f + pulse * 0.34f
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .graphicsLayer {
+                        scaleX = dotScale
+                        scaleY = dotScale
+                        alpha = dotAlpha
+                    }
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(color, accent.copy(alpha = 0.75f))
+                        )
+                    ),
+            )
         }
+    }
+}
+
+/**
+ * Progressive character-level Apple Music Sing-style karaoke wipe.
+ * Past words glow at full brightness; the active word sweeps smoothly left-to-right across its letters.
+ */
+private fun karaokeSpan(
+    line: LyricsLine,
+    posSec: Double,
+    baseColor: Color,
+    accent: Color,
+    isLight: Boolean,
+) = buildAnnotatedString {
+    val words = line.words
+    words.forEachIndexed { idx, w ->
+        val nextStart = words.getOrNull(idx + 1)?.start
+        val wordEnd = when {
+            w.end > w.start + 0.04 -> w.end
+            nextStart != null && nextStart > w.start + 0.04 -> nextStart
+            else -> w.start + 0.26
+        }
+        val dur = (wordEnd - w.start).coerceAtLeast(0.08)
+        val rawP = ((posSec - w.start) / dur).coerceIn(0.0, 1.0).toFloat()
+
+        when {
+            posSec >= wordEnd -> {
+                withStyle(SpanStyle(color = baseColor.copy(alpha = 1f))) {
+                    append(w.text)
+                }
+            }
+            posSec <= w.start -> {
+                withStyle(SpanStyle(color = baseColor.copy(alpha = 0.34f))) {
+                    append(w.text)
+                }
+            }
+            else -> {
+                val len = w.text.length.coerceAtLeast(1)
+                val feather = 0.32f
+                val head = rawP * (1f + feather)
+                w.text.forEachIndexed { ci, ch ->
+                    val charPos = (ci + 0.5f) / len
+                    val t = ((head - charPos) / feather).coerceIn(0f, 1f)
+                    val eased = t * t * (3f - 2f * t)
+                    val alpha = 0.34f + eased * 0.66f
+                    val tint = if (!isLight && t in 0.25f..0.92f) {
+                        androidx.compose.ui.graphics.lerp(baseColor, accent, 0.22f * eased)
+                    } else {
+                        baseColor
+                    }
+                    withStyle(SpanStyle(color = tint.copy(alpha = alpha))) {
+                        append(ch)
+                    }
+                }
+            }
+        }
+        if (w.spaceAfter) append(" ")
     }
 }
