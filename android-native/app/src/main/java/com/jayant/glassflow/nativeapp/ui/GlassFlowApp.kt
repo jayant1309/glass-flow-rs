@@ -259,10 +259,13 @@ fun GlassFlowApp(
                 homeData = loadedHome
                 val fetchedSp = (
                     loadedHome.personal?.playlists.orEmpty() +
-                        loadedHome.savedPlaylists +
-                        loadedHome.playlists
+                        loadedHome.savedPlaylists
                     )
-                    .filter { it.id.isNotBlank() && it.source.lowercase().contains("spotify") }
+                    .filter {
+                        it.id.isNotBlank() &&
+                            it.id !in GlassStore.CURATED_SPOTIFY_PLAYLIST_IDS &&
+                            it.source.lowercase().contains("spotify")
+                    }
                     .distinctBy { it.id }
                 if (fetchedSp.isNotEmpty()) {
                     store.saveSpotifyPlaylists(fetchedSp)
@@ -792,10 +795,9 @@ fun GlassFlowApp(
                         spotifyPlaylists = (
                             homeData?.personal?.playlists.orEmpty() +
                                 homeData?.savedPlaylists.orEmpty() +
-                                homeData?.playlists.orEmpty() +
                                 storeState.spotifyPlaylists
                             )
-                            .filter { it.id.isNotBlank() }
+                            .filter { it.id.isNotBlank() && it.id !in GlassStore.CURATED_SPOTIFY_PLAYLIST_IDS }
                             .distinctBy { it.id },
                         palette = palette,
                         accent = accent,

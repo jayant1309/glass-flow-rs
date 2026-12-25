@@ -11,6 +11,7 @@
  */
 
 import {
+  CURATED_SPOTIFY_IDS,
   applyThumbWithFallback,
   fetchDeezerAlbum,
   fetchExplore,
@@ -686,7 +687,7 @@ export function initMonochromeShell(ctx) {
       persisted = [];
     }
     const merged = [...live, ...persisted]
-      .filter((p) => p && p.id)
+      .filter((p) => p && p.id && !CURATED_SPOTIFY_IDS.has(p.id))
       .filter((p, idx, arr) => arr.findIndex((x) => x.id === p.id) === idx);
     merged.sort((a, b) => {
       const ap = a.source === "spotify-personal" ? 0 : 1;

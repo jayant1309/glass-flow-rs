@@ -3,6 +3,8 @@
  * Shares the exact same /api/cloud/* Rust backend & JSON merge format as Android Native.
  */
 
+import { CURATED_SPOTIFY_IDS } from "./api.js";
+
 const SETTINGS_KEY = "glass_settings_v1";
 const PLAYLISTS_KEY = "glass_playlists_v1";
 const SPOTIFY_PLAYLISTS_KEY = "glass_spotify_playlists_v1";
@@ -31,7 +33,9 @@ function buildLocalPayload(getQuality) {
   const taste = readJson(TASTE_KEY, {});
   const settings = readJson(SETTINGS_KEY, {});
   const playlists = readJson(PLAYLISTS_KEY, []);
-  const spotifyPlaylists = readJson(SPOTIFY_PLAYLISTS_KEY, []);
+  const spotifyPlaylists = readJson(SPOTIFY_PLAYLISTS_KEY, []).filter(
+    (p) => p && p.id && !CURATED_SPOTIFY_IDS.has(p.id)
+  );
   const tracksMap = taste && typeof taste.tracks === "object" ? taste.tracks : {};
   const likedTracks = Object.values(tracksMap)
     .filter((t) => t && t.liked)
@@ -137,12 +141,17 @@ function applyMergedPayload(merged, hooks) {
   if (Array.isArray(merged.customPlaylists)) {
     writeJson(PLAYLISTS_KEY, merged.customPlaylists);
   }
-  if (Array.isArray(merged.spotifyPlaylists) && merged.spotifyPlaylists.length > 0) {
-    writeJson(SPOTIFY_PLAYLISTS_KEY, merged.spotifyPlaylists);
+  if (Array.isArray(merged.spotifyPlaylists)) {
+    const cleanedSpotify = merged.spotifyPlaylists.filter(
+      (p) => p && p.id && !CURATED_SPOTIFY_IDS.has(p.id)
+    );
+    writeJson(SPOTIFY_PLAYLISTS_KEY, cleanedSpotify);
     const ps = readJson(PLAYER_STATE_KEY, {});
-    const existingIds = Array.isArray(ps.savedPlaylists) ? ps.savedPlaylists : [];
+    const existingIds = (Array.isArray(ps.savedPlaylists) ? ps.savedPlaylists : []).filter(
+      (id) => !CURATED_SPOTIFY_IDS.has(id)
+    );
     const mergedIds = Array.from(
-      new Set([...existingIds, ...merged.spotifyPlaylists.map((p) => p && p.id).filter(Boolean)])
+      new Set([...existingIds, ...cleanedSpotify.map((p) => p.id)])
     );
     ps.savedPlaylists = mergedIds;
     writeJson(PLAYER_STATE_KEY, ps);

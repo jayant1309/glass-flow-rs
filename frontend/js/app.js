@@ -1,4 +1,5 @@
 import {
+  CURATED_SPOTIFY_IDS,
   applyThumbWithFallback,
   fetchArtistDetail,
   fetchLyrics,
@@ -564,7 +565,9 @@ function loadState() {
     if (typeof saved.shuffle === "boolean") state.shuffle = saved.shuffle;
     if (["off", "all", "one"].includes(saved.repeat)) state.repeat = saved.repeat;
     if (["radio", "playlist"].includes(saved.queueMode)) state.queueMode = saved.queueMode;
-    if (Array.isArray(saved.savedPlaylists)) state.savedPlaylists = saved.savedPlaylists;
+    if (Array.isArray(saved.savedPlaylists)) {
+      state.savedPlaylists = saved.savedPlaylists.filter((id) => !CURATED_SPOTIFY_IDS.has(id));
+    }
   } catch {
     // Ignore
   }
@@ -2237,27 +2240,29 @@ async function loadHomeFeed(silent = false) {
     try {
       const spList = [
         ...(data.personal?.playlists || []),
-        ...(data.savedPlaylists || []),
-        ...(data.playlists || []),
+        ...(data.savedPlaylists || []).filter((p) => p && !CURATED_SPOTIFY_IDS.has(p.id)),
       ]
-        .filter((p) => p && p.id)
+        .filter((p) => p && p.id && !CURATED_SPOTIFY_IDS.has(p.id))
         .filter((p, idx, arr) => arr.findIndex((x) => x.id === p.id) === idx);
-      if (spList.length > 0) {
-        const prevRaw = localStorage.getItem("glass_spotify_playlists_v1") || "";
-        const nextRaw = JSON.stringify(spList);
-        localStorage.setItem("glass_spotify_playlists_v1", nextRaw);
-        let added = false;
-        for (const p of spList) {
-          if (p.source === "spotify-personal") continue;
-          if (!state.savedPlaylists.includes(p.id)) {
-            state.savedPlaylists.push(p.id);
-            added = true;
-          }
+      const prevRaw = localStorage.getItem("glass_spotify_playlists_v1") || "";
+      const nextRaw = JSON.stringify(spList);
+      localStorage.setItem("glass_spotify_playlists_v1", nextRaw);
+      let changed = false;
+      const cleanedSaved = state.savedPlaylists.filter((id) => !CURATED_SPOTIFY_IDS.has(id));
+      if (cleanedSaved.length !== state.savedPlaylists.length) {
+        state.savedPlaylists = cleanedSaved;
+        changed = true;
+      }
+      for (const p of spList) {
+        if (p.source === "spotify-personal") continue;
+        if (!state.savedPlaylists.includes(p.id)) {
+          state.savedPlaylists.push(p.id);
+          changed = true;
         }
-        if (added) saveState();
-        if (prevRaw !== nextRaw) {
-          window.dispatchEvent(new CustomEvent("glass:spotify-playlists-updated", { detail: spList }));
-        }
+      }
+      if (changed) saveState();
+      if (prevRaw !== nextRaw) {
+        window.dispatchEvent(new CustomEvent("glass:spotify-playlists-updated", { detail: spList }));
       }
     } catch {
       // Ignore storage errors
@@ -5164,8 +5169,8 @@ async function init() {
     }
     let added = false;
     for (const p of merged.spotifyPlaylists) {
-      if (p?.source === "spotify-personal") continue;
-      if (p && p.id && !state.savedPlaylists.includes(p.id)) {
+      if (!p || !p.id || CURATED_SPOTIFY_IDS.has(p.id) || p.source === "spotify-personal") continue;
+      if (!state.savedPlaylists.includes(p.id)) {
         state.savedPlaylists.push(p.id);
         added = true;
       }

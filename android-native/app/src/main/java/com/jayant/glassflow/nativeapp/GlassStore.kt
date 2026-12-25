@@ -12,6 +12,19 @@ import java.io.File
 import java.util.UUID
 
 class GlassStore(context: Context) {
+    companion object {
+        val CURATED_SPOTIFY_PLAYLIST_IDS = setOf(
+            "37i9dQZF1DXcBWIGoYBM5M",
+            "37i9dQZEVXbMDoHDwVN2tF",
+            "37i9dQZF1DX4WYpdgoIcn6",
+            "37i9dQZF1DX0XUsuxWHRQd",
+            "37i9dQZF1DWWQRwui0ExPn",
+            "37i9dQZF1DX4dyzvuaRJ0n",
+            "37i9dQZF1DX4JAvHpjipBk",
+            "37i9dQZF1DX4o1oenSJRJd",
+        )
+    }
+
     private val file = File(context.filesDir, "glass_native_state.json")
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
 
@@ -21,7 +34,11 @@ class GlassStore(context: Context) {
     private fun loadSync(): GlassStoreSnapshot {
         return try {
             if (!file.exists()) return GlassStoreSnapshot()
-            json.decodeFromString<GlassStoreSnapshot>(file.readText())
+            val loaded = json.decodeFromString<GlassStoreSnapshot>(file.readText())
+            loaded.copy(
+                spotifyPlaylists = loaded.spotifyPlaylists.filterNot { it.id in CURATED_SPOTIFY_PLAYLIST_IDS },
+                savedSpotifyPlaylistIds = loaded.savedSpotifyPlaylistIds.filterNot { it in CURATED_SPOTIFY_PLAYLIST_IDS },
+            )
         } catch (_: Throwable) {
             GlassStoreSnapshot()
         }
@@ -46,7 +63,7 @@ class GlassStore(context: Context) {
             likedTracks = s.likedTracks,
             recentTracks = s.recentTracks,
             customPlaylists = s.customPlaylists,
-            spotifyPlaylists = s.spotifyPlaylists,
+            spotifyPlaylists = s.spotifyPlaylists.filterNot { it.id in CURATED_SPOTIFY_PLAYLIST_IDS },
             tasteArtists = s.tasteArtists,
             themeId = s.themeId,
             quality = s.quality,
@@ -62,14 +79,18 @@ class GlassStore(context: Context) {
         val nextEqEnabled = merged.eqEnabled ?: cur.eqEnabled
         val nextEqPreset = merged.eqPreset ?: cur.eqPreset
         AudioEqBus.update(nextEqEnabled, nextEqBands)
+        val mergedSpotify = merged.spotifyPlaylists.filterNot { it.id in CURATED_SPOTIFY_PLAYLIST_IDS }
+        val localSpotify = cur.spotifyPlaylists.filterNot { it.id in CURATED_SPOTIFY_PLAYLIST_IDS }
         persist(
             cur.copy(
                 libraryUpdatedAtMs = merged.updatedAtMs.coerceAtLeast(cur.libraryUpdatedAtMs),
                 likedTracks = merged.likedTracks,
                 recentTracks = merged.recentTracks,
                 customPlaylists = merged.customPlaylists,
-                spotifyPlaylists = merged.spotifyPlaylists.ifEmpty { cur.spotifyPlaylists },
-                savedSpotifyPlaylistIds = (cur.savedSpotifyPlaylistIds + merged.spotifyPlaylists.mapNotNull { it.id.takeIf(String::isNotBlank) }).distinct(),
+                spotifyPlaylists = mergedSpotify.ifEmpty { localSpotify },
+                savedSpotifyPlaylistIds = (
+                    cur.savedSpotifyPlaylistIds + mergedSpotify.mapNotNull { it.id.takeIf(String::isNotBlank) }
+                    ).filterNot { it in CURATED_SPOTIFY_PLAYLIST_IDS }.distinct(),
                 tasteArtists = merged.tasteArtists,
                 themeId = merged.themeId?.takeIf { it.isNotBlank() } ?: cur.themeId,
                 quality = merged.quality?.takeIf { it.isNotBlank() } ?: cur.quality,
@@ -184,7 +205,9 @@ class GlassStore(context: Context) {
     )
 
     suspend fun saveSpotifyPlaylists(items: List<PlaylistSummary>) {
-        val deduped = items.filter { it.id.isNotBlank() }.distinctBy { it.id }
+        val deduped = items
+            .filter { it.id.isNotBlank() && it.id !in CURATED_SPOTIFY_PLAYLIST_IDS }
+            .distinctBy { it.id }
         if (deduped.isEmpty()) return
         val cur = _state.value
         val curIds = cur.spotifyPlaylists.map { it.id to it.cover }
@@ -193,7 +216,9 @@ class GlassStore(context: Context) {
         persist(
             cur.copy(
                 spotifyPlaylists = deduped,
-                savedSpotifyPlaylistIds = (cur.savedSpotifyPlaylistIds + deduped.map { it.id }).distinct(),
+                savedSpotifyPlaylistIds = (cur.savedSpotifyPlaylistIds + deduped.map { it.id })
+                    .filterNot { it in CURATED_SPOTIFY_PLAYLIST_IDS }
+                    .distinct(),
             ),
         )
     }

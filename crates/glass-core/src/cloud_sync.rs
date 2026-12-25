@@ -937,6 +937,15 @@ fn merge_playlists(primary: Vec<Value>, secondary: Vec<Value>) -> Vec<Value> {
     order.into_iter().filter_map(|id| map.remove(&id)).collect()
 }
 
+fn is_curated_spotify_playlist(pl: &Value) -> bool {
+    let Some(pid) = pl.get("id").and_then(Value::as_str).map(str::trim) else {
+        return false;
+    };
+    crate::spotify::CURATED_PLAYLISTS
+        .iter()
+        .any(|(curated_id, _)| *curated_id == pid)
+}
+
 pub fn merge_library_states(local: SyncLibraryPayload, remote: SyncLibraryPayload) -> SyncLibraryPayload {
     let local_newer = local.updated_at_ms >= remote.updated_at_ms;
     let (primary, secondary) = if local_newer {
@@ -954,12 +963,17 @@ pub fn merge_library_states(local: SyncLibraryPayload, remote: SyncLibraryPayloa
         }
     }
 
+    let spotify_playlists = merge_playlists(primary.spotify_playlists, secondary.spotify_playlists)
+        .into_iter()
+        .filter(|pl| !is_curated_spotify_playlist(pl))
+        .collect();
+
     SyncLibraryPayload {
         updated_at_ms: primary.updated_at_ms.max(secondary.updated_at_ms),
         liked_tracks: union_tracks(primary.liked_tracks, secondary.liked_tracks, 2000),
         recent_tracks: union_tracks(primary.recent_tracks, secondary.recent_tracks, 40),
         custom_playlists: merge_playlists(primary.custom_playlists, secondary.custom_playlists),
-        spotify_playlists: merge_playlists(primary.spotify_playlists, secondary.spotify_playlists),
+        spotify_playlists,
         taste_artists,
         theme_id: primary.theme_id.or(secondary.theme_id),
         quality: primary.quality.or(secondary.quality),
@@ -1019,6 +1033,33 @@ mod tests {
         assert_eq!(merged.taste_artists.len(), 2);
         let p1_tracks = merged.custom_playlists[0]["tracks"].as_array().unwrap();
         assert_eq!(p1_tracks.len(), 2);
+    }
+
+    #[test]
+    fn strips_curated_editorial_playlists_during_merge() {
+        let local = SyncLibraryPayload {
+            updated_at_ms: 100,
+            spotify_playlists: vec![
+                json!({"id": "37i9dQZF1DX4dyzvuaRJ0n", "name": "mint"}),
+                json!({"id": "user_pl_1", "name": "buzz", "source": "spotify-personal"}),
+            ],
+            ..Default::default()
+        };
+        let remote = SyncLibraryPayload {
+            updated_at_ms: 50,
+            spotify_playlists: vec![
+                json!({"id": "37i9dQZF1DX4JAvHpjipBk", "name": "New Music Friday"}),
+                json!({"id": "user_pl_2", "name": "yearning", "source": "spotify-personal"}),
+            ],
+            ..Default::default()
+        };
+        let merged = merge_library_states(local, remote);
+        let ids: Vec<&str> = merged
+            .spotify_playlists
+            .iter()
+            .filter_map(|p| p.get("id").and_then(Value::as_str))
+            .collect();
+        assert_eq!(ids, vec!["user_pl_1", "user_pl_2"]);
     }
 
     #[test]

@@ -1,3 +1,14 @@
+export const CURATED_SPOTIFY_IDS = new Set([
+  "37i9dQZF1DXcBWIGoYBM5M",
+  "37i9dQZEVXbMDoHDwVN2tF",
+  "37i9dQZF1DX4WYpdgoIcn6",
+  "37i9dQZF1DX0XUsuxWHRQd",
+  "37i9dQZF1DWWQRwui0ExPn",
+  "37i9dQZF1DX4dyzvuaRJ0n",
+  "37i9dQZF1DX4JAvHpjipBk",
+  "37i9dQZF1DX4o1oenSJRJd",
+]);
+
 export async function searchTracks(query, limit = 20, signal = undefined) {
   const params = new URLSearchParams({
     q: query,
