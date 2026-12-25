@@ -42,6 +42,24 @@ class GlassStore(context: Context) {
 
     suspend fun setQuality(quality: AudioQuality) = persist(_state.value.copy(quality = quality.apiValue))
 
+    suspend fun saveEq(enabled: Boolean, preset: String, bandsDb: List<Float>) {
+        val norm = List(10) { i -> (bandsDb.getOrNull(i) ?: 0f).coerceIn(-12f, 12f) }
+        AudioEqBus.update(enabled, norm)
+        persist(_state.value.copy(eqEnabled = enabled, eqPreset = preset, eqBandsDb = norm))
+    }
+
+    suspend fun addOfflineTrack(track: Track) {
+        val cur = _state.value.offlineTracks.filterNot { it.stableKey == track.stableKey || (!track.id.isNullOrBlank() && it.id == track.id) }
+        persist(_state.value.copy(offlineTracks = listOf(track) + cur))
+    }
+
+    suspend fun removeOfflineTrack(track: Track) {
+        val next = _state.value.offlineTracks.filterNot { it.stableKey == track.stableKey || (!track.id.isNullOrBlank() && it.id == track.id) }
+        persist(_state.value.copy(offlineTracks = next))
+    }
+
+    suspend fun clearOfflineTracks() = persist(_state.value.copy(offlineTracks = emptyList()))
+
     fun isLiked(track: Track?): Boolean {
         if (track == null) return false
         return _state.value.likedTracks.any { it.stableKey == track.stableKey }

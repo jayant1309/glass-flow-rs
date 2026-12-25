@@ -157,6 +157,17 @@ object GlassApi {
     suspend fun connectSetPeerPin(peerId: String, pin: String): ConnectOkResponse =
         postJson("/api/connect/peers/pin", ConnectPeerPinRequest(peerId, pin))
 
+    suspend fun connectUpdateIdentity(name: String, deviceType: String = "android") {
+        try {
+            postJson<ConnectDeviceIdentityUpdate, ConnectDeviceInfo>(
+                "/api/connect/identity",
+                ConnectDeviceIdentityUpdate(name = name, deviceType = deviceType),
+            )
+        } catch (_: Throwable) {
+            // Best-effort identity update
+        }
+    }
+
     class PairingRequiredException(val peerId: String, message: String) : Exception(message)
 
     suspend fun connectPostState(snapshot: ConnectPlaybackSnapshot) {

@@ -1,6 +1,8 @@
 package com.jayant.glassflow.nativeapp.ui
 
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -83,6 +85,7 @@ import com.jayant.glassflow.nativeapp.ExploreAlbum
 import com.jayant.glassflow.nativeapp.ExploreResponse
 import com.jayant.glassflow.nativeapp.GlassApi
 import com.jayant.glassflow.nativeapp.GlassStore
+import com.jayant.glassflow.nativeapp.OfflineCache
 import com.jayant.glassflow.nativeapp.PersonalizedHomeResponse
 import com.jayant.glassflow.nativeapp.PlaybackController
 import com.jayant.glassflow.nativeapp.PlaylistDetail
@@ -156,6 +159,10 @@ fun GlassFlowApp(
     var lyricsOpen by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
+    var eqOpen by remember { mutableStateOf(false) }
+    var sleepTimerOpen by remember { mutableStateOf(false) }
+    var downloadingOfflineId by remember { mutableStateOf<String?>(null) }
+    var offlineBytes by remember { mutableStateOf(OfflineCache.totalBytes(context)) }
     var addPlaylistOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var cdMode by remember { mutableStateOf(false) }
@@ -335,6 +342,24 @@ fun GlassFlowApp(
 
     LaunchedEffect(serverReady) {
         if (serverReady) {
+            val sysName = try {
+                val g = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N_MR1) {
+                    Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.trim()
+                } else null
+                when {
+                    !g.isNullOrBlank() && !g.equals("android", ignoreCase = true) -> g
+                    Build.MODEL.isNotBlank() -> {
+                        val mfg = Build.MANUFACTURER.orEmpty().trim()
+                        val model = Build.MODEL.trim()
+                        if (model.startsWith(mfg, ignoreCase = true) || mfg.isEmpty()) model
+                        else "${mfg.replaceFirstChar { it.uppercase() }} $model"
+                    }
+                    else -> "Android Phone"
+                }
+            } catch (_: Throwable) {
+                Build.MODEL.ifBlank { "Android Phone" }
+            }
+            GlassApi.connectUpdateIdentity(sysName, "android")
             loadHome()
             loadExplore()
             checkForUpdates(silent = true)
@@ -526,11 +551,13 @@ fun GlassFlowApp(
         }
     }
 
-    BackHandler(enabled = settingsOpen || devicesOpen || artistSheet != null || moreOpen || queueOpen || addPlaylistOpen || detailSheet != null || lyricsOpen || playerExpanded || currentTab != AppTab.HOME) {
+    BackHandler(enabled = eqOpen || sleepTimerOpen || settingsOpen || devicesOpen || artistSheet != null || moreOpen || queueOpen || addPlaylistOpen || detailSheet != null || lyricsOpen || playerExpanded || currentTab != AppTab.HOME) {
         when {
             detailSheet != null -> detailSheet = null
             artistSheet != null -> artistSheet = null
             devicesOpen -> devicesOpen = false
+            eqOpen -> eqOpen = false
+            sleepTimerOpen -> sleepTimerOpen = false
             addPlaylistOpen -> addPlaylistOpen = false
             moreOpen -> moreOpen = false
             queueOpen -> queueOpen = false
@@ -685,6 +712,8 @@ fun GlassFlowApp(
                     AppTab.LIBRARY -> LibraryScreen(
                         likedTracks = storeState.likedTracks,
                         recentTracks = storeState.recentTracks,
+                        offlineTracks = storeState.offlineTracks,
+                        offlineSizeMb = String.format("%.1f MB saved offline", offlineBytes / (1024f * 1024f)),
                         playlists = storeState.customPlaylists,
                         spotifyPlaylists = (homeData?.savedPlaylists.orEmpty() + homeData?.playlists.orEmpty()).distinctBy { it.id },
                         palette = palette,
@@ -708,6 +737,24 @@ fun GlassFlowApp(
                             }
                         },
                         onCreatePlaylist = { name -> scope.launch { store.createPlaylist(name); showToast("Playlist created") } },
+                        onRemoveOffline = { tr ->
+                            haptics.reject()
+                            OfflineCache.remove(context, tr.id)
+                            offlineBytes = OfflineCache.totalBytes(context)
+                            scope.launch {
+                                store.removeOfflineTrack(tr)
+                                showToast("Removed offline copy")
+                            }
+                        },
+                        onClearOffline = {
+                            haptics.reject()
+                            OfflineCache.clearAll(context)
+                            offlineBytes = OfflineCache.totalBytes(context)
+                            scope.launch {
+                                store.clearOfflineTracks()
+                                showToast("Offline cache cleared")
+                            }
+                        },
                         onImportSpotifyUrl = { url ->
                             scope.launch {
                                 try {
@@ -995,12 +1042,25 @@ fun GlassFlowApp(
             )
         }
         if (moreOpen) {
+            val activeTr = displayedPlayback.activeTrack
+            val isSavedOffline = activeTr != null && (OfflineCache.isCached(context, activeTr) || storeState.offlineTracks.any { it.stableKey == activeTr.stableKey })
+            val sleepMs = playback.sleepRemainingMs
+            val sleepLabel = when {
+                playback.sleepEndOfTrack -> "End of track"
+                sleepMs != null && sleepMs > 0L -> formatSleepRemaining(sleepMs)
+                else -> null
+            }
             MoreBottomSheet(
                 playback = displayedPlayback,
                 palette = palette,
                 accent = accent,
                 isRemote = remotePeer != null,
                 remoteDeviceName = remotePeer?.name,
+                isOfflineSaved = isSavedOffline,
+                downloadingOffline = activeTr != null && downloadingOfflineId == activeTr.stableKey,
+                eqEnabled = storeState.eqEnabled,
+                eqPreset = storeState.eqPreset,
+                sleepLabel = sleepLabel,
                 onDismiss = { moreOpen = false },
                 onToggleShuffle = {
                     haptics.tick()
@@ -1028,6 +1088,81 @@ fun GlassFlowApp(
                 onAddToPlaylist = { haptics.tick(); addPlaylistOpen = true },
                 onOpenArtist = {
                     displayedPlayback.activeTrack?.artist?.let { openArtist(it) }
+                },
+                onToggleOffline = {
+                    val tr = activeTr ?: return@MoreBottomSheet
+                    if (isSavedOffline) {
+                        haptics.reject()
+                        OfflineCache.remove(context, tr.id)
+                        offlineBytes = OfflineCache.totalBytes(context)
+                        scope.launch {
+                            store.removeOfflineTrack(tr)
+                            showToast("Removed offline copy")
+                        }
+                    } else {
+                        haptics.confirm()
+                        downloadingOfflineId = tr.stableKey
+                        showToast("Saving ${tr.title} offline…")
+                        scope.launch {
+                            val res = OfflineCache.download(context, tr, playback.quality.apiValue)
+                            downloadingOfflineId = null
+                            res.fold(
+                                onSuccess = { saved ->
+                                    store.addOfflineTrack(saved)
+                                    offlineBytes = OfflineCache.totalBytes(context)
+                                    showToast("Saved offline: ${saved.title}")
+                                },
+                                onFailure = { err ->
+                                    showToast("Offline save failed: ${err.message ?: "error"}")
+                                },
+                            )
+                        }
+                    }
+                },
+                onOpenEq = { haptics.tick(); eqOpen = true },
+                onOpenSleepTimer = { haptics.tick(); sleepTimerOpen = true },
+            )
+        }
+        if (eqOpen) {
+            EqualizerBottomSheet(
+                eqEnabled = storeState.eqEnabled,
+                eqPreset = storeState.eqPreset,
+                eqBandsDb = storeState.eqBandsDb,
+                palette = palette,
+                accent = accent,
+                onDismiss = { eqOpen = false },
+                onToggleEnabled = { enabled ->
+                    scope.launch { store.saveEq(enabled, storeState.eqPreset, storeState.eqBandsDb) }
+                },
+                onSelectPreset = { name, vals ->
+                    scope.launch { store.saveEq(true, name, vals.toList()) }
+                },
+                onChangeBand = { idx, gain ->
+                    val next = storeState.eqBandsDb.toMutableList()
+                    while (next.size < 10) next.add(0f)
+                    next[idx] = gain
+                    scope.launch { store.saveEq(true, "Custom", next) }
+                },
+            )
+        }
+        if (sleepTimerOpen) {
+            SleepTimerBottomSheet(
+                remainingMs = playback.sleepRemainingMs,
+                endOfTrack = playback.sleepEndOfTrack,
+                palette = palette,
+                accent = accent,
+                onDismiss = { sleepTimerOpen = false },
+                onPickMinutes = { mins ->
+                    player.setSleepTimerMinutes(mins)
+                    showToast("Sleep timer: $mins min")
+                },
+                onPickEndOfTrack = {
+                    player.setSleepEndOfTrack()
+                    showToast("Stops after this track")
+                },
+                onCancel = {
+                    player.cancelSleepTimer()
+                    showToast("Sleep timer off")
                 },
             )
         }

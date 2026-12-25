@@ -49,7 +49,8 @@ class GlassPlaybackService : MediaSessionService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        // Tap decoded PCM directly inside ExoPlayer for zero-permission music-reactive aurora.
+        // Tap decoded PCM directly inside ExoPlayer: 10-band EQ first, then spectrum FFT for aurora.
+        val eqProcessor = AudioEqProcessor()
         val spectrumProcessor = AudioSpectrumProcessor()
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -60,7 +61,7 @@ class GlassPlaybackService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(spectrumProcessor))
+                    .setAudioProcessors(arrayOf(eqProcessor, spectrumProcessor))
                     .build()
             }
         }

@@ -223,6 +223,7 @@ data class GlassStoreSnapshot(
     val quality: String = "high",
     val likedTracks: List<Track> = emptyList(),
     val recentTracks: List<Track> = emptyList(),
+    val offlineTracks: List<Track> = emptyList(),
     val customPlaylists: List<CustomPlaylist> = emptyList(),
     val tasteArtists: List<String> = emptyList(),
     val savedSpotifyPlaylistIds: List<String> = emptyList(),
@@ -230,6 +231,15 @@ data class GlassStoreSnapshot(
     val spotifyAccessToken: String = "",
     val spotifyRefreshToken: String = "",
     val spotifyExpiresAtMs: Long = 0L,
+    val eqEnabled: Boolean = false,
+    val eqPreset: String = "Flat",
+    val eqBandsDb: List<Float> = List(10) { 0f },
+)
+
+@Serializable
+data class ConnectDeviceIdentityUpdate(
+    val name: String,
+    val deviceType: String = "android",
 )
 
 @Serializable

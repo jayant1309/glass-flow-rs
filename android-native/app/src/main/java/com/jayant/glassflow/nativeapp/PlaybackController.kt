@@ -33,6 +33,8 @@ data class PlaybackUiState(
     val repeat: RepeatMode = RepeatMode.OFF,
     val lyrics: LyricsResponse? = null,
     val lyricsLoading: Boolean = false,
+    val sleepRemainingMs: Long? = null,
+    val sleepEndOfTrack: Boolean = false,
     val error: String? = null,
 ) {
     val activeTrack: Track?
@@ -49,6 +51,7 @@ class PlaybackController(
     private var loadJob: Job? = null
     private var radioJob: Job? = null
     private var lyricsJob: Job? = null
+    private var sleepJob: Job? = null
 
     private val _state = MutableStateFlow(
         PlaybackUiState(
@@ -59,6 +62,7 @@ class PlaybackController(
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
 
     init {
+        AudioEqBus.update(store.state.value.eqEnabled, store.state.value.eqBandsDb)
         MediaSessionTransport.onNext = { skipNext(autoAdvance = false) }
         MediaSessionTransport.onPrev = { skipPrevious() }
         connectService()
@@ -91,6 +95,12 @@ class PlaybackController(
             val loading = playbackState == Player.STATE_BUFFERING
             _state.value = _state.value.copy(isLoading = loading)
             if (playbackState == Player.STATE_ENDED) {
+                if (_state.value.sleepEndOfTrack) {
+                    cancelSleepTimer()
+                    pause()
+                    seekTo(0L)
+                    return
+                }
                 if (_state.value.repeat == RepeatMode.ONE) {
                     seekTo(0L)
                     controller?.play()
@@ -166,9 +176,18 @@ class PlaybackController(
 
                 val qVal = _state.value.quality.apiValue
                 val currentTrack = _state.value.queue.getOrNull(index) ?: track
+                val offlineFile = OfflineCache.fileFor(context, resolvedId)
+                val streamUri = if (offlineFile != null) {
+                    Uri.fromFile(offlineFile)
+                } else {
+                    Uri.parse(GlassApi.streamUrl(resolvedId, qVal))
+                }
+                if (offlineFile != null) {
+                    _state.value = _state.value.copy(codecLabel = "OFFLINE")
+                }
                 val item = MediaItem.Builder()
                     .setMediaId(resolvedId)
-                    .setUri(GlassApi.streamUrl(resolvedId, qVal))
+                    .setUri(streamUri)
                     .setMediaMetadata(
                         MediaMetadata.Builder()
                             .setTitle(currentTrack.title)
@@ -187,14 +206,16 @@ class PlaybackController(
                 store.recordRecent(currentTrack.copy(id = resolvedId))
 
                 // Populate live codec/bitrate badge & pre-cache current head
-                launch {
-                    try {
-                        val prep = GlassApi.prepare(resolvedId, qVal)
-                        if (_state.value.activeTrack?.id == resolvedId) {
-                            _state.value = _state.value.copy(codecLabel = "${prep.codec} ${prep.bitrateKbps}k")
+                if (offlineFile == null) {
+                    launch {
+                        try {
+                            val prep = GlassApi.prepare(resolvedId, qVal)
+                            if (_state.value.activeTrack?.id == resolvedId) {
+                                _state.value = _state.value.copy(codecLabel = "${prep.codec} ${prep.bitrateKbps}k")
+                            }
+                        } catch (_: Throwable) {
+                            // Optional metadata
                         }
-                    } catch (_: Throwable) {
-                        // Optional metadata
                     }
                 }
 
@@ -441,6 +462,38 @@ class PlaybackController(
         _state.value = _state.value.copy(queue = listOf(active), activeIndex = 0)
     }
 
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepJob?.cancel()
+        if (minutes <= 0) {
+            _state.value = _state.value.copy(sleepRemainingMs = null, sleepEndOfTrack = false)
+            return
+        }
+        val deadline = System.currentTimeMillis() + minutes * 60_000L
+        _state.value = _state.value.copy(sleepRemainingMs = minutes * 60_000L, sleepEndOfTrack = false)
+        sleepJob = scope.launch {
+            while (isActive) {
+                val left = (deadline - System.currentTimeMillis()).coerceAtLeast(0L)
+                _state.value = _state.value.copy(sleepRemainingMs = left)
+                if (left <= 0L) {
+                    pause()
+                    _state.value = _state.value.copy(sleepRemainingMs = null, sleepEndOfTrack = false)
+                    break
+                }
+                delay(1000L)
+            }
+        }
+    }
+
+    fun setSleepEndOfTrack() {
+        sleepJob?.cancel()
+        _state.value = _state.value.copy(sleepRemainingMs = null, sleepEndOfTrack = true)
+    }
+
+    fun cancelSleepTimer() {
+        sleepJob?.cancel()
+        _state.value = _state.value.copy(sleepRemainingMs = null, sleepEndOfTrack = false)
+    }
+
     fun clearError() {
         _state.value = _state.value.copy(error = null)
     }
@@ -450,6 +503,7 @@ class PlaybackController(
         loadJob?.cancel()
         radioJob?.cancel()
         lyricsJob?.cancel()
+        sleepJob?.cancel()
         controller?.removeListener(playerListener)
         controller?.release()
         controller = null

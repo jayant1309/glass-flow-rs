@@ -30,12 +30,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -344,12 +348,20 @@ fun MoreBottomSheet(
     accent: Color,
     isRemote: Boolean = false,
     remoteDeviceName: String? = null,
+    isOfflineSaved: Boolean = false,
+    downloadingOffline: Boolean = false,
+    eqEnabled: Boolean = false,
+    eqPreset: String = "Flat",
+    sleepLabel: String? = null,
     onDismiss: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectQuality: (AudioQuality) -> Unit,
     onAddToPlaylist: () -> Unit,
     onOpenArtist: () -> Unit = {},
+    onToggleOffline: () -> Unit = {},
+    onOpenEq: () -> Unit = {},
+    onOpenSleepTimer: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberGlassHaptics()
@@ -359,7 +371,7 @@ fun MoreBottomSheet(
         containerColor = palette.surfaceStrong,
         contentColor = palette.textPrimary,
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 6.dp)) {
             SheetActionRow(
                 label = if (playback.shuffle) "Shuffle: On" else "Shuffle: Off",
                 icon = Icons.Rounded.Shuffle,
@@ -385,6 +397,35 @@ fun MoreBottomSheet(
                 accent = palette.textPrimary,
                 onClick = { onDismiss(); onAddToPlaylist() },
             )
+            if (!isRemote && playback.activeTrack != null) {
+                SheetActionRow(
+                    label = when {
+                        downloadingOffline -> "Saving Offline…"
+                        isOfflineSaved -> "Saved Offline (Tap to Remove)"
+                        else -> "Save Offline"
+                    },
+                    icon = if (isOfflineSaved) Icons.Rounded.CloudDone else Icons.Rounded.Download,
+                    palette = palette,
+                    accent = if (isOfflineSaved) accent else palette.textPrimary,
+                    onClick = { if (!downloadingOffline) { onDismiss(); onToggleOffline() } },
+                )
+            }
+            if (!isRemote) {
+                SheetActionRow(
+                    label = if (eqEnabled) "Equalizer: $eqPreset" else "Equalizer: Off",
+                    icon = Icons.Rounded.GraphicEq,
+                    palette = palette,
+                    accent = if (eqEnabled) accent else palette.textPrimary,
+                    onClick = { onDismiss(); onOpenEq() },
+                )
+                SheetActionRow(
+                    label = if (!sleepLabel.isNullOrBlank()) "Sleep Timer: $sleepLabel" else "Sleep Timer: Off",
+                    icon = Icons.Rounded.Timer,
+                    palette = palette,
+                    accent = if (!sleepLabel.isNullOrBlank()) accent else palette.textPrimary,
+                    onClick = { onDismiss(); onOpenSleepTimer() },
+                )
+            }
             if (!playback.activeTrack?.artist.isNullOrBlank()) {
                 SheetActionRow(
                     label = "Go to Artist",
@@ -576,7 +617,6 @@ fun SettingsBottomSheet(
                             if (active) Icon(Icons.Rounded.Check, null, tint = accent, modifier = Modifier.size(18.dp))
                         }
                     }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
             Spacer(Modifier.height(12.dp))

@@ -261,10 +261,35 @@ fn default_device_name() -> String {
             return trimmed.to_string();
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("scutil")
+            .args(["--get", "ComputerName"])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+        }
+    }
     if let Ok(host) = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")) {
         let short = host.split('.').next().unwrap_or(&host).trim();
         if !short.is_empty() && short != "localhost" {
             return short.to_string();
+        }
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(out) = std::process::Command::new("hostname").arg("-s").output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() && s != "localhost" {
+                    return s;
+                }
+            }
         }
     }
     if cfg!(target_os = "macos") {

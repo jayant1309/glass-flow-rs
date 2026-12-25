@@ -31,15 +31,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.MicExternalOn
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -84,17 +96,25 @@ private val SEED_ARTISTS = listOf(
     "Billie Eilish", "Daft Punk", "Lana Del Rey", "Drake",
 )
 
+private data class GenreCardSpec(
+    val title: String,
+    val start: Color,
+    val end: Color,
+    val icon: ImageVector,
+    val accentGlow: Color,
+)
+
 private val GENRE_CARDS = listOf(
-    "Hip-Hop" to Color(0xFF3E2723),
-    "R&B & Soul" to Color(0xFF3E2030),
-    "Indie & Alt" to Color(0xFF173128),
-    "Electronic" to Color(0xFF182C3D),
-    "Pop" to Color(0xFF2D1F3F),
-    "Rock" to Color(0xFF3B1E1E),
-    "Lo-Fi" to Color(0xFF1E2433),
-    "Bollywood" to Color(0xFF352F1A),
-    "Late Night" to Color(0xFF1C2029),
-    "Synthwave" to Color(0xFF321E3A),
+    GenreCardSpec("Hip-Hop", Color(0xFF7C2D12), Color(0xFF3E1C14), Icons.Rounded.MicExternalOn, Color(0xFFFB923C)),
+    GenreCardSpec("R&B & Soul", Color(0xFF831843), Color(0xFF3B152A), Icons.Rounded.Favorite, Color(0xFFF472B6)),
+    GenreCardSpec("Indie & Alt", Color(0xFF065F46), Color(0xFF102A22), Icons.Rounded.Album, Color(0xFF34D399)),
+    GenreCardSpec("Electronic", Color(0xFF1E3A8A), Color(0xFF122338), Icons.Rounded.ElectricBolt, Color(0xFF60A5FA)),
+    GenreCardSpec("Pop", Color(0xFF581C87), Color(0xFF28133A), Icons.Rounded.AutoAwesome, Color(0xFFC084FC)),
+    GenreCardSpec("Rock", Color(0xFF7F1D1D), Color(0xFF321316), Icons.Rounded.GraphicEq, Color(0xFFF87171)),
+    GenreCardSpec("Lo-Fi", Color(0xFF312E81), Color(0xFF181C2E), Icons.Rounded.Headphones, Color(0xFF818CF8)),
+    GenreCardSpec("Bollywood", Color(0xFF78350F), Color(0xFF2E2212), Icons.Rounded.Movie, Color(0xFFFBBF24)),
+    GenreCardSpec("Late Night", Color(0xFF1E293B), Color(0xFF0F141E), Icons.Rounded.Bedtime, Color(0xFF94A3B8)),
+    GenreCardSpec("Synthwave", Color(0xFF701A75), Color(0xFF261233), Icons.Rounded.MusicNote, Color(0xFFE879F9)),
 )
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -433,6 +453,8 @@ fun ExploreScreen(
 fun LibraryScreen(
     likedTracks: List<Track>,
     recentTracks: List<Track>,
+    offlineTracks: List<Track> = emptyList(),
+    offlineSizeMb: String = "0.0 MB",
     playlists: List<CustomPlaylist>,
     spotifyPlaylists: List<PlaylistSummary>,
     palette: GlassPalette,
@@ -447,8 +469,10 @@ fun LibraryScreen(
     onCreatePlaylist: (String) -> Unit,
     onImportSpotifyUrl: (String) -> Unit,
     onClearRecent: () -> Unit,
+    onRemoveOffline: (Track) -> Unit = {},
+    onClearOffline: () -> Unit = {},
 ) {
-    var mode by remember { mutableStateOf(0) } // 0 = Playlists, 1 = Liked, 2 = History
+    var mode by remember { mutableStateOf(0) } // 0 = Playlists, 1 = Liked, 2 = History, 3 = Offline
     val haptics = rememberGlassHaptics()
     var showCreate by remember { mutableStateOf(false) }
     var showImport by remember { mutableStateOf(false) }
@@ -466,14 +490,16 @@ fun LibraryScreen(
             }
         }
         item {
-            Row(
+            LazyRow(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(palette.surface)
                     .border(1.dp, palette.border, CircleShape)
                     .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                listOf("Playlists", "Liked", "History").forEachIndexed { i, label ->
+                val tabs = listOf("Playlists", "Liked", "History", "Offline")
+                itemsIndexed(tabs) { i, label ->
                     val active = mode == i
                     Box(
                         modifier = Modifier
@@ -483,13 +509,14 @@ fun LibraryScreen(
                                 if (mode != i) haptics.tick()
                                 mode = i
                             }
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                     ) {
                         Text(
                             label,
                             color = if (active) contrastOn(accent) else palette.textSecondary,
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     }
                 }
@@ -644,7 +671,7 @@ fun LibraryScreen(
                     )
                 }
             }
-        } else {
+        } else if (mode == 2) {
             item {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.History, null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
@@ -677,6 +704,49 @@ fun LibraryScreen(
                         isCurrent = tr.stableKey == activeTrackKey,
                         isPlaying = isPlaying,
                         onClick = { onPlayTracks(recentTracks, idx) },
+                    )
+                }
+            }
+        } else {
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.CloudDone, null, tint = accent, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Offline (${offlineTracks.size})",
+                            color = palette.textPrimary,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(offlineSizeMb, color = palette.textSecondary, fontSize = 12.sp)
+                    }
+                    if (offlineTracks.isNotEmpty()) {
+                        PillButton("Clear", Icons.Rounded.DeleteOutline, palette, onClick = onClearOffline)
+                    }
+                }
+            }
+
+            if (offlineTracks.isEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                        Text("Tap More (•••) → Save Offline on any song.", color = palette.textSecondary, fontSize = 14.sp)
+                    }
+                }
+            } else {
+                itemsIndexed(offlineTracks) { idx, tr ->
+                    TrackRowCard(
+                        track = tr,
+                        palette = palette,
+                        accent = accent,
+                        isCurrent = tr.stableKey == activeTrackKey,
+                        isPlaying = isPlaying,
+                        onClick = { onPlayTracks(offlineTracks, idx) },
+                        trailing = {
+                            IconButton(onClick = { onRemoveOffline(tr) }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove offline", tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        },
                     )
                 }
             }
@@ -749,19 +819,49 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = contentBottomPad),
             ) {
-                items(GENRE_CARDS) { (title, color) ->
+                items(GENRE_CARDS) { card ->
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(90.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.55f))))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
-                            .clickable { query = title }
-                            .padding(14.dp),
-                        contentAlignment = Alignment.BottomStart,
+                            .height(96.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Brush.linearGradient(listOf(card.start, card.end)))
+                            .border(0.8.dp, card.accentGlow.copy(alpha = 0.28f), RoundedCornerShape(22.dp))
+                            .clickable { query = card.title },
                     ) {
-                        Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        // Subtle radial glow halo
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(86.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(card.accentGlow.copy(alpha = 0.28f), Color.Transparent)
+                                    )
+                                ),
+                        )
+                        // Angled glass badge icon on right
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 10.dp, bottom = 6.dp)
+                                .size(48.dp)
+                                .rotate(-12f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(card.icon, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(26.dp))
+                        }
+                        Text(
+                            card.title,
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
+                        )
                     }
                 }
             }
