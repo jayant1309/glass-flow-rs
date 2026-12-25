@@ -1767,257 +1767,65 @@ body.view-player .lyrics-close-btn {
   color: #fff;
 }
 
-/* Liquid-glass Lyrics Source Switcher Popover */
-.ls-anchor {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.ls-trigger {
+/* Lyrics Translate pill & inline translated lines */
+.lyrics-translate-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   cursor: pointer;
-  white-space: nowrap;
 }
 
-.ls-trigger.is-compact {
-  display: inline-flex;
-  align-items: center;
+.lyrics-translate-btn.is-compact {
   gap: 3px;
 }
 
-.ls-chevron {
-  width: 12px;
-  height: 12px;
-  opacity: 0.72;
-  transition: transform 220ms var(--ease-fluid);
-}
-
-.ls-trigger[aria-expanded="true"] .ls-chevron {
-  transform: rotate(180deg);
-}
-
-.ls-trigger[aria-expanded="true"] {
-  background: rgba(255, 255, 255, 0.22);
-  color: #fff;
-}
-
-.ls-popover {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  width: 268px;
-  border-radius: 22px;
-  padding: 7px;
-  background: linear-gradient(
-    180deg,
-    rgba(28, 28, 34, 0.76) 0%,
-    rgba(14, 14, 18, 0.86) 100%
-  );
-  backdrop-filter: blur(44px) saturate(210%) brightness(1.06);
-  -webkit-backdrop-filter: blur(44px) saturate(210%) brightness(1.06);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.52),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.96);
-  transform-origin: top right;
-  animation: lsPopoverDown 220ms var(--ease-fluid);
-  z-index: 120;
-}
-
-.ls-popover::before,
-.ls-popover::after {
-  display: none !important;
-}
-
-@keyframes lsPopoverDown {
-  from {
-    opacity: 0;
-    transform: translate3d(0, -8px, 0) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-.ls-pop-inner {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ls-pop-header {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.48);
-  padding: 6px 11px 5px;
-}
-
-.ls-pop-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ls-pop-item {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 14px;
-  background: transparent;
-  border: 1px solid transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background 180ms ease, border-color 180ms ease, transform 140ms ease;
-}
-
-.ls-pop-item:hover {
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.ls-pop-item:active {
-  transform: scale(0.985);
-}
-
-.ls-pop-item.is-active {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.22);
-}
-
-.ls-pop-meta {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: 1px;
-}
-
-.ls-pop-title {
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-.ls-pop-sub {
-  font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.54);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ls-pop-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.lyrics-translate-btn .translate-icon {
+  width: 12.5px;
+  height: 12.5px;
   flex-shrink: 0;
 }
 
-.ls-tier-pill {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  padding: 2.5px 6px;
-  border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+.lyrics-translate-btn.is-active {
+  background: rgba(52, 211, 153, 0.2);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #a7f3d0;
 }
 
-.ls-tier-pill.is-karaoke {
-  background: rgba(52, 211, 153, 0.16);
-  color: #6ee7b7;
-  border-color: rgba(52, 211, 153, 0.34);
+.lyrics-translate-btn.is-loading {
+  opacity: 0.65;
 }
 
-.ls-tier-pill.is-synced {
-  background: rgba(96, 165, 250, 0.14);
-  color: #93c5fd;
-  border-color: rgba(96, 165, 250, 0.28);
-}
-
-.ls-tier-pill.is-auto {
-  background: rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.92);
-  border-color: rgba(255, 255, 255, 0.24);
-}
-
-.ls-tier-pill.is-plain {
-  background: rgba(255, 255, 255, 0.06);
+.lyric-translation {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.58em;
+  font-weight: 500;
+  line-height: 1.32;
+  letter-spacing: 0.005em;
   color: rgba(255, 255, 255, 0.56);
-  border-color: rgba(255, 255, 255, 0.1);
 }
 
-.ls-pop-check {
-  display: inline-flex;
-  width: 14px;
-  height: 14px;
-  color: #fff;
+.np-lyric-line .lyric-translation {
+  font-size: 0.72em;
+  margin-top: 2px;
 }
 
-.ls-pop-check svg {
-  width: 14px;
-  height: 14px;
+.lyrics-plain-pair {
+  margin-bottom: 14px;
 }
 
-:root[data-theme="paper"] .ls-popover {
-  background: rgba(252, 252, 254, 0.9);
-  border-color: rgba(9, 9, 11, 0.14);
-  box-shadow:
-    0 22px 54px rgba(9, 9, 11, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  color: #09090b;
+.lyrics-plain-orig {
+  display: block;
 }
 
-:root[data-theme="paper"] .ls-pop-header {
-  color: rgba(9, 9, 11, 0.48);
-}
-
-:root[data-theme="paper"] .ls-pop-sub {
-  color: rgba(9, 9, 11, 0.56);
-}
-
-:root[data-theme="paper"] .ls-pop-item:hover,
-:root[data-theme="paper"] .ls-pop-item.is-active {
-  background: rgba(9, 9, 11, 0.07);
-  border-color: rgba(9, 9, 11, 0.12);
-}
-
-:root[data-theme="paper"] .ls-pop-check {
-  color: #09090b;
-}
-
-:root[data-theme="paper"] .ls-tier-pill.is-karaoke {
-  background: rgba(5, 150, 105, 0.12);
+:root[data-theme="paper"] .lyrics-translate-btn.is-active {
+  background: rgba(5, 150, 105, 0.14);
+  border-color: rgba(5, 150, 105, 0.34);
   color: #047857;
-  border-color: rgba(5, 150, 105, 0.28);
 }
 
-:root[data-theme="paper"] .ls-tier-pill.is-synced {
-  background: rgba(37, 99, 235, 0.1);
-  color: #1d4ed8;
-  border-color: rgba(37, 99, 235, 0.24);
-}
-
-:root[data-theme="paper"] .ls-tier-pill.is-auto {
-  background: rgba(9, 9, 11, 0.08);
-  color: #09090b;
-  border-color: rgba(9, 9, 11, 0.18);
-}
-
-:root[data-theme="paper"] .ls-trigger[aria-expanded="true"] {
-  background: rgba(9, 9, 11, 0.1);
-  color: #09090b;
+:root[data-theme="paper"] .lyric-translation {
+  color: rgba(9, 9, 11, 0.54);
 }
 
 .lyrics-manual-form {

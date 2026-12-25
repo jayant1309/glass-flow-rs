@@ -82,7 +82,6 @@ export const DEFAULT_SETTINGS = {
   showPlaylists: true,
   showRecommended: true,
 
-  lyricsSource: "auto",
   autoCheckUpdates: true,
 };
 
@@ -119,13 +118,6 @@ export function loadSettings() {
     merged.playbackSpeed = Math.max(0.5, Math.min(2.0, Number(merged.playbackSpeed) || 1.0));
     merged.crossfadeSecs = Math.max(0, Math.min(6, Math.round((Number(merged.crossfadeSecs) || 0) * 2) / 2));
     merged.preampDb = Math.max(-6, Math.min(6, Number(merged.preampDb) || 0));
-    if (
-      !["auto", "karaoke-ttml", "lyricsplus", "lrclib", "netease", "kugou", "lyricsovh"].includes(
-        merged.lyricsSource
-      )
-    ) {
-      merged.lyricsSource = "auto";
-    }
     return merged;
   } catch {
     return { ...DEFAULT_SETTINGS, eqBands: [...DEFAULT_SETTINGS.eqBands] };

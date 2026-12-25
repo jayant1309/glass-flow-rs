@@ -20,6 +20,7 @@ const KUGOU_SEARCH_URL: &str = "http://mobilecdn.kugou.com/api/v3/search/song";
 const KUGOU_CAND_URL: &str = "http://krcs.kugou.com/search";
 const KUGOU_DOWNLOAD_URL: &str = "http://lyrics.kugou.com/download";
 const LYRICS_OVH_BASE: &str = "https://api.lyrics.ovh/v1";
+const GOOGLE_TRANSLATE_URL: &str = "https://translate.googleapis.com/translate_a/single";
 const USER_AGENT: &str = "GlassMusicPlayer/1.0 (local-rust-app)";
 const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
@@ -64,8 +65,17 @@ pub fn normalize_lyrics_source(raw: Option<&str>) -> &'static str {
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TranslateLyricsResponse {
+    pub target_lang: String,
+    pub detected_lang: String,
+    pub lines: Vec<String>,
+}
+
 pub struct LyricsService {
     cache: Mutex<LruCache<(String, String, u64, String), LyricsResponse>>,
+    translate_cache: Mutex<LruCache<String, TranslateLyricsResponse>>,
 }
 
 impl Default for LyricsService {
@@ -78,7 +88,100 @@ impl LyricsService {
     pub fn new() -> Self {
         Self {
             cache: Mutex::new(LruCache::new(NonZeroUsize::new(350).unwrap())),
+            translate_cache: Mutex::new(LruCache::new(NonZeroUsize::new(150).unwrap())),
         }
+    }
+
+    pub async fn translate_lines(
+        &self,
+        client: &Client,
+        raw_lines: &[String],
+        target_lang: &str,
+    ) -> Result<TranslateLyricsResponse, String> {
+        use sha2::{Digest, Sha256};
+
+        let target = {
+            let t = target_lang.trim().to_ascii_lowercase();
+            if t.is_empty() { "en".to_string() } else { t }
+        };
+        let lines: Vec<String> = raw_lines.iter().take(250).cloned().collect();
+        if lines.is_empty() {
+            return Ok(TranslateLyricsResponse {
+                target_lang: target,
+                detected_lang: String::new(),
+                lines: Vec::new(),
+            });
+        }
+
+        let mut hasher = Sha256::new();
+        hasher.update(target.as_bytes());
+        hasher.update(b"\n");
+        for l in &lines {
+            hasher.update(l.as_bytes());
+            hasher.update(b"\n");
+        }
+        let digest = format!("{:x}", hasher.finalize());
+
+        if let Some(hit) = self.translate_cache.lock().await.get(&digest).cloned() {
+            return Ok(hit);
+        }
+
+        let chunks = chunk_translation_lines(&lines, 1200);
+        let mut translated_out = Vec::with_capacity(lines.len());
+        let mut detected_lang = String::new();
+
+        for chunk in chunks {
+            let joined = chunk.join("\n");
+            if joined.trim().is_empty() {
+                translated_out.extend(chunk);
+                continue;
+            }
+            let resp = client
+                .get(GOOGLE_TRANSLATE_URL)
+                .query(&[
+                    ("client", "gtx"),
+                    ("sl", "auto"),
+                    ("tl", target.as_str()),
+                    ("dt", "t"),
+                    ("q", joined.as_str()),
+                ])
+                .header("User-Agent", BROWSER_UA)
+                .timeout(Duration::from_secs(8))
+                .send()
+                .await
+                .map_err(|e| format!("Translation request failed: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("Translation HTTP {}", resp.status().as_u16()));
+            }
+            let body: Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("Invalid translation payload: {e}"))?;
+            let (lang, chunk_lines) = parse_gtx_translation(&body, chunk.len());
+            if detected_lang.is_empty() && !lang.is_empty() {
+                detected_lang = lang;
+            }
+            if chunk_lines.len() == chunk.len() {
+                translated_out.extend(chunk_lines);
+            } else {
+                for i in 0..chunk.len() {
+                    translated_out.push(
+                        chunk_lines
+                            .get(i)
+                            .cloned()
+                            .unwrap_or_else(|| chunk[i].clone()),
+                    );
+                }
+            }
+        }
+
+        let res = TranslateLyricsResponse {
+            target_lang: target,
+            detected_lang,
+            lines: translated_out,
+        };
+        self.translate_cache.lock().await.put(digest, res.clone());
+        Ok(res)
     }
 
     pub async fn fetch_lyrics(
@@ -153,6 +256,47 @@ impl LyricsService {
         }
         result
     }
+}
+
+fn chunk_translation_lines(lines: &[String], max_chars: usize) -> Vec<Vec<String>> {
+    let mut chunks = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    let mut cur_len = 0usize;
+    for line in lines {
+        let add = line.chars().count() + 1;
+        if !current.is_empty() && cur_len + add > max_chars {
+            chunks.push(current);
+            current = Vec::new();
+            cur_len = 0;
+        }
+        cur_len += add;
+        current.push(line.clone());
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+fn parse_gtx_translation(body: &Value, expected_lines: usize) -> (String, Vec<String>) {
+    let detected = body
+        .get(2)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut full = String::new();
+    if let Some(segments) = body.get(0).and_then(Value::as_array) {
+        for seg in segments {
+            if let Some(part) = seg.get(0).and_then(Value::as_str) {
+                full.push_str(part);
+            }
+        }
+    }
+    let mut out: Vec<String> = full.split('\n').map(|s| s.trim().to_string()).collect();
+    if out.len() > expected_lines && out.last().is_some_and(String::is_empty) {
+        out.pop();
+    }
+    (detected, out)
 }
 
 async fn fetch_auto_lyrics(
@@ -1201,5 +1345,26 @@ mod tests {
         let lines = parse_lrc(&decoded);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text, "Hello world");
+    }
+
+    #[test]
+    fn parses_gtx_translation_and_chunks_lines() {
+        let input: Vec<String> = vec!["line one".into(), "line two".into(), "line three".into()];
+        let chunks = chunk_translation_lines(&input, 20);
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0], vec!["line one", "line two"]);
+        assert_eq!(chunks[1], vec!["line three"]);
+
+        let body = serde_json::json!([
+            [
+                ["Hello\n", "Hola\n", null, null, 1],
+                ["World", "Mundo", null, null, 1]
+            ],
+            null,
+            "es"
+        ]);
+        let (lang, lines) = parse_gtx_translation(&body, 2);
+        assert_eq!(lang, "es");
+        assert_eq!(lines, vec!["Hello", "World"]);
     }
 }

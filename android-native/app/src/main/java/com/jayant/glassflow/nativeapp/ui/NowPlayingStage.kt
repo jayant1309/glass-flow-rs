@@ -61,12 +61,10 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -104,6 +102,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.jayant.glassflow.nativeapp.GlassApi
 import com.jayant.glassflow.nativeapp.LyricsLine
 import com.jayant.glassflow.nativeapp.LyricsSource
 import com.jayant.glassflow.nativeapp.PlaybackUiState
@@ -133,13 +132,11 @@ fun NowPlayingStage(
     lyricsOpen: Boolean,
     queueOpen: Boolean,
     cdMode: Boolean,
-    lyricsSource: String = "auto",
     remoteDeviceName: String? = null,
     statusTop: Dp,
     navBottom: Dp,
     onCollapse: () -> Unit,
     onToggleCdMode: () -> Unit,
-    onSelectLyricsSource: (String) -> Unit = {},
     onSelectIndex: (Int) -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
@@ -245,8 +242,6 @@ fun NowPlayingStage(
                         palette = palette,
                         accent = accent,
                         activeIdx = activeLyricIdx,
-                        lyricsSource = lyricsSource,
-                        onSelectLyricsSource = onSelectLyricsSource,
                         onSeek = onSeek,
                         onClose = onToggleLyrics,
                     )
@@ -795,119 +790,12 @@ private fun UtilityPillIcon(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun LyricsSourceBottomSheet(
-    selected: LyricsSource,
-    palette: GlassPalette,
-    accent: Color,
-    onDismiss: () -> Unit,
-    onSelect: (LyricsSource) -> Unit,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = palette.surfaceStrong,
-        contentColor = palette.textPrimary,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                "Lyrics Source",
-                color = palette.textPrimary,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-            Text(
-                "Choose a provider for word-synced karaoke or line-synced LRC.",
-                color = palette.textSecondary,
-                fontSize = 12.5.sp,
-                modifier = Modifier.padding(horizontal = 4.dp).padding(bottom = 6.dp),
-            )
-            LyricsSource.entries.forEach { src ->
-                val active = src == selected
-                val badgeColor = when (src.badge) {
-                    "KARAOKE" -> Color(0xFF34D399)
-                    "SYNCED" -> Color(0xFF60A5FA)
-                    "AUTO" -> accent
-                    else -> palette.textSecondary
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (active) accent.copy(alpha = 0.16f) else palette.surface)
-                        .border(
-                            width = if (active) 1.dp else 0.8.dp,
-                            color = if (active) accent.copy(alpha = 0.72f) else palette.border,
-                            shape = RoundedCornerShape(16.dp),
-                        )
-                        .clickable { onSelect(src) }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            src.label,
-                            color = palette.textPrimary,
-                            fontSize = 14.5.sp,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                        Text(
-                            src.subtitle,
-                            color = palette.textSecondary,
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(badgeColor.copy(alpha = 0.16f))
-                            .border(0.7.dp, badgeColor.copy(alpha = 0.36f), CircleShape)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            src.badge,
-                            color = badgeColor,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.7.sp,
-                        )
-                    }
-                    if (active) {
-                        Icon(
-                            Icons.Rounded.Check,
-                            contentDescription = "Selected",
-                            tint = accent,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun BorderlessLyricsStage(
     playback: PlaybackUiState,
     palette: GlassPalette,
     accent: Color,
     activeIdx: Int,
-    lyricsSource: String,
-    onSelectLyricsSource: (String) -> Unit,
     onSeek: (Long) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -919,8 +807,36 @@ private fun BorderlessLyricsStage(
     val scope = rememberCoroutineScope()
     var userScrolledAtMs by remember { mutableLongStateOf(0L) }
     var showJumpPill by remember { mutableStateOf(false) }
-    var sourceMenuOpen by remember { mutableStateOf(false) }
-    val selectedSource = remember(lyricsSource) { LyricsSource.fromId(lyricsSource) }
+    var translateOn by remember { mutableStateOf(false) }
+    var translating by remember { mutableStateOf(false) }
+    var translatedLines by remember(track?.stableKey, lyrics?.source) { mutableStateOf<List<String>>(emptyList()) }
+    var detectedLang by remember(track?.stableKey, lyrics?.source) { mutableStateOf("") }
+
+    LaunchedEffect(translateOn, track?.stableKey, lyrics?.source, lyrics?.found) {
+        if (!translateOn || lyrics == null || !lyrics.found) {
+            translating = false
+            return@LaunchedEffect
+        }
+        if (translatedLines.isNotEmpty() || detectedLang == "en") return@LaunchedEffect
+        val srcLines = if (lyrics.lines.isNotEmpty()) {
+            lyrics.lines.map { it.text }
+        } else if (lyrics.plainLyrics.isNotBlank()) {
+            lyrics.plainLyrics.split("\n")
+        } else {
+            emptyList()
+        }
+        if (srcLines.isEmpty()) return@LaunchedEffect
+        translating = true
+        try {
+            val res = GlassApi.translateLyrics(srcLines, "en")
+            detectedLang = res.detectedLang
+            translatedLines = if (res.detectedLang == "en") emptyList() else res.lines
+        } catch (_: Throwable) {
+            translateOn = false
+        } finally {
+            translating = false
+        }
+    }
 
     // Detect manual user scrolling so auto-scroll pauses cleanly for ~3.5s instead of fighting your thumb.
     LaunchedEffect(listState) {
@@ -1014,48 +930,39 @@ private fun BorderlessLyricsStage(
             Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
+                    .size(36.dp)
                     .clip(CircleShape)
-                    .background(palette.textPrimary.copy(alpha = 0.12f))
-                    .border(0.8.dp, palette.textPrimary.copy(alpha = 0.18f), CircleShape)
-                    .clickable {
-                        haptics.tick()
-                        sourceMenuOpen = true
-                    }
-                    .padding(horizontal = 11.dp, vertical = 7.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        selectedSource.label,
-                        color = palette.textPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                    .background(
+                        if (translateOn) accent.copy(alpha = 0.24f)
+                        else palette.textPrimary.copy(alpha = 0.10f)
                     )
+                    .border(
+                        width = if (translateOn) 0.9.dp else 0.dp,
+                        color = if (translateOn) accent.copy(alpha = 0.55f) else Color.Transparent,
+                        shape = CircleShape,
+                    )
+                    .clickable(enabled = lyrics?.found == true) {
+                        haptics.tick()
+                        translateOn = !translateOn
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (translating) {
+                    CircularProgressIndicator(
+                        color = accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(15.dp),
+                    )
+                } else {
                     Icon(
-                        Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Switch lyrics source",
-                        tint = palette.textSecondary,
-                        modifier = Modifier.size(14.dp),
+                        Icons.Rounded.Translate,
+                        contentDescription = "Translate lyrics",
+                        tint = if (translateOn) accent else palette.textPrimary.copy(alpha = 0.86f),
+                        modifier = Modifier.size(17.dp),
                     )
                 }
             }
-            if (sourceMenuOpen) {
-                LyricsSourceBottomSheet(
-                    selected = selectedSource,
-                    palette = palette,
-                    accent = accent,
-                    onDismiss = { sourceMenuOpen = false },
-                    onSelect = { src ->
-                        sourceMenuOpen = false
-                        haptics.confirm()
-                        onSelectLyricsSource(src.apiValue)
-                    },
-                )
-            }
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -1221,6 +1128,19 @@ private fun BorderlessLyricsStage(
                                     }
                                     .padding(vertical = 3.dp),
                             )
+                            val trText = if (translateOn) translatedLines.getOrNull(idx)?.trim().orEmpty() else ""
+                            if (trText.isNotEmpty() && !trText.equals(line.text.trim(), ignoreCase = true)) {
+                                Text(
+                                    text = trText,
+                                    color = palette.textSecondary.copy(
+                                        alpha = if (isActive) 0.9f else (targetAlpha * 0.85f).coerceAtLeast(0.28f)
+                                    ),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    lineHeight = 20.sp,
+                                    modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+                                )
+                            }
                             if (isActive && inInterludeGap) {
                                 BreathingLyricDots(
                                     posSec = posSec,
@@ -1235,16 +1155,36 @@ private fun BorderlessLyricsStage(
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 36.dp, bottom = 64.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    item {
-                        Text(
-                            lyrics.plainLyrics,
-                            color = palette.textPrimary.copy(alpha = 0.9f),
-                            fontSize = 19.sp,
-                            lineHeight = 32.sp,
-                            letterSpacing = (-0.2).sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                    val plainLines = lyrics.plainLyrics.split("\n")
+                    itemsIndexed(plainLines) { idx, orig ->
+                        val clean = orig.trim()
+                        if (clean.isEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                        } else {
+                            Column {
+                                Text(
+                                    clean,
+                                    color = palette.textPrimary.copy(alpha = 0.9f),
+                                    fontSize = 19.sp,
+                                    lineHeight = 28.sp,
+                                    letterSpacing = (-0.2).sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                val trText = if (translateOn) translatedLines.getOrNull(idx)?.trim().orEmpty() else ""
+                                if (trText.isNotEmpty() && !trText.equals(clean, ignoreCase = true)) {
+                                    Text(
+                                        trText,
+                                        color = palette.textSecondary.copy(alpha = 0.82f),
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

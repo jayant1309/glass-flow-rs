@@ -13,8 +13,8 @@ android {
         applicationId = "com.jayant.glassflow.nativeapp"
         minSdk = 24
         targetSdk = 36
-        versionCode = 5009
-        versionName = "0.5.9-native"
+        versionCode = 5010
+        versionName = "0.5.10-native"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

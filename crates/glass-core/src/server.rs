@@ -125,6 +125,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             on(MethodFilter::GET.or(MethodFilter::HEAD), api_stream),
         )
         .route("/api/lyrics", get(api_lyrics))
+        .route("/api/lyrics/translate", post(api_lyrics_translate))
         // Glass Connect (LAN multi-device discovery, remote control & handoff)
         .route("/api/connect/info", get(api_connect_info))
         .route("/api/connect/identity", post(api_connect_identity))
@@ -1412,6 +1413,28 @@ async fn api_lyrics(
         )
         .await;
     Json(res)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LyricsTranslateBody {
+    lines: Vec<String>,
+    #[serde(default)]
+    target_lang: String,
+}
+
+async fn api_lyrics_translate(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<LyricsTranslateBody>,
+) -> Response {
+    match state
+        .lyrics
+        .translate_lines(&state.http, &body.lines, &body.target_lang)
+        .await
+    {
+        Ok(res) => Json(res).into_response(),
+        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+    }
 }
 
 fn is_loopback_addr(addr: Option<SocketAddr>) -> bool {

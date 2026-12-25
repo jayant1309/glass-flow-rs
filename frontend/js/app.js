@@ -7,15 +7,14 @@ import {
   fetchSmartRadio,
   fetchSpotifyPlaylist,
   fetchSpotifyTrackArt,
-  formatLyricsSourceLabel,
   formatTime,
   hydrateStudioArtwork,
   needsStudioArt,
   prepareTrack,
-  renderLyricsSourcePopover,
   resolveYouTubeMatch,
   searchAll,
   searchTracks,
+  translateLyrics,
 } from "./api.js";
 import { closeGlassDialog, isGlassDialogOpen, openPromptModal } from "./modal.js";
 import { AudioEngine } from "./audio.js";
@@ -262,10 +261,7 @@ const dom = {
 
   lyricsPanel: document.getElementById("lyrics-panel"),
   lyricsBadge: document.getElementById("lyrics-badge"),
-  btnLyricsSource: document.getElementById("btn-lyrics-source"),
-  lyricsSourceLabel: document.getElementById("lyrics-source-label"),
-  lyricsSourcePopover: document.getElementById("lyrics-source-popover"),
-  lyricsSourceList: document.getElementById("lyrics-source-list"),
+  btnLyricsTranslate: document.getElementById("btn-lyrics-translate"),
   lyricsScroll: document.getElementById("lyrics-scroll"),
   lyricsResync: document.getElementById("lyrics-resync"),
   btnLyricsEdit: document.getElementById("btn-lyrics-edit"),
@@ -369,6 +365,10 @@ let searchAbort = null;
 let homeAbort = null;
 let homeRequestSeq = 0;
 let lyricsAbort = null;
+let lyricsTranslateAbort = null;
+let currentLyricsData = null;
+let lyricsTranslateOn = false;
+const lyricsTranslationCache = new Map();
 let resolveAbort = null;
 let radioAbort = null;
 let radioRequestSeq = 0;
@@ -1366,6 +1366,74 @@ async function ensureInfiniteQueue(seedTrack = null) {
   }
 }
 
+function syncTranslateButtons(active, loading = false) {
+  if (dom.btnLyricsTranslate) {
+    dom.btnLyricsTranslate.classList.toggle("is-active", Boolean(active));
+    dom.btnLyricsTranslate.classList.toggle("is-loading", Boolean(loading));
+    dom.btnLyricsTranslate.setAttribute("aria-pressed", String(Boolean(active)));
+  }
+  nowPlayingRail?.setTranslateState?.(active, loading);
+}
+
+async function applyLyricsTranslation(track, data, notifySameLang = true) {
+  if (lyricsTranslateAbort) lyricsTranslateAbort.abort();
+  const lines =
+    Array.isArray(data?.lines) && data.lines.length > 0
+      ? data.lines.map((l) => l.text || "")
+      : data?.plainLyrics
+        ? data.plainLyrics.split("\n")
+        : [];
+  if (!lines.length) return;
+  const cacheKey = `${trackNormKey(track)}|${data?.source || ""}|en`;
+  const cached = lyricsTranslationCache.get(cacheKey);
+  if (cached) {
+    if (cached.detectedLang === "en" && notifySameLang) {
+      showToast("Already in English");
+    }
+    lyricsView.setTranslations(cached.detectedLang === "en" ? null : cached.lines);
+    nowPlayingRail?.setLyricsTranslations?.(cached.detectedLang === "en" ? null : cached.lines);
+    syncTranslateButtons(lyricsTranslateOn, false);
+    return;
+  }
+  lyricsTranslateAbort = new AbortController();
+  syncTranslateButtons(lyricsTranslateOn, true);
+  try {
+    const res = await translateLyrics(lines, "en", lyricsTranslateAbort.signal);
+    lyricsTranslationCache.set(cacheKey, res);
+    if (currentLyricsData !== data) return;
+    if (res.detectedLang === "en") {
+      if (notifySameLang) showToast("Already in English");
+      lyricsView.setTranslations(null);
+      nowPlayingRail?.setLyricsTranslations?.(null);
+    } else {
+      lyricsView.setTranslations(res.lines);
+      nowPlayingRail?.setLyricsTranslations?.(res.lines);
+    }
+  } catch (err) {
+    if (err?.name !== "AbortError") {
+      showToast("Could not translate lyrics");
+    }
+  } finally {
+    syncTranslateButtons(lyricsTranslateOn, false);
+  }
+}
+
+function toggleLyricsTranslate() {
+  lyricsTranslateOn = !lyricsTranslateOn;
+  if (!lyricsTranslateOn) {
+    if (lyricsTranslateAbort) lyricsTranslateAbort.abort();
+    lyricsView.setTranslations(null);
+    nowPlayingRail?.setLyricsTranslations?.(null);
+    syncTranslateButtons(false, false);
+    return;
+  }
+  syncTranslateButtons(true, false);
+  const track = getActiveTrack();
+  if (track && currentLyricsData?.found) {
+    applyLyricsTranslation(track, currentLyricsData, true);
+  }
+}
+
 async function loadLyricsForTrack(track, overrideTitle = null, overrideArtist = null) {
   if (lyricsAbort) lyricsAbort.abort();
   lyricsAbort = new AbortController();
@@ -1383,13 +1451,19 @@ async function loadLyricsForTrack(track, overrideTitle = null, overrideArtist = 
       queryTitle,
       queryArtist,
       track.duration || 0,
-      lyricsAbort.signal,
-      getSettings().lyricsSource || "auto"
+      lyricsAbort.signal
     );
+    currentLyricsData = data;
     lyricsView.setData(data);
     lyricsView.syncTime(audio.currentTime, true);
     nowPlayingRail?.setLyricsData(data);
     nowPlayingRail?.syncLyricsTime(audio.currentTime, true);
+    if (lyricsTranslateOn) {
+      applyLyricsTranslation(track, data, false);
+    } else {
+      lyricsView.setTranslations(null);
+      nowPlayingRail?.setLyricsTranslations?.(null);
+    }
     if ((state.lyricsOpen || (isDesktopHome() && nowPlayingRail?.isKaraokeActive())) && audio.isPlaying && (lyricsView.mode === "karaoke" || nowPlayingRail?.isKaraokeActive())) {
       ensureVisualLoop();
     }
@@ -4721,50 +4795,10 @@ function bindUIEvents() {
     window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(track.id)}`, "_blank", "noopener");
   });
 
-  // Lyrics source glass popover switcher (persisted + synced between fullscreen & right rail)
-  const setLyricsSourcePopoverOpen = (open) => {
-    if (!dom.lyricsSourcePopover || !dom.btnLyricsSource) return;
-    if (open) {
-      renderLyricsSourcePopover(dom.lyricsSourceList, getSettings().lyricsSource || "auto", (srcId) => {
-        setLyricsSourcePopoverOpen(false);
-        applyLyricsSource(srcId);
-      });
-    }
-    dom.lyricsSourcePopover.hidden = !open;
-    dom.btnLyricsSource.setAttribute("aria-expanded", String(open));
-  };
-  const applyLyricsSource = (nextSource) => {
-    const updated = updateSettings({ lyricsSource: nextSource || "auto" });
-    if (dom.lyricsSourceLabel) {
-      dom.lyricsSourceLabel.textContent = formatLyricsSourceLabel(updated.lyricsSource) || "Auto";
-    }
-    nowPlayingRail?.setLyricsSource?.(updated.lyricsSource);
-    const track = getActiveTrack();
-    if (track) loadLyricsForTrack(track);
-  };
-  if (dom.lyricsSourceLabel) {
-    dom.lyricsSourceLabel.textContent =
-      formatLyricsSourceLabel(getSettings().lyricsSource || "auto") || "Auto";
-  }
-  dom.btnLyricsSource?.addEventListener("click", (e) => {
+  // Translate lyrics toggle (wired right below)
+  dom.btnLyricsTranslate?.addEventListener("click", (e) => {
     e.stopPropagation();
-    const opening = Boolean(dom.lyricsSourcePopover?.hidden);
-    setLyricsSourcePopoverOpen(opening);
-  });
-  document.addEventListener("click", (e) => {
-    if (dom.lyricsSourcePopover && !dom.lyricsSourcePopover.hidden) {
-      if (
-        !dom.lyricsSourcePopover.contains(e.target) &&
-        !dom.btnLyricsSource?.contains(e.target)
-      ) {
-        setLyricsSourcePopoverOpen(false);
-      }
-    }
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && dom.lyricsSourcePopover && !dom.lyricsSourcePopover.hidden) {
-      setLyricsSourcePopoverOpen(false);
-    }
+    toggleLyricsTranslate();
   });
 
   // Manual lyrics edit form
@@ -5264,7 +5298,7 @@ async function init() {
       const tr = getActiveTrack();
       if (tr) loadLyricsForTrack(tr, t, a);
     },
-    onLyricsSourceChange: (src) => applyLyricsSource(src),
+    onToggleLyricsTranslate: () => toggleLyricsTranslate(),
     onPlayIndex: (idx) => {
       if (state.remotePeer) dispatchRemoteCommand({ action: "playIndex", index: idx });
       else if (idx !== state.activeIndex || audio.el.paused) playTrackAt(idx, true);
@@ -5286,9 +5320,6 @@ async function init() {
       if (monochromeShell?.isAlbumPeekOpen?.()) monochromeShell.closeAlbumPeek();
     },
   });
-
-  // Sync initial lyrics source dropdown inside the right rail
-  nowPlayingRail?.setLyricsSource?.(getSettings().lyricsSource || "auto");
 
   // Fluid critically-damped spring scrolling across shelves & workspace
   initFluidScrolling();

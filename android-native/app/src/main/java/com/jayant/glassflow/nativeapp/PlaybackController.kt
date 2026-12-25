@@ -448,18 +448,12 @@ class PlaybackController(
         }
     }
 
-    fun refreshLyrics(sourceOverride: String? = null) {
-        val track = _state.value.activeTrack ?: return
-        fetchLyricsFor(track, sourceOverride)
-    }
-
-    private fun fetchLyricsFor(track: Track, sourceOverride: String? = null) {
+    private fun fetchLyricsFor(track: Track) {
         lyricsJob?.cancel()
-        val chosenSource = sourceOverride?.takeIf { it.isNotBlank() } ?: store.state.value.lyricsSource
         _state.value = _state.value.copy(lyricsLoading = true)
         lyricsJob = scope.launch {
             try {
-                val res = GlassApi.lyrics(track, chosenSource)
+                val res = GlassApi.lyrics(track)
                 if (_state.value.activeTrack?.stableKey == track.stableKey) {
                     _state.value = _state.value.copy(lyrics = res, lyricsLoading = false)
                 }

@@ -106,9 +106,6 @@ class GlassStore(context: Context) {
 
     suspend fun setQuality(quality: AudioQuality) = persist(_state.value.copy(quality = quality.apiValue))
 
-    suspend fun setLyricsSource(source: String) =
-        persist(_state.value.copy(lyricsSource = LyricsSource.fromId(source).apiValue))
-
     suspend fun saveEq(enabled: Boolean, preset: String, bandsDb: List<Float>) {
         val norm = List(10) { i -> (bandsDb.getOrNull(i) ?: 0f).coerceIn(-12f, 12f) }
         AudioEqBus.update(enabled, norm)

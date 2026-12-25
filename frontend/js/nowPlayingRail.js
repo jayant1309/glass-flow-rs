@@ -4,7 +4,7 @@
  * completely untouched!
  */
 
-import { applyThumbWithFallback, formatLyricsSourceLabel, renderLyricsSourcePopover } from "./api.js";
+import { applyThumbWithFallback, formatLyricsSourceLabel } from "./api.js";
 import { primaryArtistName } from "./discover.js";
 
 function escapeHtml(str) {
@@ -48,10 +48,7 @@ export function initNowPlayingRail(ctx) {
 
     lyricsSection: document.getElementById("np-lyrics-section"),
     lyricsBadge: document.getElementById("np-lyrics-badge"),
-    btnLyricsSource: document.getElementById("btn-np-lyrics-source"),
-    lyricsSourceLabel: document.getElementById("np-lyrics-source-label"),
-    lyricsSourcePopover: document.getElementById("np-lyrics-source-popover"),
-    lyricsSourceList: document.getElementById("np-lyrics-source-list"),
+    btnLyricsTranslate: document.getElementById("btn-np-lyrics-translate"),
     btnLyricsEdit: document.getElementById("btn-np-lyrics-edit"),
     btnLyricsExpand: document.getElementById("btn-np-lyrics-expand"),
     lyricsEditForm: document.getElementById("np-lyrics-edit-form"),
@@ -844,34 +841,9 @@ export function initNowPlayingRail(ctx) {
   });
 
   ui.lyricsPreview?.addEventListener("click", () => setLyricsExpanded(true));
-  let currentLyricsSource = "auto";
-  const setSourcePopoverOpen = (open) => {
-    if (!ui.lyricsSourcePopover || !ui.btnLyricsSource) return;
-    if (open) {
-      renderLyricsSourcePopover(ui.lyricsSourceList, currentLyricsSource, (srcId) => {
-        setSourcePopoverOpen(false);
-        ctx.onLyricsSourceChange?.(srcId);
-      });
-    }
-    ui.lyricsSourcePopover.hidden = !open;
-    ui.btnLyricsSource.setAttribute("aria-expanded", String(open));
-  };
-  ui.btnLyricsSource?.addEventListener("click", (e) => {
+  ui.btnLyricsTranslate?.addEventListener("click", (e) => {
     e.stopPropagation();
-    const opening = Boolean(ui.lyricsSourcePopover?.hidden);
-    setSourcePopoverOpen(opening);
-  });
-  document.addEventListener("click", (e) => {
-    if (ui.lyricsSourcePopover && !ui.lyricsSourcePopover.hidden) {
-      if (!ui.lyricsSourcePopover.contains(e.target) && !ui.btnLyricsSource?.contains(e.target)) {
-        setSourcePopoverOpen(false);
-      }
-    }
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && ui.lyricsSourcePopover && !ui.lyricsSourcePopover.hidden) {
-      setSourcePopoverOpen(false);
-    }
+    ctx.onToggleLyricsTranslate?.();
   });
   ui.btnLyricsExpand?.addEventListener("click", () => setLyricsExpanded(!lyricsExpanded));
   ui.btnLyricsEdit?.addEventListener("click", () => {
@@ -924,15 +896,54 @@ export function initNowPlayingRail(ctx) {
     setLyricsLoading,
     setLyricsData,
     syncLyricsTime,
-    setLyricsSource: (src) => {
-      currentLyricsSource = src || "auto";
-      if (ui.lyricsSourceLabel) {
-        ui.lyricsSourceLabel.textContent = formatLyricsSourceLabel(currentLyricsSource) || "Auto";
-      }
-      if (ui.lyricsSourcePopover && !ui.lyricsSourcePopover.hidden) {
-        renderLyricsSourcePopover(ui.lyricsSourceList, currentLyricsSource, (srcId) => {
-          setSourcePopoverOpen(false);
-          ctx.onLyricsSourceChange?.(srcId);
+    setTranslateState: (active, loading = false) => {
+      if (!ui.btnLyricsTranslate) return;
+      ui.btnLyricsTranslate.classList.toggle("is-active", Boolean(active));
+      ui.btnLyricsTranslate.classList.toggle("is-loading", Boolean(loading));
+      ui.btnLyricsTranslate.setAttribute("aria-pressed", String(Boolean(active)));
+    },
+    setLyricsTranslations: (translatedLines) => {
+      if (!ui.lyricsFullScroll) return;
+      ui.lyricsFullScroll.querySelectorAll(".lyric-translation").forEach((el) => el.remove());
+      if (!Array.isArray(translatedLines) || !translatedLines.length) return;
+      if ((lyricsMode === "synced" || lyricsMode === "karaoke") && fullLineEls.length) {
+        fullLineEls.forEach((btn, idx) => {
+          const tr = (translatedLines[idx] || "").trim();
+          const orig = (lyricsLines[idx]?.text || "").trim();
+          if (!tr || tr.toLowerCase() === orig.toLowerCase()) return;
+          const sub = document.createElement("span");
+          sub.className = "lyric-translation";
+          sub.textContent = tr;
+          btn.appendChild(sub);
+        });
+      } else if (lyricsMode === "plain") {
+        const plainEl = ui.lyricsFullScroll.querySelector(".np-lyrics-plain");
+        if (!plainEl) return;
+        const origLines = plainEl.dataset.origLines
+          ? JSON.parse(plainEl.dataset.origLines)
+          : plainEl.textContent.split("\n");
+        plainEl.dataset.origLines = JSON.stringify(origLines);
+        plainEl.innerHTML = "";
+        origLines.forEach((orig, idx) => {
+          const o = orig.trim();
+          if (!o) {
+            plainEl.appendChild(document.createElement("br"));
+            return;
+          }
+          const wrap = document.createElement("div");
+          wrap.className = "lyrics-plain-pair";
+          const origSpan = document.createElement("span");
+          origSpan.className = "lyrics-plain-orig";
+          origSpan.textContent = o;
+          wrap.appendChild(origSpan);
+          const tr = (translatedLines[idx] || "").trim();
+          if (tr && tr.toLowerCase() !== o.toLowerCase()) {
+            const trSpan = document.createElement("span");
+            trSpan.className = "lyric-translation";
+            trSpan.textContent = tr;
+            wrap.appendChild(trSpan);
+          }
+          plainEl.appendChild(wrap);
         });
       }
     },

@@ -234,10 +234,22 @@ data class CustomPlaylist(
 )
 
 @Serializable
+data class LyricsTranslateRequest(
+    val lines: List<String>,
+    val targetLang: String = "en",
+)
+
+@Serializable
+data class LyricsTranslateResponse(
+    val targetLang: String = "en",
+    val detectedLang: String = "",
+    val lines: List<String> = emptyList(),
+)
+
+@Serializable
 data class GlassStoreSnapshot(
     val themeId: String = "black",
     val quality: String = "high",
-    val lyricsSource: String = "auto",
     val libraryUpdatedAtMs: Long = 0L,
     val likedTracks: List<Track> = emptyList(),
     val recentTracks: List<Track> = emptyList(),

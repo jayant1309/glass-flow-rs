@@ -1283,16 +1283,12 @@
             <div class="np-section-head">
               <span id="np-lyrics-badge" class="np-section-kicker">Lyrics</span>
               <div class="np-section-actions">
-                <div class="ls-anchor">
-                  <button id="btn-np-lyrics-source" class="np-text-btn ls-trigger is-compact" type="button" aria-haspopup="menu" aria-expanded="false" title="Switch lyrics source">
-                    <span id="np-lyrics-source-label">Auto</span>
-                    <svg class="ls-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                  </button>
-                  <div id="np-lyrics-source-popover" class="ls-popover liquid-glass" hidden role="menu" aria-label="Lyrics source">
-                    <div class="glass-sheen" aria-hidden="true"></div>
-                    <div id="np-lyrics-source-list" class="ls-pop-inner glass-content"></div>
-                  </div>
-                </div>
+                <button id="btn-np-lyrics-translate" class="np-text-btn lyrics-translate-btn is-compact" type="button" aria-pressed="false" title="Translate lyrics to English">
+                  <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m5 8 6 6"></path><path d="m4 14 6-6 2-3"></path><path d="M2 5h12"></path><path d="M7 2h1"></path><path d="m22 22-5-10-5 10"></path><path d="M14 18h6"></path>
+                  </svg>
+                  <span>Translate</span>
+                </button>
                 <button id="btn-np-lyrics-edit" class="np-text-btn" type="button">Edit</button>
                 <button id="btn-np-lyrics-expand" class="np-text-btn" type="button" aria-expanded="false">Expand</button>
               </div>
@@ -1420,16 +1416,12 @@
       <div class="lyrics-toolbar">
         <span id="lyrics-badge" class="lyrics-badge">Synced Lyrics</span>
         <div class="lyrics-toolbar-actions">
-          <div class="ls-anchor">
-            <button id="btn-lyrics-source" class="lyrics-edit-btn ls-trigger" type="button" aria-haspopup="menu" aria-expanded="false" title="Switch lyrics source">
-              <span id="lyrics-source-label">Auto</span>
-              <svg class="ls-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-            </button>
-            <div id="lyrics-source-popover" class="ls-popover liquid-glass" hidden role="menu" aria-label="Lyrics source">
-              <div class="glass-sheen" aria-hidden="true"></div>
-              <div id="lyrics-source-list" class="ls-pop-inner glass-content"></div>
-            </div>
-          </div>
+          <button id="btn-lyrics-translate" class="lyrics-edit-btn lyrics-translate-btn" type="button" aria-pressed="false" title="Translate lyrics to English">
+            <svg class="translate-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m5 8 6 6"></path><path d="m4 14 6-6 2-3"></path><path d="M2 5h12"></path><path d="M7 2h1"></path><path d="m22 22-5-10-5 10"></path><path d="M14 18h6"></path>
+            </svg>
+            <span>Translate</span>
+          </button>
           <button id="btn-lyrics-edit" class="lyrics-edit-btn" type="button" title="Fix lyrics match">
             Edit match
           </button>

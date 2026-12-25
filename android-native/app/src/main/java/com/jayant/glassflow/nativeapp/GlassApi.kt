@@ -130,16 +130,18 @@ object GlassApi {
     suspend fun prepare(videoId: String, quality: String): PrepareResponse =
         getJson("/api/prepare?id=${enc(videoId)}&quality=${enc(quality)}")
 
-    suspend fun lyrics(track: Track, source: String = "auto"): LyricsResponse {
+    suspend fun lyrics(track: Track): LyricsResponse {
         val q = buildString {
             append("/api/lyrics?title=").append(enc(track.title))
             if (track.artist.isNotBlank()) append("&artist=").append(enc(track.artist))
             if (track.duration > 0) append("&duration=").append(track.duration)
-            val normSource = source.trim().ifBlank { "auto" }
-            append("&source=").append(enc(normSource))
+            append("&source=auto")
         }
         return getJson(q)
     }
+
+    suspend fun translateLyrics(lines: List<String>, targetLang: String = "en"): LyricsTranslateResponse =
+        postJson("/api/lyrics/translate", LyricsTranslateRequest(lines = lines, targetLang = targetLang))
 
     suspend fun smartRadio(req: SmartRadioRequest): List<Track> =
         postJson<SmartRadioRequest, RadioResponse>("/api/recommend/radio", req).tracks

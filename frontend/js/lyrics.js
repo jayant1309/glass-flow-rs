@@ -110,7 +110,7 @@ export class LyricsView {
       this.scrollEl.innerHTML = `
         <div class="lyrics-state">
           No lyrics found for this track.
-          <div class="lyrics-state-sub">Try switching the source above or click "Edit match" to adjust the song title or artist.</div>
+          <div class="lyrics-state-sub">Click "Edit match" above to adjust the song title or artist.</div>
         </div>
       `;
       return;
@@ -371,5 +371,50 @@ export class LyricsView {
     };
 
     this._scrollRafId = requestAnimationFrame(tick);
+  }
+
+  setTranslations(translatedLines) {
+    this.scrollEl.querySelectorAll(".lyric-translation").forEach((el) => el.remove());
+    if (!Array.isArray(translatedLines) || !translatedLines.length) return;
+    if ((this.mode === "synced" || this.mode === "karaoke") && this.lineEls.length) {
+      this.lineEls.forEach((btn, idx) => {
+        const tr = (translatedLines[idx] || "").trim();
+        const orig = (this.lines[idx]?.text || "").trim();
+        if (!tr || tr.toLowerCase() === orig.toLowerCase()) return;
+        const sub = document.createElement("span");
+        sub.className = "lyric-translation";
+        sub.textContent = tr;
+        btn.appendChild(sub);
+      });
+    } else if (this.mode === "plain") {
+      const plainEl = this.scrollEl.querySelector(".lyrics-plain");
+      if (!plainEl) return;
+      const origLines = plainEl.dataset.origLines
+        ? JSON.parse(plainEl.dataset.origLines)
+        : plainEl.textContent.split("\n");
+      plainEl.dataset.origLines = JSON.stringify(origLines);
+      plainEl.innerHTML = "";
+      origLines.forEach((orig, idx) => {
+        const o = orig.trim();
+        if (!o) {
+          plainEl.appendChild(document.createElement("br"));
+          return;
+        }
+        const wrap = document.createElement("div");
+        wrap.className = "lyrics-plain-pair";
+        const origSpan = document.createElement("span");
+        origSpan.className = "lyrics-plain-orig";
+        origSpan.textContent = o;
+        wrap.appendChild(origSpan);
+        const tr = (translatedLines[idx] || "").trim();
+        if (tr && tr.toLowerCase() !== o.toLowerCase()) {
+          const trSpan = document.createElement("span");
+          trSpan.className = "lyric-translation";
+          trSpan.textContent = tr;
+          wrap.appendChild(trSpan);
+        }
+        plainEl.appendChild(wrap);
+      });
+    }
   }
 }
