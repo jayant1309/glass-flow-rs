@@ -449,6 +449,7 @@ fun LibraryScreen(
     onClearRecent: () -> Unit,
 ) {
     var mode by remember { mutableStateOf(0) } // 0 = Playlists, 1 = Liked, 2 = History
+    val haptics = rememberGlassHaptics()
     var showCreate by remember { mutableStateOf(false) }
     var showImport by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
@@ -478,7 +479,10 @@ fun LibraryScreen(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(if (active) accent else Color.Transparent)
-                            .clickable { mode = i }
+                            .clickable {
+                                if (mode != i) haptics.tick()
+                                mode = i
+                            }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
                         Text(

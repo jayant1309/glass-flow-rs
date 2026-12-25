@@ -135,6 +135,7 @@ fun NowPlayingStage(
     modifier: Modifier = Modifier,
 ) {
     val track = playback.activeTrack
+    val haptics = rememberGlassHaptics()
     val accent = artworkColors.primary
     val playFg = contrastOn(accent)
     val progress = if (playback.durationMs > 0) {
@@ -504,28 +505,37 @@ fun NowPlayingStage(
                         .pointerInput(playback.durationMs) {
                             detectTapGestures { offset ->
                                 if (playback.durationMs > 0) {
+                                    haptics.tick()
                                     val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                                     onSeek((f * playback.durationMs).toLong())
                                 }
                             }
                         }
                         .pointerInput(playback.durationMs) {
+                            var hitEdge = false
                             detectHorizontalDragGestures(
                                 onDragStart = { offset ->
                                     if (playback.durationMs > 0) {
+                                        haptics.tick()
+                                        hitEdge = false
                                         dragSeek = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
                                     }
                                 },
                                 onHorizontalDrag = { change, _ ->
                                     change.consume()
                                     if (playback.durationMs > 0) {
-                                        dragSeek = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        val f = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        val atEdge = f <= 0.005f || f >= 0.995f
+                                        if (atEdge && !hitEdge) haptics.tick()
+                                        hitEdge = atEdge
+                                        dragSeek = f
                                     }
                                 },
                                 onDragEnd = {
                                     val f = dragSeek
                                     dragSeek = null
                                     if (f != null && playback.durationMs > 0) {
+                                        haptics.tick()
                                         onSeek((f * playback.durationMs).toLong())
                                     }
                                 },
@@ -736,6 +746,7 @@ private fun BorderlessLyricsStage(
     onClose: () -> Unit,
 ) {
     val lyrics = playback.lyrics
+    val haptics = rememberGlassHaptics()
     val track = playback.activeTrack
     val posSec = playback.positionMs / 1000.0
     val listState = rememberLazyListState()
@@ -882,6 +893,7 @@ private fun BorderlessLyricsStage(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(enabled = lyrics.synced) {
+                                    haptics.tick()
                                     onSeek((line.time * 1000.0).toLong())
                                 }
                                 .padding(vertical = 2.dp),

@@ -150,6 +150,7 @@ fun CoverFlowCarousel(
     val centerIdx = currentPos.roundToInt().coerceIn(0, tracks.lastIndex)
     val startIdx = (centerIdx - 2).coerceAtLeast(0)
     val endIdx = (centerIdx + 2).coerceAtMost(tracks.lastIndex)
+    val haptics = rememberGlassHaptics()
 
     Box(
         modifier = modifier
@@ -157,6 +158,7 @@ fun CoverFlowCarousel(
             .height(350.dp)
             .pointerInput(tracks.size) {
                 val tracker = VelocityTracker()
+                var lastDetent = -1
                 detectHorizontalDragGestures(
                     onDragStart = {
                         isDraggingH = true
@@ -164,12 +166,18 @@ fun CoverFlowCarousel(
                         interactionTick++
                         onUserInteract()
                         tracker.resetTracking()
+                        lastDetent = position.value.roundToInt()
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
                         tracker.addPosition(change.uptimeMillis, change.position)
                         val delta = -dragAmount / (cardSizePx * 0.78f)
                         val next = (position.value + delta).coerceIn(-0.35f, tracks.lastIndex + 0.35f)
+                        val detent = next.roundToInt().coerceIn(0, tracks.lastIndex)
+                        if (detent != lastDetent) {
+                            lastDetent = detent
+                            haptics.tick()
+                        }
                         scope.launch { position.snapTo(next) }
                     },
                     onDragEnd = {
@@ -185,6 +193,7 @@ fun CoverFlowCarousel(
                             )
                         }
                         if (snapped != activeIndex) {
+                            haptics.tick()
                             onSelectIndex(snapped)
                         }
                     },
@@ -289,6 +298,7 @@ fun CoverFlowCarousel(
                         } else if (i == activeIndex) {
                             onTogglePlay()
                         } else {
+                            haptics.tick()
                             onSelectIndex(i)
                         }
                     },

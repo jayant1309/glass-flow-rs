@@ -108,6 +108,7 @@ fun GlassFlowApp(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val haptics = rememberGlassHaptics()
     val storeState by store.state.collectAsState()
     val playback by player.state.collectAsState()
 
@@ -604,13 +605,18 @@ fun GlassFlowApp(
                             },
                             onOpenSettings = { settingsOpen = true },
                             onToggleTasteArtist = { name ->
+                                haptics.tick()
                                 scope.launch {
                                     store.toggleTasteArtist(name)
                                     loadHome(System.currentTimeMillis())
                                 }
                             },
-                            onPlayTracks = { list, idx -> playTracksOrRemote(list, idx) },
+                            onPlayTracks = { list, idx ->
+                                haptics.tap()
+                                playTracksOrRemote(list, idx)
+                            },
                             onPlayAndExpand = { list, idx ->
+                                haptics.tap()
                                 val picked = list.getOrNull(idx)
                                 val alreadyActive = picked != null && picked.stableKey == displayedPlayback.activeTrack?.stableKey
                                 if (alreadyActive) {
@@ -625,11 +631,15 @@ fun GlassFlowApp(
                                 playerExpanded = true
                             },
                             onTogglePlayPause = {
+                                haptics.tap()
                                 sendRemoteOrLocal(ConnectRemoteCommand(action = "toggle")) {
                                     player.togglePlayPause()
                                 }
                             },
-                            onToggleLike = { track -> scope.launch { store.toggleLike(track) } },
+                            onToggleLike = { track ->
+                                if (store.isLiked(track)) haptics.tick() else haptics.confirm()
+                                scope.launch { store.toggleLike(track) }
+                            },
                             onOpenAlbum = ::openAlbum,
                             onOpenMix = { detailSheet = it },
                             onOpenArtist = ::openArtist,
@@ -690,6 +700,7 @@ fun GlassFlowApp(
                             }
                         },
                         onClearRecent = {
+                            haptics.reject()
                             scope.launch {
                                 store.clearRecent()
                                 showToast("History cleared")
@@ -770,23 +781,26 @@ fun GlassFlowApp(
                             playerExpanded = false
                             lyricsOpen = false
                         },
-                        onToggleCdMode = { cdMode = !cdMode },
+                        onToggleCdMode = { haptics.tick(); cdMode = !cdMode },
                         onSelectIndex = { idx ->
                             sendRemoteOrLocal(ConnectRemoteCommand(action = "playIndex", index = idx)) {
                                 player.playIndex(idx)
                             }
                         },
                         onTogglePlay = {
+                            haptics.tap()
                             sendRemoteOrLocal(ConnectRemoteCommand(action = "toggle")) {
                                 player.togglePlayPause()
                             }
                         },
                         onPrev = {
+                            haptics.tap()
                             sendRemoteOrLocal(ConnectRemoteCommand(action = "prev")) {
                                 player.skipPrevious()
                             }
                         },
                         onNext = {
+                            haptics.tap()
                             sendRemoteOrLocal(ConnectRemoteCommand(action = "next")) {
                                 player.skipNext()
                             }
@@ -797,16 +811,20 @@ fun GlassFlowApp(
                             }
                         },
                         onToggleLike = {
-                            displayedPlayback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
+                            displayedPlayback.activeTrack?.let { tr ->
+                                if (store.isLiked(tr)) haptics.tick() else haptics.confirm()
+                                scope.launch { store.toggleLike(tr) }
+                            }
                         },
-                        onOpenAddPlaylist = { addPlaylistOpen = true },
-                        onOpenMore = { moreOpen = true },
-                        onToggleLyrics = { lyricsOpen = !lyricsOpen; if (lyricsOpen) queueOpen = false },
+                        onOpenAddPlaylist = { haptics.tick(); addPlaylistOpen = true },
+                        onOpenMore = { haptics.tick(); moreOpen = true },
+                        onToggleLyrics = { haptics.tick(); lyricsOpen = !lyricsOpen; if (lyricsOpen) queueOpen = false },
                         onOpenDevices = {
+                            haptics.tick()
                             devicesOpen = true
                             refreshConnectPeers(runScan = true)
                         },
-                        onToggleQueue = { queueOpen = !queueOpen },
+                        onToggleQueue = { haptics.tick(); queueOpen = !queueOpen },
                         onOpenArtist = {
                             displayedPlayback.activeTrack?.artist?.let { openArtist(it) }
                         },
@@ -816,6 +834,7 @@ fun GlassFlowApp(
                         onPullRelease = { shouldDismiss ->
                             val releaseP = (expandAnim.value - (dismissDragPx / fullHeightPx)).coerceIn(0f, 1f)
                             val dismiss = shouldDismiss || releaseP < 0.72f
+                            if (dismiss) haptics.tick()
                             scope.launch {
                                 expandAnim.snapTo(releaseP)
                                 dismissDragPx = 0f
@@ -843,19 +862,22 @@ fun GlassFlowApp(
                     isLiked = store.isLiked(displayedPlayback.activeTrack),
                     lyricsOpen = false,
                     queueOpen = false,
-                    onExpand = { playerExpanded = true },
-                    onCollapse = { playerExpanded = false; lyricsOpen = false },
+                    onExpand = { haptics.tap(); playerExpanded = true },
+                    onCollapse = { haptics.tick(); playerExpanded = false; lyricsOpen = false },
                     onTogglePlay = {
+                        haptics.tap()
                         sendRemoteOrLocal(ConnectRemoteCommand(action = "toggle")) {
                             player.togglePlayPause()
                         }
                     },
                     onPrev = {
+                        haptics.tap()
                         sendRemoteOrLocal(ConnectRemoteCommand(action = "prev")) {
                             player.skipPrevious()
                         }
                     },
                     onNext = {
+                        haptics.tap()
                         sendRemoteOrLocal(ConnectRemoteCommand(action = "next")) {
                             player.skipNext()
                         }
@@ -876,7 +898,7 @@ fun GlassFlowApp(
                         refreshConnectPeers(runScan = true)
                     },
                     onOpenArtist = {
-                        playback.activeTrack?.artist?.let { openArtist(it) }
+                        displayedPlayback.activeTrack?.artist?.let { openArtist(it) }
                     },
                     onOpenMore = { moreOpen = true },
                     modifier = Modifier
@@ -937,7 +959,10 @@ fun GlassFlowApp(
                                 .weight(1f)
                                 .height(52.dp)
                                 .clip(CircleShape)
-                                .clickable { currentTab = tab },
+                                .clickable {
+                                    if (currentTab != tab) haptics.tick()
+                                    currentTab = tab
+                                },
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
@@ -985,19 +1010,23 @@ fun GlassFlowApp(
                 accent = accent,
                 onDismiss = { queueOpen = false },
                 onJump = { idx ->
+                    haptics.tap()
                     sendRemoteOrLocal(ConnectRemoteCommand(action = "playIndex", index = idx)) {
                         player.playIndex(idx)
                     }
                     queueOpen = false
                 },
                 onRemove = { idx ->
+                    haptics.reject()
                     sendRemoteOrLocal(ConnectRemoteCommand(action = "removeFromQueue", index = idx)) {
                         player.removeFromQueue(idx)
                     }
                 },
                 onClearUpcoming = {
-                    if (remotePeer == null) player.clearUpcoming()
-                    else showToast("Clear queue on ${remotePeer?.name}")
+                    if (remotePeer == null) {
+                        haptics.reject()
+                        player.clearUpcoming()
+                    } else showToast("Clear queue on ${remotePeer?.name}")
                 },
             )
         }
@@ -1008,11 +1037,13 @@ fun GlassFlowApp(
                 accent = accent,
                 onDismiss = { moreOpen = false },
                 onToggleShuffle = {
+                    haptics.tick()
                     sendRemoteOrLocal(ConnectRemoteCommand(action = "setShuffle", shuffle = !displayedPlayback.shuffle)) {
                         player.toggleShuffle()
                     }
                 },
                 onCycleRepeat = {
+                    haptics.tick()
                     val nextRepeat = when (displayedPlayback.repeat) {
                         RepeatMode.OFF -> "all"
                         RepeatMode.ALL -> "one"
@@ -1028,7 +1059,7 @@ fun GlassFlowApp(
                     }
                     moreOpen = false
                 },
-                onAddToPlaylist = { addPlaylistOpen = true },
+                onAddToPlaylist = { haptics.tick(); addPlaylistOpen = true },
             )
         }
         if (addPlaylistOpen) {
@@ -1038,9 +1069,11 @@ fun GlassFlowApp(
                 accent = accent,
                 onDismiss = { addPlaylistOpen = false },
                 onPick = { plId ->
+                    haptics.confirm()
                     displayedPlayback.activeTrack?.let { tr -> scope.launch { store.addTrackToPlaylist(plId, tr); showToast("Added to playlist") } }
                 },
                 onCreateAndAdd = { name ->
+                    haptics.confirm()
                     displayedPlayback.activeTrack?.let { tr ->
                         scope.launch {
                             val pl = store.createPlaylist(name)
@@ -1113,12 +1146,14 @@ fun GlassFlowApp(
                 onDismiss = { devicesOpen = false },
                 onScan = { refreshConnectPeers(runScan = true) },
                 onSelectLocal = {
+                    haptics.tick()
                     remotePeer = null
                     remoteSnapshot = null
                     devicesOpen = false
                     showToast("Controlling this phone")
                 },
                 onControlPeer = { peer ->
+                    haptics.tap()
                     player.pause()
                     remotePeer = peer
                     devicesOpen = false
@@ -1132,6 +1167,7 @@ fun GlassFlowApp(
                     }
                 },
                 onTransfer = { peer ->
+                    haptics.confirm()
                     scope.launch {
                         try {
                             GlassApi.connectPostState(player.buildConnectSnapshot())
@@ -1146,6 +1182,7 @@ fun GlassFlowApp(
                     }
                 },
                 onPullHere = { peer ->
+                    haptics.confirm()
                     scope.launch {
                         try {
                             val snap = GlassApi.connectFetchPeerState(peer.ip, peer.port)

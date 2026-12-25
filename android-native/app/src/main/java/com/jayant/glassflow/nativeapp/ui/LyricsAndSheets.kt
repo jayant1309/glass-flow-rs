@@ -284,6 +284,7 @@ fun QueueBottomSheet(
     onClearUpcoming: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberGlassHaptics()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -340,6 +341,7 @@ fun MoreBottomSheet(
     onAddToPlaylist: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberGlassHaptics()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -384,7 +386,7 @@ fun MoreBottomSheet(
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) accent else palette.surface)
                             .border(1.dp, if (selected) accent else palette.border, RoundedCornerShape(14.dp))
-                            .clickable { onSelectQuality(q) }
+                            .clickable { haptics.tick(); onSelectQuality(q) }
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -414,6 +416,7 @@ fun AddToPlaylistSheet(
 ) {
     var newName by remember { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberGlassHaptics()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -503,6 +506,7 @@ fun SettingsBottomSheet(
     onInstallUpdate: (UpdateInfo) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberGlassHaptics()
     val clipboard = LocalClipboardManager.current
     var clientIdInput by remember(spotifyClientId) { mutableStateOf(spotifyClientId) }
     ModalBottomSheet(
@@ -531,7 +535,7 @@ fun SettingsBottomSheet(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(if (active) accent.copy(alpha = 0.2f) else palette.surface)
                                 .border(1.dp, if (active) accent else palette.border, RoundedCornerShape(14.dp))
-                                .clickable { onSelectTheme(th.id) }
+                                .clickable { haptics.tick(); onSelectTheme(th.id) }
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -562,7 +566,7 @@ fun SettingsBottomSheet(
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (active) accent else palette.surface)
                             .border(1.dp, if (active) accent else palette.border, RoundedCornerShape(14.dp))
-                            .clickable { onSelectQuality(q) }
+                            .clickable { haptics.tick(); onSelectQuality(q) }
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -733,6 +737,7 @@ fun CollectionDetailSheet(
     onOpenArtist: (String, String?) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberGlassHaptics()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

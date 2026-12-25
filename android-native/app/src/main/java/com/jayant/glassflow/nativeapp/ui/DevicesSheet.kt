@@ -73,6 +73,7 @@ fun DevicesBottomSheet(
     var hostInput by remember { mutableStateOf("") }
     var pinInput by remember { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberGlassHaptics()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -102,7 +103,10 @@ fun DevicesBottomSheet(
                         .clip(CircleShape)
                         .background(palette.surface)
                         .border(0.8.dp, palette.border, CircleShape)
-                        .clickable(enabled = !scanning, onClick = onScan)
+                        .clickable(enabled = !scanning) {
+                            haptics.tick()
+                            onScan()
+                        }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
