@@ -151,7 +151,7 @@ fn pick_android_asset(assets: &[Value]) -> Option<(String, String)> {
             continue;
         }
         let lower = name.to_lowercase();
-        if !lower.ends_with(".apk") {
+        if !lower.ends_with(".apk") || lower.contains("native") {
             continue;
         }
         let mut score: u8 = 20;

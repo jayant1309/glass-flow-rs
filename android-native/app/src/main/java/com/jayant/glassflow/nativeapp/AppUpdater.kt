@@ -124,7 +124,9 @@ object AppUpdater {
                         val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull ?: false
                         if (draft || prerelease) continue
                         val tag = obj["tag_name"]?.jsonPrimitive?.content.orEmpty()
-                        if (!tag.startsWith("native-v", ignoreCase = true)) continue
+                        val supportedTag = tag.startsWith("native-v", ignoreCase = true) ||
+                            (tag.startsWith("v", ignoreCase = true) && !tag.endsWith("-win", ignoreCase = true))
+                        if (!supportedTag) continue
                         val parsed = parseVersion(tag) ?: continue
                         val assets = obj["assets"]?.jsonArray ?: continue
 
