@@ -34,6 +34,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -75,6 +77,7 @@ fun DevicesBottomSheet(
     onTransfer: (ConnectPeerDevice) -> Unit,
     onPullHere: (ConnectPeerDevice) -> Unit,
     onAddManualPeer: (host: String, port: Int?, pin: String?) -> Unit,
+    onToggleAllowLanGuests: (Boolean) -> Unit = {},
     onSubmitPairingPin: (peer: ConnectPeerDevice, pin: String) -> Unit = { _, _ -> },
     onDismissPairingPrompt: () -> Unit = {},
 ) {
@@ -223,7 +226,7 @@ fun DevicesBottomSheet(
                 Text(statusMessage, color = palette.textSecondary, fontSize = 12.5.sp)
             }
 
-            Text("Devices on Wi-Fi (${peers.size})", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text("Your Devices (${peers.size})", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
 
             if (peers.isEmpty()) {
                 Box(
@@ -236,7 +239,7 @@ fun DevicesBottomSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        "No other Glass Flow devices found yet.\nMake sure both are on the same Wi-Fi, or add an IP below.",
+                        "No other devices found yet.\nSign into the same account on another device, enable Allow anyone on Wi-Fi below, or add an IP.",
                         color = palette.textSecondary,
                         fontSize = 13.sp,
                     )
@@ -317,6 +320,22 @@ fun DevicesBottomSheet(
                                         letterSpacing = 0.4.sp,
                                     )
                                 }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF34D399).copy(alpha = 0.14f))
+                                        .border(0.8.dp, Color(0xFF34D399).copy(alpha = 0.4f), CircleShape)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        "LAN",
+                                        color = if (palette.isLight) Color(0xFF047857) else Color(0xFF6EE7B7),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.4.sp,
+                                    )
+                                }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -366,6 +385,51 @@ fun DevicesBottomSheet(
                         }
                     }
                 }
+            }
+
+            Spacer(Modifier.height(2.dp))
+            val allowGuests = selfInfo?.allowLanGuests == true
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surface)
+                    .border(0.8.dp, palette.border, RoundedCornerShape(16.dp))
+                    .clickable {
+                        haptics.tick()
+                        onToggleAllowLanGuests(!allowGuests)
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Allow anyone on Wi-Fi",
+                        color = palette.textPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        if (allowGuests) "Anyone on this Wi-Fi can see & control"
+                        else "Only devices signed into your account",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                    )
+                }
+                Switch(
+                    checked = allowGuests,
+                    onCheckedChange = {
+                        haptics.tick()
+                        onToggleAllowLanGuests(it)
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = contrastOn(accent),
+                        checkedTrackColor = accent,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.bgElevated,
+                        uncheckedBorderColor = palette.border,
+                    ),
+                )
             }
 
             Spacer(Modifier.height(2.dp))

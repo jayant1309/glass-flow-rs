@@ -310,6 +310,8 @@ data class ConnectDeviceInfo(
     val nowPlayingTitle: String = "",
     val nowPlayingArtist: String = "",
     val pairingRequired: Boolean = false,
+    val accountHash: String = "",
+    val allowLanGuests: Boolean = false,
 )
 
 @Serializable
@@ -327,6 +329,21 @@ data class ConnectPeerDevice(
     val pairingRequired: Boolean = false,
     val paired: Boolean = false,
     val viaCloud: Boolean = false,
+    val accountHash: String = "",
+)
+
+@Serializable
+data class ConnectPairingUpdate(
+    val enabled: Boolean? = null,
+    val regenerate: Boolean? = null,
+    val allowLanGuests: Boolean? = null,
+)
+
+@Serializable
+data class ConnectPairingStatus(
+    val enabled: Boolean = false,
+    val pin: String = "",
+    val allowLanGuests: Boolean = false,
 )
 
 @Serializable

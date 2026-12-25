@@ -1,5 +1,6 @@
 use crate::types::{DeviceInfo, PeerDevice, PlaybackSnapshot, RemoteCommand};
 use reqwest::Client;
+use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -241,6 +242,18 @@ impl CloudSyncService {
             && !st.anon_key.trim().is_empty()
             && !st.access_token.is_empty()
             && !st.user_id.is_empty()
+    }
+
+    pub async fn account_hash(&self) -> String {
+        let st = self.inner.read().await;
+        account_hash_for_user(&st.user_id)
+    }
+
+    pub async fn session_credentials(
+        &self,
+        http: &Client,
+    ) -> Result<(String, String, String, String), String> {
+        self.ensure_valid_session(http).await
     }
 
     pub async fn update_config(&self, req: CloudConfigRequest) -> Result<CloudStatus, String> {
@@ -754,6 +767,33 @@ fn extract_supabase_error(body: &Value, status_code: u16) -> String {
         .unwrap_or_else(|| format!("Auth failed (HTTP {status_code})"))
 }
 
+fn sha256_hex(input: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(input.as_bytes());
+    let bytes = hasher.finalize();
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+pub fn account_hash_for_user(user_id: &str) -> String {
+    let trimmed = user_id.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    sha256_hex(&format!("glass-acct-v1:{trimmed}"))[..16].to_string()
+}
+
+pub fn realtime_channel_for_user(user_id: &str) -> String {
+    let trimmed = user_id.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    sha256_hex(&format!("glass-rt-v1:{trimmed}"))[..32].to_string()
+}
+
 pub fn is_missing_table_error(msg: &str) -> bool {
     msg.starts_with("MISSING_TABLE:")
 }
@@ -819,6 +859,7 @@ fn row_to_cloud_peer(row: &Value, self_device_id: &str) -> Option<PeerDevice> {
         pairing_required: false,
         paired: true,
         via_cloud: true,
+        account_hash: String::new(),
     })
 }
 

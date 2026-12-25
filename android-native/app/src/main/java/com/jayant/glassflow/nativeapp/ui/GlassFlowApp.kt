@@ -1459,6 +1459,22 @@ fun GlassFlowApp(
                         }
                     }
                 },
+                onToggleAllowLanGuests = { allow ->
+                    scope.launch {
+                        try {
+                            val updated = GlassApi.connectSetAllowLanGuests(allow)
+                            connectSelf = connectSelf?.copy(allowLanGuests = updated.allowLanGuests)
+                            connectStatus = if (updated.allowLanGuests) {
+                                "Anyone on this Wi-Fi can now see & control this device"
+                            } else {
+                                "Restricted to devices signed into your account"
+                            }
+                            refreshConnectPeers(runScan = allow)
+                        } catch (t: Throwable) {
+                            connectStatus = "Could not update Wi-Fi privacy: ${t.message ?: "error"}"
+                        }
+                    }
+                },
                 onSubmitPairingPin = { peer, pin ->
                     scope.launch {
                         try {

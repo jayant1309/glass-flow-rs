@@ -1328,11 +1328,24 @@ async fn check_lan_and_pairing(
     if is_loopback_addr(peer_addr) {
         return None;
     }
+    let account_hdr = headers
+        .get("x-glass-account")
+        .and_then(|v| v.to_str().ok());
     let token = headers
         .get("x-glass-token")
         .and_then(|v| v.to_str().ok());
-    if !state.connect.verify_pairing_token(token).await {
-        return Some(
+    match state.connect.verify_lan_access(account_hdr, token).await {
+        Ok(()) => None,
+        Err("ACCOUNT_REQUIRED") => Some(
+            (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "detail": "Sign into the same account or enable Allow anyone on Wi-Fi in Devices"
+                })),
+            )
+                .into_response(),
+        ),
+        Err(_) => Some(
             (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({
@@ -1341,9 +1354,8 @@ async fn check_lan_and_pairing(
                 })),
             )
                 .into_response(),
-        );
+        ),
     }
-    None
 }
 
 async fn api_connect_info(
@@ -1648,7 +1660,15 @@ async fn api_connect_remote_state(
             Err(lan_err) => Err(lan_err),
         }
     } else if has_cloud {
-        state.cloud.fetch_connect_device_state(&state.http, &peer_id).await
+        if let Some(cached) = state
+            .connect
+            .get_cached_cloud_state(&peer_id, Duration::from_secs(12))
+            .await
+        {
+            Ok(cached)
+        } else {
+            state.cloud.fetch_connect_device_state(&state.http, &peer_id).await
+        }
     } else {
         state.connect.fetch_remote_state(&state.http, &peer_id).await
     };
@@ -1684,6 +1704,14 @@ async fn send_command_lan_or_cloud(
             Ok(()) => Ok(()),
             Err(lan_err) if has_cloud && !lan_err.starts_with("PAIRING_REQUIRED:") => {
                 let self_id = state.connect.get_self_info().await.device_id;
+                if state
+                    .connect
+                    .realtime()
+                    .broadcast_command(peer_id, &self_id, cmd)
+                    .await
+                {
+                    return Ok(());
+                }
                 state
                     .cloud
                     .send_connect_command(&state.http, peer_id, &self_id, cmd)
@@ -1693,6 +1721,14 @@ async fn send_command_lan_or_cloud(
         }
     } else if has_cloud {
         let self_id = state.connect.get_self_info().await.device_id;
+        if state
+            .connect
+            .realtime()
+            .broadcast_command(peer_id, &self_id, cmd)
+            .await
+        {
+            return Ok(());
+        }
         state
             .cloud
             .send_connect_command(&state.http, peer_id, &self_id, cmd)
@@ -1798,12 +1834,17 @@ async fn api_cloud_signup(
         return deny_non_loopback("Cloud sync");
     }
     match state.cloud.signup(&state.http, req).await {
-        Ok((status, message)) => Json(json!({
-            "ok": true,
-            "message": message,
-            "status": status,
-        }))
-        .into_response(),
+        Ok((status, message)) => {
+            if status.signed_in {
+                state.connect.notify_cloud_push();
+            }
+            Json(json!({
+                "ok": true,
+                "message": message,
+                "status": status,
+            }))
+            .into_response()
+        }
         Err(msg) => (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response(),
     }
 }
@@ -1817,11 +1858,14 @@ async fn api_cloud_login(
         return deny_non_loopback("Cloud sync");
     }
     match state.cloud.login(&state.http, req).await {
-        Ok(status) => Json(json!({
-            "ok": true,
-            "status": status,
-        }))
-        .into_response(),
+        Ok(status) => {
+            state.connect.notify_cloud_push();
+            Json(json!({
+                "ok": true,
+                "status": status,
+            }))
+            .into_response()
+        }
         Err(msg) => (StatusCode::UNAUTHORIZED, Json(json!({ "detail": msg }))).into_response(),
     }
 }
@@ -1834,7 +1878,9 @@ async fn api_cloud_logout(
         return deny_non_loopback("Cloud sync");
     }
     let status = state.cloud.logout().await;
+    state.connect.set_account_hash(String::new()).await;
     state.connect.clear_cloud_peers().await;
+    state.connect.realtime().clear().await;
     Json(json!({ "ok": true, "status": status })).into_response()
 }
 
@@ -2049,6 +2095,7 @@ mod tests {
             .update_pairing(PairingConfigUpdate {
                 enabled: Some(true),
                 regenerate: None,
+                allow_lan_guests: Some(false),
             })
             .await;
 
@@ -2068,8 +2115,39 @@ mod tests {
         .await;
         assert_eq!(r_pub.status(), StatusCode::FORBIDDEN);
 
-        // LAN IP without token rejected with 401
+        // LAN IP rejected with 403 when allow_lan_guests is false and accounts do not match
         let lan_ip: SocketAddr = "192.168.1.55:40000".parse().unwrap();
+        let r_guest_blocked = api_connect_command(
+            State(state.clone()),
+            OptionalConnectInfo(Some(lan_ip)),
+            HeaderMap::new(),
+            Json(cmd.clone()),
+        )
+        .await;
+        assert_eq!(r_guest_blocked.status(), StatusCode::FORBIDDEN);
+
+        // Same account hash bypasses guest lock and pairing PIN
+        state.connect.set_account_hash("acct-same".to_string()).await;
+        let mut same_acct_headers = HeaderMap::new();
+        same_acct_headers.insert("x-glass-account", HeaderValue::from_static("acct-same"));
+        let r_same_acct = api_connect_command(
+            State(state.clone()),
+            OptionalConnectInfo(Some(lan_ip)),
+            same_acct_headers,
+            Json(cmd.clone()),
+        )
+        .await;
+        assert_eq!(r_same_acct.status(), StatusCode::OK);
+
+        // Enable Wi-Fi guests: now LAN IP without PIN rejected with 401
+        state
+            .connect
+            .update_pairing(PairingConfigUpdate {
+                enabled: None,
+                regenerate: None,
+                allow_lan_guests: Some(true),
+            })
+            .await;
         let r_no_pin = api_connect_command(
             State(state.clone()),
             OptionalConnectInfo(Some(lan_ip)),

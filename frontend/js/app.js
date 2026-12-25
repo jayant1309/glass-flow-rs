@@ -342,6 +342,8 @@ const dom = {
   devicesPinLabel: document.getElementById("devices-pin-label"),
   btnDevicePinToggle: document.getElementById("btn-device-pin-toggle"),
   btnDevicePinRegen: document.getElementById("btn-device-pin-regen"),
+  devicesGuestLabel: document.getElementById("devices-guest-label"),
+  btnDeviceGuestToggle: document.getElementById("btn-device-guest-toggle"),
 
   volumeAnchor: document.getElementById("volume-anchor"),
   btnVolume: document.getElementById("btn-volume"),
@@ -3538,18 +3540,24 @@ async function promptForPeerPin(peer) {
   return true;
 }
 
-let pairingState = { enabled: false, pin: "" };
+let pairingState = { enabled: false, pin: "", allowLanGuests: false };
 
 function renderPairingStatus() {
-  if (!dom.devicesPinLabel || !dom.btnDevicePinToggle) return;
-  if (pairingState.enabled) {
-    dom.devicesPinLabel.textContent = `PIN Lock: ${pairingState.pin}`;
-    dom.btnDevicePinToggle.textContent = "Disable";
-    if (dom.btnDevicePinRegen) dom.btnDevicePinRegen.hidden = false;
-  } else {
-    dom.devicesPinLabel.textContent = "PIN Lock: Off";
-    dom.btnDevicePinToggle.textContent = "Enable PIN";
-    if (dom.btnDevicePinRegen) dom.btnDevicePinRegen.hidden = true;
+  if (dom.devicesPinLabel && dom.btnDevicePinToggle) {
+    if (pairingState.enabled) {
+      dom.devicesPinLabel.textContent = `PIN Lock: ${pairingState.pin}`;
+      dom.btnDevicePinToggle.textContent = "Disable";
+      if (dom.btnDevicePinRegen) dom.btnDevicePinRegen.hidden = false;
+    } else {
+      dom.devicesPinLabel.textContent = "PIN Lock: Off";
+      dom.btnDevicePinToggle.textContent = "Enable PIN";
+      if (dom.btnDevicePinRegen) dom.btnDevicePinRegen.hidden = true;
+    }
+  }
+  if (dom.devicesGuestLabel && dom.btnDeviceGuestToggle) {
+    const allowed = Boolean(pairingState.allowLanGuests);
+    dom.devicesGuestLabel.textContent = allowed ? "Wi-Fi Guests: On" : "Wi-Fi Guests: Off";
+    dom.btnDeviceGuestToggle.textContent = allowed ? "Restrict" : "Allow";
   }
 }
 
@@ -3860,10 +3868,10 @@ function renderDevicesList() {
     const subEl = document.createElement("div");
     subEl.className = "device-row-sub";
     const pinHint = peer.pairingRequired && !peer.paired ? " · PIN" : "";
-    const cloudHint = peer.viaCloud ? " · Cloud" : "";
+    const kindHint = peer.viaCloud ? " · Cloud" : " · LAN";
     subEl.textContent = (peer.isPlaying && peer.nowPlayingTitle
       ? `Playing · ${peer.nowPlayingTitle}`
-      : peer.viaCloud ? "Ready · Over Internet" : `Ready · ${peer.ip}`) + (peer.isPlaying ? cloudHint : "") + pinHint;
+      : peer.viaCloud ? "Ready · Over Internet" : `Ready · ${peer.ip}`) + (peer.isPlaying ? kindHint : (peer.viaCloud ? "" : " · LAN")) + pinHint;
     meta.appendChild(nameEl);
     meta.appendChild(subEl);
 
@@ -4531,6 +4539,22 @@ function bindUIEvents() {
       showToast(`New pairing PIN: ${pairingState.pin}`);
     } catch {
       showToast("Could not regenerate PIN");
+    }
+  });
+
+  dom.btnDeviceGuestToggle?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    try {
+      pairingState = await updatePairingConfig({ allowLanGuests: !pairingState.allowLanGuests });
+      renderPairingStatus();
+      showToast(
+        pairingState.allowLanGuests
+          ? "Anyone on this Wi-Fi can now see & control"
+          : "Only devices on your account can connect"
+      );
+      refreshPeers();
+    } catch {
+      showToast("Could not update Wi-Fi guest setting");
     }
   });
 

@@ -157,6 +157,9 @@ object GlassApi {
     suspend fun connectSetPeerPin(peerId: String, pin: String): ConnectOkResponse =
         postJson("/api/connect/peers/pin", ConnectPeerPinRequest(peerId, pin))
 
+    suspend fun connectSetAllowLanGuests(allow: Boolean): ConnectPairingStatus =
+        postJson("/api/connect/pairing", ConnectPairingUpdate(allowLanGuests = allow))
+
     suspend fun connectUpdateIdentity(name: String, deviceType: String = "android") {
         try {
             postJson<ConnectDeviceIdentityUpdate, ConnectDeviceInfo>(

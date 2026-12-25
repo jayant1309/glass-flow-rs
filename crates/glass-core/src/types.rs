@@ -358,6 +358,10 @@ pub struct DeviceInfo {
     pub now_playing_artist: String,
     #[serde(default)]
     pub pairing_required: bool,
+    #[serde(default)]
+    pub account_hash: String,
+    #[serde(default)]
+    pub allow_lan_guests: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -379,6 +383,8 @@ pub struct PeerDevice {
     pub paired: bool,
     #[serde(default)]
     pub via_cloud: bool,
+    #[serde(default)]
+    pub account_hash: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -405,6 +411,8 @@ pub struct PairingConfigUpdate {
     pub enabled: Option<bool>,
     #[serde(default)]
     pub regenerate: Option<bool>,
+    #[serde(default)]
+    pub allow_lan_guests: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -412,6 +420,8 @@ pub struct PairingConfigUpdate {
 pub struct PairingStatus {
     pub enabled: bool,
     pub pin: String,
+    #[serde(default)]
+    pub allow_lan_guests: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -79,10 +79,11 @@ export async function fetchPairingStatus() {
   return res.json();
 }
 
-export async function updatePairingConfig({ enabled = undefined, regenerate = false } = {}) {
+export async function updatePairingConfig({ enabled = undefined, regenerate = false, allowLanGuests = undefined } = {}) {
   const body = {};
   if (enabled !== undefined) body.enabled = Boolean(enabled);
   if (regenerate) body.regenerate = true;
+  if (allowLanGuests !== undefined) body.allowLanGuests = Boolean(allowLanGuests);
   const res = await fetch("/api/connect/pairing", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

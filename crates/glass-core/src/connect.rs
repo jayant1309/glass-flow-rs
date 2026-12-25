@@ -45,6 +45,8 @@ struct PersistedConnectState {
     pairing_pin: String,
     #[serde(default)]
     peer_pins: HashMap<String, String>,
+    #[serde(default)]
+    allow_lan_guests: bool,
 }
 
 fn generate_pairing_pin() -> String {
@@ -141,6 +143,7 @@ fn load_persisted_state(path: Option<&Path>) -> PersistedConnectState {
         pairing_enabled: false,
         pairing_pin: generate_pairing_pin(),
         peer_pins: HashMap::new(),
+        allow_lan_guests: false,
     };
     if let Some(p) = path {
         save_persisted_state(p, &fresh);
@@ -365,6 +368,12 @@ pub fn parse_beacon_packet(bytes: &[u8], src_ip: IpAddr, self_id: &str) -> Optio
         .get("pairingRequired")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let account_hash = val
+        .get("accountHash")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
 
     Some(PeerDevice {
         device_id: device_id.to_string(),
@@ -380,6 +389,7 @@ pub fn parse_beacon_packet(bytes: &[u8], src_ip: IpAddr, self_id: &str) -> Optio
         pairing_required,
         paired: false,
         via_cloud: false,
+        account_hash,
     })
 }
 
@@ -403,12 +413,16 @@ pub struct ConnectService {
     pairing_enabled: RwLock<bool>,
     pairing_pin: RwLock<String>,
     peer_pins: RwLock<HashMap<String, String>>,
+    allow_lan_guests: RwLock<bool>,
+    account_hash: RwLock<String>,
     self_info: RwLock<DeviceInfo>,
     local_state: RwLock<PlaybackSnapshot>,
     last_state_instant: RwLock<Option<Instant>>,
     peers: RwLock<HashMap<String, (Instant, PeerDevice)>>,
     cloud_peers: RwLock<HashMap<String, (Instant, PeerDevice)>>,
+    cloud_peer_snapshots: RwLock<HashMap<String, (Instant, PlaybackSnapshot)>>,
     cloud_push_notify: Arc<Notify>,
+    realtime: Arc<crate::realtime::RealtimeHub>,
     event_tx: broadcast::Sender<ConnectEvent>,
     next_cmd_seq: AtomicU64,
     command_log: RwLock<VecDeque<SequencedCommand>>,
@@ -446,18 +460,24 @@ impl ConnectService {
             now_playing_title: String::new(),
             now_playing_artist: String::new(),
             pairing_required: persisted.pairing_enabled,
+            account_hash: String::new(),
+            allow_lan_guests: persisted.allow_lan_guests,
         };
         Self {
             state_path: RwLock::new(state_path),
             pairing_enabled: RwLock::new(persisted.pairing_enabled),
             pairing_pin: RwLock::new(persisted.pairing_pin),
             peer_pins: RwLock::new(persisted.peer_pins),
+            allow_lan_guests: RwLock::new(persisted.allow_lan_guests),
+            account_hash: RwLock::new(String::new()),
             self_info: RwLock::new(info),
             local_state: RwLock::new(PlaybackSnapshot::default()),
             last_state_instant: RwLock::new(None),
             peers: RwLock::new(HashMap::new()),
             cloud_peers: RwLock::new(HashMap::new()),
+            cloud_peer_snapshots: RwLock::new(HashMap::new()),
             cloud_push_notify: Arc::new(Notify::new()),
+            realtime: Arc::new(crate::realtime::RealtimeHub::new()),
             event_tx,
             next_cmd_seq: AtomicU64::new(1),
             command_log: RwLock::new(VecDeque::with_capacity(MAX_COMMAND_LOG)),
@@ -476,9 +496,11 @@ impl ConnectService {
             let loaded = load_persisted_state(Some(&path));
             self.self_info.write().await.device_id = loaded.device_id;
             self.self_info.write().await.pairing_required = loaded.pairing_enabled;
+            self.self_info.write().await.allow_lan_guests = loaded.allow_lan_guests;
             *self.pairing_enabled.write().await = loaded.pairing_enabled;
             *self.pairing_pin.write().await = loaded.pairing_pin;
             *self.peer_pins.write().await = loaded.peer_pins;
+            *self.allow_lan_guests.write().await = loaded.allow_lan_guests;
             *path_guard = Some(path);
             return;
         }
@@ -497,6 +519,7 @@ impl ConnectService {
             pairing_enabled: *self.pairing_enabled.read().await,
             pairing_pin: self.pairing_pin.read().await.clone(),
             peer_pins: self.peer_pins.read().await.clone(),
+            allow_lan_guests: *self.allow_lan_guests.read().await,
         };
         save_persisted_state(&path, &snapshot);
     }
@@ -505,6 +528,7 @@ impl ConnectService {
         PairingStatus {
             enabled: *self.pairing_enabled.read().await,
             pin: self.pairing_pin.read().await.clone(),
+            allow_lan_guests: *self.allow_lan_guests.read().await,
         }
     }
 
@@ -513,11 +537,53 @@ impl ConnectService {
             *self.pairing_enabled.write().await = enabled;
             self.self_info.write().await.pairing_required = enabled;
         }
+        if let Some(allow) = update.allow_lan_guests {
+            *self.allow_lan_guests.write().await = allow;
+            self.self_info.write().await.allow_lan_guests = allow;
+        }
         if update.regenerate.unwrap_or(false) {
             *self.pairing_pin.write().await = generate_pairing_pin();
         }
         self.persist_state().await;
         self.get_pairing_status().await
+    }
+
+    pub async fn set_account_hash(&self, hash: String) {
+        let trimmed = hash.trim().to_string();
+        *self.account_hash.write().await = trimmed.clone();
+        self.self_info.write().await.account_hash = trimmed;
+    }
+
+    pub async fn current_account_hash(&self) -> String {
+        self.account_hash.read().await.clone()
+    }
+
+    pub async fn is_same_account(&self, provided_hash: Option<&str>) -> bool {
+        let mine = self.account_hash.read().await.clone();
+        let other = provided_hash.map(str::trim).unwrap_or("");
+        !mine.is_empty() && !other.is_empty() && constant_time_eq(mine.as_bytes(), other.as_bytes())
+    }
+
+    /// Enforce LAN privacy: same-account devices always pass; guests require `allow_lan_guests` (+ optional PIN).
+    pub async fn verify_lan_access(
+        &self,
+        account_header: Option<&str>,
+        token_header: Option<&str>,
+    ) -> Result<(), &'static str> {
+        if self.is_same_account(account_header).await {
+            return Ok(());
+        }
+        if !*self.allow_lan_guests.read().await {
+            return Err("ACCOUNT_REQUIRED");
+        }
+        if !self.verify_pairing_token(token_header).await {
+            return Err("PAIRING_REQUIRED");
+        }
+        Ok(())
+    }
+
+    pub fn realtime(&self) -> &Arc<crate::realtime::RealtimeHub> {
+        &self.realtime
     }
 
     pub async fn verify_pairing_token(&self, token: Option<&str>) -> bool {
@@ -654,6 +720,7 @@ impl ConnectService {
             pairing_required: info.pairing_required,
             paired: has_pin,
             via_cloud: false,
+            account_hash: info.account_hash,
         };
         guard.insert(peer.device_id.clone(), (Instant::now(), peer.clone()));
         Ok(peer)
@@ -707,6 +774,9 @@ impl ConnectService {
                                 .timeout(Duration::from_millis(1200));
                             if let Some(pin) = self_cl.pin_for_peer(&kp.device_id).await {
                                 req = req.header("X-Glass-Token", pin);
+                            }
+                            if !self_info_cl.account_hash.is_empty() {
+                                req = req.header("X-Glass-Account", &self_info_cl.account_hash);
                             }
                             let _ = req.send().await;
                         }
@@ -762,6 +832,9 @@ impl ConnectService {
                     .timeout(Duration::from_millis(1200));
                 if let Some(pin) = self_cl.pin_for_peer(&peer.device_id).await {
                     ann_req = ann_req.header("X-Glass-Token", pin);
+                }
+                if !self_info_cl.account_hash.is_empty() {
+                    ann_req = ann_req.header("X-Glass-Account", &self_info_cl.account_hash);
                 }
                 let _ = ann_req.send().await;
 
@@ -911,6 +984,43 @@ impl ConnectService {
 
     pub async fn clear_cloud_peers(&self) {
         self.cloud_peers.write().await.clear();
+        self.cloud_peer_snapshots.write().await.clear();
+    }
+
+    pub async fn upsert_cloud_peer_live(&self, info: DeviceInfo, snap: PlaybackSnapshot) {
+        let self_id = self.self_info.read().await.device_id.clone();
+        if info.device_id.is_empty() || info.device_id == self_id {
+            return;
+        }
+        let now = Instant::now();
+        let peer = PeerDevice {
+            device_id: info.device_id.clone(),
+            name: info.name,
+            device_type: info.device_type,
+            ip: "cloud".to_string(),
+            port: 0,
+            is_playing: snap.is_playing,
+            now_playing_title: info.now_playing_title,
+            now_playing_artist: info.now_playing_artist,
+            manual: false,
+            last_seen_ms: now_unix_ms(),
+            pairing_required: false,
+            paired: true,
+            via_cloud: true,
+            account_hash: info.account_hash,
+        };
+        self.cloud_peers.write().await.insert(info.device_id.clone(), (now, peer));
+        self.cloud_peer_snapshots.write().await.insert(info.device_id, (now, snap));
+    }
+
+    pub async fn get_cached_cloud_state(&self, peer_id: &str, max_age: Duration) -> Option<PlaybackSnapshot> {
+        let guard = self.cloud_peer_snapshots.read().await;
+        let (ts, snap) = guard.get(peer_id)?;
+        let elapsed = ts.elapsed();
+        if elapsed > max_age {
+            return None;
+        }
+        Some(interpolate_snapshot(snap.clone(), elapsed.as_secs_f64()))
     }
 
     pub async fn has_cloud_peer(&self, peer_id: &str) -> bool {
@@ -931,6 +1041,8 @@ impl ConnectService {
 
     pub async fn list_peers(&self) -> (DeviceInfo, Vec<PeerDevice>) {
         let self_info = self.get_self_info().await;
+        let self_hash = self_info.account_hash.clone();
+        let allow_guests = *self.allow_lan_guests.read().await;
         let pins = self.peer_pins.read().await;
         let mut list: Vec<PeerDevice> = Vec::new();
         let mut lan_ids = std::collections::HashSet::new();
@@ -938,8 +1050,15 @@ impl ConnectService {
             let mut guard = self.peers.write().await;
             guard.retain(|_, (ts, p)| p.manual || ts.elapsed() < PEER_TTL);
             for (_, p) in guard.values() {
+                let same_acct = !self_hash.is_empty()
+                    && !p.account_hash.is_empty()
+                    && constant_time_eq(self_hash.as_bytes(), p.account_hash.as_bytes());
+                if !p.manual && !same_acct && !allow_guests {
+                    continue;
+                }
                 let mut copy = p.clone();
-                copy.paired = pins.contains_key(&copy.device_id);
+                copy.paired = same_acct || pins.contains_key(&copy.device_id);
+                copy.pairing_required = !same_acct && copy.pairing_required;
                 copy.via_cloud = false;
                 lan_ids.insert(copy.device_id.clone());
                 list.push(copy);
@@ -1055,6 +1174,7 @@ impl ConnectService {
             pairing_required: info.pairing_required,
             paired: has_pin,
             via_cloud: false,
+            account_hash: info.account_hash,
         };
 
         self.peers
@@ -1071,6 +1191,9 @@ impl ConnectService {
             .timeout(Duration::from_secs(2));
         if let Some(saved_pin) = self.pin_for_peer(&peer.device_id).await {
             ann_req = ann_req.header("X-Glass-Token", saved_pin);
+        }
+        if !self_info.account_hash.is_empty() {
+            ann_req = ann_req.header("X-Glass-Account", &self_info.account_hash);
         }
         let _ = ann_req.send().await;
 
@@ -1096,6 +1219,10 @@ impl ConnectService {
         let mut req = http.get(&url).timeout(Duration::from_secs(4));
         if let Some(pin) = self.pin_for_peer(peer_id).await {
             req = req.header("X-Glass-Token", pin);
+        }
+        let self_hash = self.current_account_hash().await;
+        if !self_hash.is_empty() {
+            req = req.header("X-Glass-Account", self_hash);
         }
         let resp = req
             .send()
@@ -1141,6 +1268,10 @@ impl ConnectService {
         if let Some(pin) = self.pin_for_peer(peer_id).await {
             req = req.header("X-Glass-Token", pin);
         }
+        let self_hash = self.current_account_hash().await;
+        if !self_hash.is_empty() {
+            req = req.header("X-Glass-Account", self_hash);
+        }
         let resp = req
             .send()
             .await
@@ -1185,15 +1316,27 @@ impl ConnectService {
     ) {
         tokio::spawn(async move {
             let mut last_publish: Option<Instant> = None;
+            let mut last_rt_publish: Option<Instant> = None;
             let mut last_peers: Option<Instant> = None;
+            let mut last_cmd_poll: Option<Instant> = None;
             let mut dirty = true;
             let mut has_other_online = false;
+            let mut active_rt_user: String = String::new();
+            let mut rt_task: Option<tokio::task::JoinHandle<()>> = None;
 
             loop {
                 if !cloud.is_signed_in().await {
+                    if let Some(h) = rt_task.take() {
+                        h.abort();
+                    }
+                    active_rt_user.clear();
+                    self.realtime.clear().await;
+                    self.set_account_hash(String::new()).await;
                     self.clear_cloud_peers().await;
                     last_publish = None;
+                    last_rt_publish = None;
                     last_peers = None;
+                    last_cmd_poll = None;
                     has_other_online = false;
                     dirty = true;
                     tokio::select! {
@@ -1205,30 +1348,99 @@ impl ConnectService {
                     continue;
                 }
 
+                // Ensure Supabase Realtime WebSocket Broadcast session is alive for this user
+                if let Ok((base_url, anon_key, access_token, user_id)) =
+                    cloud.session_credentials(&http).await
+                {
+                    let hash = crate::cloud_sync::account_hash_for_user(&user_id);
+                    if self.current_account_hash().await != hash {
+                        self.set_account_hash(hash).await;
+                    }
+                    if active_rt_user != user_id || rt_task.as_ref().is_none_or(|h| h.is_finished()) {
+                        if let Some(h) = rt_task.take() {
+                            h.abort();
+                        }
+                        let channel_id = crate::cloud_sync::realtime_channel_for_user(&user_id);
+                        let self_ev = self.clone();
+                        let hub_cl = self.realtime.clone();
+                        rt_task = Some(crate::realtime::spawn_realtime_session_runner(
+                            hub_cl,
+                            base_url,
+                            anon_key,
+                            access_token,
+                            channel_id,
+                            move |ev| {
+                                let svc = self_ev.clone();
+                                async move {
+                                    match ev {
+                                        crate::realtime::IncomingRealtimeEvent::Command {
+                                            target_device_id,
+                                            command,
+                                        } => {
+                                            let my_id = svc.get_self_info().await.device_id;
+                                            if target_device_id == my_id {
+                                                svc.emit_local_command(command).await;
+                                            }
+                                        }
+                                        crate::realtime::IncomingRealtimeEvent::State {
+                                            info,
+                                            snapshot,
+                                        } => {
+                                            svc.upsert_cloud_peer_live(info, snapshot).await;
+                                        }
+                                    }
+                                }
+                            },
+                        ));
+                        active_rt_user = user_id;
+                    }
+                }
+
+                let rt_ok = self.realtime.is_connected();
                 let info = self.get_self_info().await;
                 let snap = self.get_interpolated_state().await;
                 let active = snap.is_playing || has_other_online;
-                let publish_interval = if active {
-                    Duration::from_secs(12)
+                let publish_interval = if rt_ok {
+                    Duration::from_secs(20)
+                } else if active {
+                    Duration::from_secs(10)
                 } else {
                     Duration::from_secs(25)
                 };
                 let peers_interval = if active {
-                    Duration::from_secs(5)
+                    Duration::from_secs(if rt_ok { 10 } else { 5 })
                 } else {
                     Duration::from_secs(15)
                 };
-                let poll_interval = if active {
-                    Duration::from_millis(2500)
+                let cmd_poll_interval = if rt_ok {
+                    Duration::from_secs(15)
+                } else if active {
+                    Duration::from_millis(1500)
                 } else {
-                    Duration::from_secs(7)
+                    Duration::from_secs(6)
                 };
+                let wait_interval = if rt_ok {
+                    Duration::from_secs(5)
+                } else if active {
+                    Duration::from_millis(1500)
+                } else {
+                    Duration::from_secs(6)
+                };
+
+                // 0. Instant WebSocket state broadcast (~120ms debounce)
+                if rt_ok && (dirty || last_rt_publish.is_none_or(|t| t.elapsed() >= Duration::from_secs(10))) {
+                    if last_rt_publish.is_none_or(|t| t.elapsed() >= Duration::from_millis(120)) {
+                        if self.realtime.broadcast_state(&info, &snap).await {
+                            last_rt_publish = Some(Instant::now());
+                        }
+                    }
+                }
 
                 let mut missing_table = false;
 
-                // 1. Publish device presence & PlaybackSnapshot
+                // 1. Publish DB presence & snapshot for cold-start discovery
                 let due_publish = last_publish.is_none_or(|t| t.elapsed() >= publish_interval)
-                    || (dirty && last_publish.is_none_or(|t| t.elapsed() >= Duration::from_millis(1200)));
+                    || (dirty && last_publish.is_none_or(|t| t.elapsed() >= Duration::from_millis(1000)));
                 if due_publish {
                     match cloud.upsert_connect_device(&http, &info, &snap).await {
                         Ok(()) => {
@@ -1244,7 +1456,7 @@ impl ConnectService {
                     }
                 }
 
-                // 2. Refresh online peers under the same Supabase account
+                // 2. Refresh online peers from DB (cold-start + presence expiry)
                 if !missing_table && last_peers.is_none_or(|t| t.elapsed() >= peers_interval) {
                     match cloud
                         .list_connect_devices(&http, &info.device_id, PEER_TTL.as_millis() as i64)
@@ -1264,8 +1476,8 @@ impl ConnectService {
                     }
                 }
 
-                // 3. Poll and execute queued WAN remote commands addressed to this device
-                if !missing_table {
+                // 3. Fallback command queue poll (slow safety sweep when Realtime WS is connected)
+                if !missing_table && last_cmd_poll.is_none_or(|t| t.elapsed() >= cmd_poll_interval) {
                     match cloud
                         .poll_connect_commands(&http, &info.device_id, 60_000)
                         .await
@@ -1274,11 +1486,13 @@ impl ConnectService {
                             for cmd in cmds {
                                 self.emit_local_command(cmd).await;
                             }
+                            last_cmd_poll = Some(Instant::now());
                         }
                         Err(err) => {
                             if crate::cloud_sync::is_missing_table_error(&err) {
                                 missing_table = true;
                             }
+                            last_cmd_poll = Some(Instant::now());
                         }
                     }
                 }
@@ -1289,7 +1503,7 @@ impl ConnectService {
                 }
 
                 tokio::select! {
-                    _ = tokio::time::sleep(poll_interval) => {}
+                    _ = tokio::time::sleep(wait_interval) => {}
                     _ = self.cloud_push_notify.notified() => {
                         dirty = true;
                     }
@@ -1446,6 +1660,7 @@ fn build_beacon_json(info: &DeviceInfo) -> String {
         "nowPlayingTitle": info.now_playing_title,
         "nowPlayingArtist": info.now_playing_artist,
         "pairingRequired": info.pairing_required,
+        "accountHash": info.account_hash,
     })
     .to_string()
 }
@@ -1540,6 +1755,7 @@ mod tests {
     #[tokio::test]
     async fn registers_announced_peer_and_rejects_public_or_self() {
         let svc = ConnectService::new();
+        svc.set_account_hash("acct-test".to_string()).await;
         let self_id = svc.get_self_info().await.device_id;
 
         let valid = DeviceInfo {
@@ -1552,6 +1768,8 @@ mod tests {
             now_playing_title: String::new(),
             now_playing_artist: String::new(),
             pairing_required: false,
+            account_hash: "acct-test".to_string(),
+            allow_lan_guests: false,
         };
         let peer = svc
             .register_announced_peer(valid, Some("192.168.1.51".parse().unwrap()))
@@ -1570,6 +1788,8 @@ mod tests {
             now_playing_title: String::new(),
             now_playing_artist: String::new(),
             pairing_required: false,
+            account_hash: "acct-test".to_string(),
+            allow_lan_guests: false,
         };
         assert!(svc.register_announced_peer(self_ann, None).await.is_err());
 
@@ -1583,6 +1803,8 @@ mod tests {
             now_playing_title: String::new(),
             now_playing_artist: String::new(),
             pairing_required: false,
+            account_hash: String::new(),
+            allow_lan_guests: false,
         };
         assert!(svc.register_announced_peer(pub_ann, None).await.is_err());
     }
@@ -1653,6 +1875,7 @@ mod tests {
             .update_pairing(PairingConfigUpdate {
                 enabled: Some(true),
                 regenerate: None,
+                allow_lan_guests: None,
             })
             .await;
         assert!(pairing1.enabled);
@@ -1675,8 +1898,10 @@ mod tests {
     #[tokio::test]
     async fn list_peers_prefers_lan_over_cloud_and_keeps_cloud_only() {
         let svc = ConnectService::with_state_path(None);
+        svc.set_account_hash("acct-1234".to_string()).await;
         let both_id = "gf-both".to_string();
         let cloud_only_id = "gf-remote".to_string();
+        let neighbor_id = "gf-neighbor".to_string();
 
         svc.peers.write().await.insert(
             both_id.clone(),
@@ -1696,6 +1921,30 @@ mod tests {
                     pairing_required: false,
                     paired: false,
                     via_cloud: false,
+                    account_hash: "acct-1234".to_string(),
+                },
+            ),
+        );
+        // Different-account neighbor on same Wi-Fi must stay hidden until allow_lan_guests is on
+        svc.peers.write().await.insert(
+            neighbor_id.clone(),
+            (
+                Instant::now(),
+                PeerDevice {
+                    device_id: neighbor_id.clone(),
+                    name: "Neighbor PC".to_string(),
+                    device_type: "windows".to_string(),
+                    ip: "192.168.1.88".to_string(),
+                    port: 17420,
+                    is_playing: false,
+                    now_playing_title: String::new(),
+                    now_playing_artist: String::new(),
+                    manual: false,
+                    last_seen_ms: now_unix_ms(),
+                    pairing_required: false,
+                    paired: false,
+                    via_cloud: false,
+                    account_hash: "acct-other".to_string(),
                 },
             ),
         );
@@ -1714,6 +1963,7 @@ mod tests {
                 pairing_required: false,
                 paired: true,
                 via_cloud: true,
+                account_hash: "acct-1234".to_string(),
             },
             PeerDevice {
                 device_id: cloud_only_id.clone(),
@@ -1729,22 +1979,35 @@ mod tests {
                 pairing_required: false,
                 paired: true,
                 via_cloud: true,
+                account_hash: "acct-1234".to_string(),
             },
         ])
         .await;
 
         let (_, peers) = svc.list_peers().await;
         assert_eq!(peers.len(), 2);
+        assert!(peers.iter().all(|p| p.device_id != neighbor_id));
         let remote = peers.iter().find(|p| p.device_id == cloud_only_id).unwrap();
         assert!(remote.via_cloud);
         assert!(remote.paired);
         let both = peers.iter().find(|p| p.device_id == both_id).unwrap();
         assert!(!both.via_cloud);
+        assert!(both.paired);
         assert_eq!(both.ip, "192.168.1.50");
+
+        // Turning on Allow anyone on Wi-Fi reveals the neighbor
+        svc.update_pairing(PairingConfigUpdate {
+            enabled: None,
+            regenerate: None,
+            allow_lan_guests: Some(true),
+        })
+        .await;
+        let (_, with_guest) = svc.list_peers().await;
+        assert_eq!(with_guest.len(), 3);
+        assert!(with_guest.iter().any(|p| p.device_id == neighbor_id));
 
         svc.clear_cloud_peers().await;
         let (_, after) = svc.list_peers().await;
-        assert_eq!(after.len(), 1);
-        assert_eq!(after[0].device_id, both_id);
+        assert_eq!(after.len(), 2);
     }
 }
