@@ -178,16 +178,19 @@ object GlassApi {
         }
 
     suspend fun connectSendPeerAction(ip: String, port: Int, action: String) =
+        connectSendPeerCommand(ip, port, ConnectRemoteCommand(action = action))
+
+    suspend fun connectSendPeerCommand(ip: String, port: Int, command: ConnectRemoteCommand): Boolean =
         withContext(Dispatchers.IO) {
             try {
-                val payload = json.encodeToString(ConnectRemoteCommand(action = action))
+                val payload = json.encodeToString(command)
                 val req = Request.Builder()
                     .url("http://$ip:$port/api/connect/command")
                     .post(payload.toRequestBody(jsonMedia))
                     .build()
-                client.newCall(req).execute().close()
+                client.newCall(req).execute().use { it.isSuccessful }
             } catch (_: Throwable) {
-                // Best-effort pause/control on source peer
+                false
             }
         }
 }

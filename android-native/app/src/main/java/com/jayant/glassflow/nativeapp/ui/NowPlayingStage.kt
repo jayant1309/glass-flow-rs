@@ -108,6 +108,7 @@ fun NowPlayingStage(
     lyricsOpen: Boolean,
     queueOpen: Boolean,
     cdMode: Boolean,
+    remoteDeviceName: String? = null,
     statusTop: Dp,
     navBottom: Dp,
     onCollapse: () -> Unit,
@@ -614,6 +615,28 @@ fun NowPlayingStage(
                         palette = palette,
                         onClick = onToggleQueue,
                     )
+                }
+                if (!remoteDeviceName.isNullOrBlank()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .clip(CircleShape)
+                            .background(Color(0xFF1DB954).copy(alpha = 0.22f))
+                            .border(0.8.dp, Color(0xFF1DB954).copy(alpha = 0.55f), CircleShape)
+                            .clickable(onClick = onOpenDevices)
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Devices, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(13.dp))
+                        Text(
+                            "Controlling $remoteDeviceName",
+                            color = Color(0xFFDCFCE7),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }

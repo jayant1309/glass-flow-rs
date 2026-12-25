@@ -57,12 +57,15 @@ import com.jayant.glassflow.nativeapp.theme.contrastOn
 fun DevicesBottomSheet(
     selfInfo: ConnectDeviceInfo?,
     peers: List<ConnectPeerDevice>,
+    activeRemotePeerId: String?,
     scanning: Boolean,
     statusMessage: String?,
     palette: GlassPalette,
     accent: Color,
     onDismiss: () -> Unit,
     onScan: () -> Unit,
+    onSelectLocal: () -> Unit,
+    onControlPeer: (ConnectPeerDevice) -> Unit,
     onTransfer: (ConnectPeerDevice) -> Unit,
     onPullHere: (ConnectPeerDevice) -> Unit,
     onAddManualPeer: (host: String, port: Int?, pin: String?) -> Unit,
@@ -114,16 +117,18 @@ fun DevicesBottomSheet(
             }
 
             if (selfInfo != null) {
+                val isLocalActive = activeRemotePeerId == null
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(accent.copy(alpha = 0.14f))
-                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .background(if (isLocalActive) accent.copy(alpha = 0.14f) else palette.surface)
+                        .border(1.dp, if (isLocalActive) accent.copy(alpha = 0.45f) else palette.border, RoundedCornerShape(18.dp))
+                        .clickable(onClick = onSelectLocal)
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(deviceIcon(selfInfo.deviceType), null, tint = accent, modifier = Modifier.size(26.dp))
+                    Icon(deviceIcon(selfInfo.deviceType), null, tint = if (isLocalActive) accent else palette.textPrimary, modifier = Modifier.size(26.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(selfInfo.name.ifBlank { "This Phone" }, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -133,13 +138,17 @@ fun DevicesBottomSheet(
                             fontSize = 12.sp,
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(accent)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text("ACTIVE", color = contrastOn(accent), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                    if (isLocalActive) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(accent)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("ACTIVE", color = contrastOn(accent), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp)
+                        }
+                    } else {
+                        Text("Use Local", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -168,45 +177,86 @@ fun DevicesBottomSheet(
                 }
             } else {
                 peers.forEach { peer ->
-                    Row(
+                    val isControlling = peer.deviceId == activeRemotePeerId
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
-                            .background(palette.surface)
-                            .border(0.8.dp, palette.border, RoundedCornerShape(18.dp))
+                            .background(if (isControlling) accent.copy(alpha = 0.16f) else palette.surface)
+                            .border(
+                                if (isControlling) 1.dp else 0.8.dp,
+                                if (isControlling) accent.copy(alpha = 0.5f) else palette.border,
+                                RoundedCornerShape(18.dp),
+                            )
+                            .clickable { onControlPeer(peer) }
                             .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(deviceIcon(peer.deviceType), null, tint = palette.textPrimary, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(peer.name.ifBlank { peer.ip }, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val sub = if (peer.nowPlayingTitle.isNotBlank()) {
-                                "${peer.nowPlayingTitle} · ${peer.nowPlayingArtist}"
-                            } else {
-                                "${peer.ip}:${peer.port} · Idle"
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(deviceIcon(peer.deviceType), null, tint = if (isControlling) accent else palette.textPrimary, modifier = Modifier.size(24.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(peer.name.ifBlank { peer.ip }, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val sub = if (peer.nowPlayingTitle.isNotBlank()) {
+                                    "${peer.nowPlayingTitle} · ${peer.nowPlayingArtist}"
+                                } else {
+                                    "${peer.ip}:${peer.port} · Idle"
+                                }
+                                Text(sub, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text(sub, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (isControlling) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Text("CONTROL", color = contrastOn(accent), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                }
+                            }
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(
-                                onClick = { onTransfer(peer) },
-                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = contrastOn(accent)),
-                                shape = CircleShape,
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (isControlling) accent else palette.bgElevated)
+                                    .border(0.8.dp, if (isControlling) accent else palette.border, CircleShape)
+                                    .clickable { onControlPeer(peer) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text("Send", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (isControlling) "Controlling" else "Control",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isControlling) contrastOn(accent) else palette.textPrimary,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(palette.bgElevated)
+                                    .border(0.8.dp, palette.border, CircleShape)
+                                    .clickable { onTransfer(peer) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("Send", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
                             }
                             if (peer.isPlaying || peer.nowPlayingTitle.isNotBlank()) {
                                 Box(
                                     modifier = Modifier
+                                        .weight(1f)
                                         .clip(CircleShape)
-                                        .background(palette.bgElevated)
-                                        .border(0.8.dp, palette.border, CircleShape)
+                                        .background(accent.copy(alpha = 0.22f))
+                                        .border(0.8.dp, accent.copy(alpha = 0.45f), CircleShape)
                                         .clickable { onPullHere(peer) }
-                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("Pull Here", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                    Text("Pull Here", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
                                 }
                             }
                         }

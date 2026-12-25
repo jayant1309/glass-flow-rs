@@ -75,6 +75,10 @@ import com.jayant.glassflow.nativeapp.AppUpdater
 import com.jayant.glassflow.nativeapp.ArtistDetail
 import com.jayant.glassflow.nativeapp.ConnectDeviceInfo
 import com.jayant.glassflow.nativeapp.ConnectPeerDevice
+import com.jayant.glassflow.nativeapp.ConnectPlaybackSnapshot
+import com.jayant.glassflow.nativeapp.ConnectRemoteCommand
+import com.jayant.glassflow.nativeapp.PlaybackUiState
+import com.jayant.glassflow.nativeapp.RepeatMode
 import com.jayant.glassflow.nativeapp.ExploreAlbum
 import com.jayant.glassflow.nativeapp.ExploreResponse
 import com.jayant.glassflow.nativeapp.GlassApi
@@ -108,7 +112,34 @@ fun GlassFlowApp(
     val playback by player.state.collectAsState()
 
     val palette = themeById(storeState.themeId)
-    val artworkColors = rememberArtworkColors(playback.activeTrack?.bestArtwork, palette.defaultAccent, palette.isLight)
+    val displayedPlayback = remember(playback, remotePeer, remoteSnapshot) {
+        val rp = remotePeer
+        val rs = remoteSnapshot
+        if (rp != null && rs != null) {
+            PlaybackUiState(
+                queue = rs.queue,
+                activeIndex = rs.activeIndex.coerceIn(-1, rs.queue.lastIndex),
+                isPlaying = rs.isPlaying,
+                isLoading = false,
+                positionMs = (rs.currentTime * 1000.0).toLong().coerceAtLeast(0L),
+                durationMs = (rs.duration * 1000.0).toLong().coerceAtLeast(0L),
+                quality = com.jayant.glassflow.nativeapp.AudioQuality.entries
+                    .firstOrNull { it.apiValue == rs.quality.lowercase() } ?: playback.quality,
+                codecLabel = "On ${rp.name}",
+                shuffle = rs.shuffle,
+                repeat = when (rs.repeat.lowercase()) {
+                    "all" -> RepeatMode.ALL
+                    "one" -> RepeatMode.ONE
+                    else -> RepeatMode.OFF
+                },
+                lyrics = playback.lyrics,
+                lyricsLoading = playback.lyricsLoading,
+            )
+        } else {
+            playback
+        }
+    }
+    val artworkColors = rememberArtworkColors(displayedPlayback.activeTrack?.bestArtwork, palette.defaultAccent, palette.isLight)
     val accent = artworkColors.primary
 
     LaunchedEffect(palette.isLight) {
@@ -131,6 +162,8 @@ fun GlassFlowApp(
     var connectPeers by remember { mutableStateOf<List<ConnectPeerDevice>>(emptyList()) }
     var connectScanning by remember { mutableStateOf(false) }
     var connectStatus by remember { mutableStateOf<String?>(null) }
+    var remotePeer by remember { mutableStateOf<ConnectPeerDevice?>(null) }
+    var remoteSnapshot by remember { mutableStateOf<ConnectPlaybackSnapshot?>(null) }
 
     var homeData by remember { mutableStateOf<PersonalizedHomeResponse?>(null) }
     var homeLoading by remember { mutableStateOf(false) }
@@ -303,6 +336,62 @@ fun GlassFlowApp(
         }
     }
 
+    // Spotify-Connect-style Remote Mode: poll active remote peer state every 1s
+    LaunchedEffect(remotePeer) {
+        val peer = remotePeer ?: return@LaunchedEffect
+        var misses = 0
+        while (true) {
+            try {
+                val snap = GlassApi.connectFetchPeerState(peer.ip, peer.port)
+                remoteSnapshot = snap
+                misses = 0
+            } catch (_: Throwable) {
+                misses++
+                if (misses >= 4) {
+                    showToast("Lost connection to ${peer.name}")
+                    remotePeer = null
+                    remoteSnapshot = null
+                    break
+                }
+            }
+            delay(1000L)
+        }
+    }
+
+    // Smooth local scrubber interpolation while remote peer is playing
+    LaunchedEffect(remotePeer, remoteSnapshot?.isPlaying, remoteSnapshot?.updatedAtMs) {
+        if (remotePeer == null || remoteSnapshot?.isPlaying != true) return@LaunchedEffect
+        while (true) {
+            delay(250L)
+            val snap = remoteSnapshot ?: break
+            if (!snap.isPlaying) break
+            val next = (snap.currentTime + 0.25).coerceAtMost(snap.duration.coerceAtLeast(snap.currentTime + 0.25))
+            remoteSnapshot = snap.copy(currentTime = next)
+        }
+    }
+
+    fun sendRemoteOrLocal(command: ConnectRemoteCommand, localFallback: () -> Unit) {
+        val rp = remotePeer
+        if (rp == null) {
+            localFallback()
+            return
+        }
+        scope.launch {
+            val ok = GlassApi.connectSendPeerCommand(rp.ip, rp.port, command)
+            if (!ok) {
+                showToast("Could not reach ${rp.name}")
+            } else {
+                // Quick refresh so UI reflects the remote change immediately
+                delay(220L)
+                try {
+                    remoteSnapshot = GlassApi.connectFetchPeerState(rp.ip, rp.port)
+                } catch (_: Throwable) {
+                    // Next poll picks it up
+                }
+            }
+        }
+    }
+
     // Glass Connect: publish local playback state to LAN peers every 2s
     LaunchedEffect(serverReady) {
         if (!serverReady) return@LaunchedEffect
@@ -411,7 +500,7 @@ fun GlassFlowApp(
         AmbientAuroraBackdrop(
             palette = palette,
             colors = artworkColors,
-            isPlaying = playback.isPlaying,
+            isPlaying = displayedPlayback.isPlaying,
             intensity = 0.85f + 0.35f * p,
         )
 
@@ -614,13 +703,14 @@ fun GlassFlowApp(
                         },
                 ) {
                     NowPlayingStage(
-                        playback = playback,
+                        playback = displayedPlayback,
                         palette = palette,
                         artworkColors = artworkColors,
-                        isLiked = store.isLiked(playback.activeTrack),
+                        isLiked = store.isLiked(displayedPlayback.activeTrack),
                         lyricsOpen = lyricsOpen,
                         queueOpen = queueOpen,
                         cdMode = cdMode,
+                        remoteDeviceName = remotePeer?.name,
                         statusTop = statusTop,
                         navBottom = navBottom,
                         onCollapse = {
@@ -629,13 +719,33 @@ fun GlassFlowApp(
                             lyricsOpen = false
                         },
                         onToggleCdMode = { cdMode = !cdMode },
-                        onSelectIndex = { player.playIndex(it) },
-                        onTogglePlay = { player.togglePlayPause() },
-                        onPrev = { player.skipPrevious() },
-                        onNext = { player.skipNext() },
-                        onSeek = { player.seekTo(it) },
+                        onSelectIndex = { idx ->
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "playIndex", index = idx)) {
+                                player.playIndex(idx)
+                            }
+                        },
+                        onTogglePlay = {
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "togglePlay")) {
+                                player.togglePlayPause()
+                            }
+                        },
+                        onPrev = {
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "prev")) {
+                                player.skipPrevious()
+                            }
+                        },
+                        onNext = {
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "next")) {
+                                player.skipNext()
+                            }
+                        },
+                        onSeek = { ms ->
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "seek", position = ms / 1000.0)) {
+                                player.seekTo(ms)
+                            }
+                        },
                         onToggleLike = {
-                            playback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
+                            displayedPlayback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
                         },
                         onOpenAddPlaylist = { addPlaylistOpen = true },
                         onOpenMore = { moreOpen = true },
@@ -646,7 +756,7 @@ fun GlassFlowApp(
                         },
                         onToggleQueue = { queueOpen = !queueOpen },
                         onOpenArtist = {
-                            playback.activeTrack?.artist?.let { openArtist(it) }
+                            displayedPlayback.activeTrack?.artist?.let { openArtist(it) }
                         },
                         onPullDragDelta = { dy ->
                             dismissDragPx = (dismissDragPx + dy).coerceIn(0f, fullHeightPx)
@@ -674,21 +784,37 @@ fun GlassFlowApp(
 
             if (miniAlpha > 0.01f) {
                 GlassDock(
-                    playback = playback,
+                    playback = displayedPlayback,
                     palette = palette,
                     accent = accent,
                     isExpanded = false,
-                    isLiked = store.isLiked(playback.activeTrack),
+                    isLiked = store.isLiked(displayedPlayback.activeTrack),
                     lyricsOpen = false,
                     queueOpen = false,
                     onExpand = { playerExpanded = true },
                     onCollapse = { playerExpanded = false; lyricsOpen = false },
-                    onTogglePlay = { player.togglePlayPause() },
-                    onPrev = { player.skipPrevious() },
-                    onNext = { player.skipNext() },
-                    onSeek = { player.seekTo(it) },
+                    onTogglePlay = {
+                        sendRemoteOrLocal(ConnectRemoteCommand(action = "togglePlay")) {
+                            player.togglePlayPause()
+                        }
+                    },
+                    onPrev = {
+                        sendRemoteOrLocal(ConnectRemoteCommand(action = "prev")) {
+                            player.skipPrevious()
+                        }
+                    },
+                    onNext = {
+                        sendRemoteOrLocal(ConnectRemoteCommand(action = "next")) {
+                            player.skipNext()
+                        }
+                    },
+                    onSeek = { ms ->
+                        sendRemoteOrLocal(ConnectRemoteCommand(action = "seek", position = ms / 1000.0)) {
+                            player.seekTo(ms)
+                        }
+                    },
                     onToggleLike = {
-                        playback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
+                        displayedPlayback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
                     },
                     onOpenAddPlaylist = { addPlaylistOpen = true },
                     onToggleLyrics = { lyricsOpen = true; playerExpanded = true },
@@ -897,19 +1023,39 @@ fun GlassFlowApp(
             DevicesBottomSheet(
                 selfInfo = connectSelf,
                 peers = connectPeers,
+                activeRemotePeerId = remotePeer?.deviceId,
                 scanning = connectScanning,
                 statusMessage = connectStatus,
                 palette = palette,
                 accent = accent,
                 onDismiss = { devicesOpen = false },
                 onScan = { refreshConnectPeers(runScan = true) },
+                onSelectLocal = {
+                    remotePeer = null
+                    remoteSnapshot = null
+                    devicesOpen = false
+                    showToast("Controlling this phone")
+                },
+                onControlPeer = { peer ->
+                    remotePeer = peer
+                    devicesOpen = false
+                    showToast("Controlling ${peer.name}")
+                    scope.launch {
+                        try {
+                            remoteSnapshot = GlassApi.connectFetchPeerState(peer.ip, peer.port)
+                        } catch (_: Throwable) {
+                            // Poll loop retries
+                        }
+                    }
+                },
                 onTransfer = { peer ->
                     scope.launch {
                         try {
                             GlassApi.connectPostState(player.buildConnectSnapshot())
                             GlassApi.connectTransfer(peer.deviceId)
                             player.pause()
-                            showToast("Sent to ${peer.name}")
+                            remotePeer = peer
+                            showToast("Playing on ${peer.name}")
                             devicesOpen = false
                         } catch (t: Throwable) {
                             connectStatus = "Transfer failed: ${t.message ?: "check pairing PIN"}"
@@ -924,6 +1070,8 @@ fun GlassFlowApp(
                                 connectStatus = "${peer.name} has nothing queued yet"
                             } else {
                                 GlassApi.connectSendPeerAction(peer.ip, peer.port, "pause")
+                                remotePeer = null
+                                remoteSnapshot = null
                                 // Explicitly resume playback on this phone when user taps Pull Here
                                 player.applyRemoteSnapshot(snap.copy(isPlaying = true))
                                 playerExpanded = true
