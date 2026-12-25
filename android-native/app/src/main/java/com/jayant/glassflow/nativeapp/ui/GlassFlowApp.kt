@@ -167,6 +167,8 @@ fun GlassFlowApp(
     var connectPeers by remember { mutableStateOf<List<ConnectPeerDevice>>(emptyList()) }
     var connectScanning by remember { mutableStateOf(false) }
     var connectStatus by remember { mutableStateOf<String?>(null) }
+    var pairingPromptPeer by remember { mutableStateOf<ConnectPeerDevice?>(null) }
+    var pairingPendingAction by remember { mutableStateOf("control") }
 
     var homeData by remember { mutableStateOf<PersonalizedHomeResponse?>(null) }
     var homeLoading by remember { mutableStateOf(false) }
@@ -345,9 +347,17 @@ fun GlassFlowApp(
         var misses = 0
         while (true) {
             try {
-                val snap = GlassApi.connectFetchPeerState(peer.ip, peer.port)
+                val snap = GlassApi.connectFetchPeerState(peer.deviceId)
                 remoteSnapshot = snap
                 misses = 0
+            } catch (e: GlassApi.PairingRequiredException) {
+                pairingPendingAction = "control"
+                pairingPromptPeer = peer
+                devicesOpen = true
+                connectStatus = "${peer.name} requires a 4-digit pairing PIN"
+                remotePeer = null
+                remoteSnapshot = null
+                break
             } catch (_: Throwable) {
                 misses++
                 if (misses >= 4) {
@@ -403,14 +413,24 @@ fun GlassFlowApp(
             return
         }
         scope.launch {
-            val ok = GlassApi.connectSendPeerCommand(rp.ip, rp.port, command)
+            val ok = try {
+                GlassApi.connectSendPeerCommand(rp.deviceId, command)
+            } catch (_: GlassApi.PairingRequiredException) {
+                pairingPendingAction = "control"
+                pairingPromptPeer = rp
+                devicesOpen = true
+                connectStatus = "${rp.name} requires a 4-digit pairing PIN"
+                return@launch
+            } catch (_: Throwable) {
+                false
+            }
             if (!ok) {
                 showToast("Could not reach ${rp.name}")
             } else {
                 // Quick refresh so UI reflects the remote change immediately
                 delay(180L)
                 try {
-                    remoteSnapshot = GlassApi.connectFetchPeerState(rp.ip, rp.port)
+                    remoteSnapshot = GlassApi.connectFetchPeerState(rp.deviceId)
                 } catch (_: Throwable) {
                     // Next poll picks it up
                 }
@@ -979,6 +999,8 @@ fun GlassFlowApp(
                 playback = displayedPlayback,
                 palette = palette,
                 accent = accent,
+                isRemote = remotePeer != null,
+                remoteDeviceName = remotePeer?.name,
                 onDismiss = { moreOpen = false },
                 onToggleShuffle = {
                     haptics.tick()
@@ -1004,6 +1026,9 @@ fun GlassFlowApp(
                     moreOpen = false
                 },
                 onAddToPlaylist = { haptics.tick(); addPlaylistOpen = true },
+                onOpenArtist = {
+                    displayedPlayback.activeTrack?.artist?.let { openArtist(it) }
+                },
             )
         }
         if (addPlaylistOpen) {
@@ -1079,10 +1104,107 @@ fun GlassFlowApp(
             )
         }
         if (devicesOpen) {
+            fun startControlPeer(peer: ConnectPeerDevice) {
+                if (peer.pairingRequired && !peer.paired) {
+                    pairingPendingAction = "control"
+                    pairingPromptPeer = peer
+                    return
+                }
+                haptics.tap()
+                player.pause()
+                remotePeer = peer
+                devicesOpen = false
+                showToast("Controlling ${peer.name}")
+                scope.launch {
+                    try {
+                        remoteSnapshot = GlassApi.connectFetchPeerState(peer.deviceId)
+                    } catch (_: GlassApi.PairingRequiredException) {
+                        remotePeer = null
+                        remoteSnapshot = null
+                        pairingPendingAction = "control"
+                        pairingPromptPeer = peer
+                        devicesOpen = true
+                        connectStatus = "${peer.name} requires a 4-digit pairing PIN"
+                    } catch (_: Throwable) {
+                        // Poll loop retries
+                    }
+                }
+            }
+
+            fun startTransferPeer(peer: ConnectPeerDevice) {
+                if (peer.pairingRequired && !peer.paired) {
+                    pairingPendingAction = "transfer"
+                    pairingPromptPeer = peer
+                    return
+                }
+                haptics.confirm()
+                scope.launch {
+                    try {
+                        GlassApi.connectPostState(player.buildConnectSnapshot())
+                        GlassApi.connectTransfer(peer.deviceId)
+                        player.pause()
+                        remotePeer = peer
+                        showToast("Playing on ${peer.name}")
+                        devicesOpen = false
+                    } catch (t: Throwable) {
+                        val msg = t.message.orEmpty()
+                        if (msg.contains("401") || msg.contains("PIN", ignoreCase = true)) {
+                            pairingPendingAction = "transfer"
+                            pairingPromptPeer = peer
+                            connectStatus = "${peer.name} requires a 4-digit pairing PIN"
+                        } else {
+                            connectStatus = "Transfer failed: ${msg.ifBlank { "check pairing PIN" }}"
+                        }
+                    }
+                }
+            }
+
+            fun startPullPeer(peer: ConnectPeerDevice) {
+                if (peer.pairingRequired && !peer.paired) {
+                    pairingPendingAction = "pull"
+                    pairingPromptPeer = peer
+                    return
+                }
+                haptics.confirm()
+                scope.launch {
+                    try {
+                        val snap = GlassApi.connectFetchPeerState(peer.deviceId)
+                        if (snap.queue.isEmpty()) {
+                            connectStatus = "${peer.name} has nothing queued yet"
+                        } else {
+                            val paused = try {
+                                GlassApi.connectSendPeerAction(peer.deviceId, "pause")
+                            } catch (_: Throwable) {
+                                false
+                            }
+                            if (!paused) {
+                                connectStatus = "Pulled track (could not pause ${peer.name})"
+                            }
+                            remotePeer = null
+                            remoteSnapshot = null
+                            // Explicitly resume playback on this phone when user taps Pull Here
+                            player.applyRemoteSnapshot(snap.copy(isPlaying = true))
+                            playerExpanded = true
+                            devicesOpen = false
+                            showToast("Pulled from ${peer.name}")
+                        }
+                    } catch (_: GlassApi.PairingRequiredException) {
+                        pairingPendingAction = "pull"
+                        pairingPromptPeer = peer
+                        connectStatus = "${peer.name} requires a 4-digit pairing PIN"
+                    } catch (t: Throwable) {
+                        connectStatus = "Pull failed: ${t.message ?: "unreachable"}"
+                    }
+                }
+            }
+
             DevicesBottomSheet(
                 selfInfo = connectSelf,
                 peers = connectPeers,
                 activeRemotePeerId = remotePeer?.deviceId,
+                activeRemoteTrackTitle = remoteActiveTrack?.title,
+                activeRemoteTrackArtist = remoteActiveTrack?.artist,
+                pairingPromptPeer = pairingPromptPeer,
                 scanning = connectScanning,
                 statusMessage = connectStatus,
                 palette = palette,
@@ -1096,57 +1218,9 @@ fun GlassFlowApp(
                     devicesOpen = false
                     showToast("Controlling this phone")
                 },
-                onControlPeer = { peer ->
-                    haptics.tap()
-                    player.pause()
-                    remotePeer = peer
-                    devicesOpen = false
-                    showToast("Controlling ${peer.name}")
-                    scope.launch {
-                        try {
-                            remoteSnapshot = GlassApi.connectFetchPeerState(peer.ip, peer.port)
-                        } catch (_: Throwable) {
-                            // Poll loop retries
-                        }
-                    }
-                },
-                onTransfer = { peer ->
-                    haptics.confirm()
-                    scope.launch {
-                        try {
-                            GlassApi.connectPostState(player.buildConnectSnapshot())
-                            GlassApi.connectTransfer(peer.deviceId)
-                            player.pause()
-                            remotePeer = peer
-                            showToast("Playing on ${peer.name}")
-                            devicesOpen = false
-                        } catch (t: Throwable) {
-                            connectStatus = "Transfer failed: ${t.message ?: "check pairing PIN"}"
-                        }
-                    }
-                },
-                onPullHere = { peer ->
-                    haptics.confirm()
-                    scope.launch {
-                        try {
-                            val snap = GlassApi.connectFetchPeerState(peer.ip, peer.port)
-                            if (snap.queue.isEmpty()) {
-                                connectStatus = "${peer.name} has nothing queued yet"
-                            } else {
-                                GlassApi.connectSendPeerAction(peer.ip, peer.port, "pause")
-                                remotePeer = null
-                                remoteSnapshot = null
-                                // Explicitly resume playback on this phone when user taps Pull Here
-                                player.applyRemoteSnapshot(snap.copy(isPlaying = true))
-                                playerExpanded = true
-                                devicesOpen = false
-                                showToast("Pulled from ${peer.name}")
-                            }
-                        } catch (t: Throwable) {
-                            connectStatus = "Pull failed: ${t.message ?: "unreachable"}"
-                        }
-                    }
-                },
+                onControlPeer = ::startControlPeer,
+                onTransfer = ::startTransferPeer,
+                onPullHere = ::startPullPeer,
                 onAddManualPeer = { host, port, pin ->
                     scope.launch {
                         try {
@@ -1158,6 +1232,25 @@ fun GlassFlowApp(
                         }
                     }
                 },
+                onSubmitPairingPin = { peer, pin ->
+                    scope.launch {
+                        try {
+                            GlassApi.connectSetPeerPin(peer.deviceId, pin)
+                            val updatedPeer = peer.copy(paired = true)
+                            connectPeers = connectPeers.map { if (it.deviceId == peer.deviceId) updatedPeer else it }
+                            pairingPromptPeer = null
+                            connectStatus = "Paired with ${peer.name}"
+                            when (pairingPendingAction) {
+                                "transfer" -> startTransferPeer(updatedPeer)
+                                "pull" -> startPullPeer(updatedPeer)
+                                else -> startControlPeer(updatedPeer)
+                            }
+                        } catch (t: Throwable) {
+                            connectStatus = "PIN rejected: ${t.message ?: "invalid PIN"}"
+                        }
+                    }
+                },
+                onDismissPairingPrompt = { pairingPromptPeer = null },
             )
         }
         artistSheet?.let { ar ->

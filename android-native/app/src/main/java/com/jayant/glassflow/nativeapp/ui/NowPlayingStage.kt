@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -650,7 +651,7 @@ fun NowPlayingStage(
                 Row(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .height(44.dp)
+                        .heightIn(min = 48.dp)
                         .clip(CircleShape)
                         .background(palette.textPrimary.copy(alpha = 0.08f))
                         .border(0.7.dp, palette.textPrimary.copy(alpha = 0.12f), CircleShape)
@@ -684,22 +685,24 @@ fun NowPlayingStage(
                     )
                 }
                 if (!remoteDeviceName.isNullOrBlank()) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(12.dp))
+                    val remoteFg = if (palette.isLight) Color(0xFF14532D) else Color(0xFFDCFCE7)
+                    val remoteIcon = if (palette.isLight) Color(0xFF15803D) else Color(0xFF4ADE80)
                     Row(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .clip(CircleShape)
-                            .background(Color(0xFF1DB954).copy(alpha = 0.22f))
+                            .background(Color(0xFF1DB954).copy(alpha = if (palette.isLight) 0.16f else 0.22f))
                             .border(0.8.dp, Color(0xFF1DB954).copy(alpha = 0.55f), CircleShape)
                             .clickable(onClick = onOpenDevices)
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(Icons.Rounded.Devices, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(13.dp))
+                        Icon(Icons.Rounded.Devices, null, tint = remoteIcon, modifier = Modifier.size(13.dp))
                         Text(
                             "Controlling $remoteDeviceName",
-                            color = Color(0xFFDCFCE7),
+                            color = remoteFg,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )

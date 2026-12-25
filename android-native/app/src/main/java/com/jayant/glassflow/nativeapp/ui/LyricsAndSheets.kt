@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -302,7 +303,14 @@ fun QueueBottomSheet(
                 }
             }
             Spacer(Modifier.height(10.dp))
+            val queueListState = rememberLazyListState()
+            LaunchedEffect(playback.activeIndex, playback.queue.size) {
+                if (playback.activeIndex >= 0 && playback.activeIndex < playback.queue.size) {
+                    queueListState.scrollToItem((playback.activeIndex - 2).coerceAtLeast(0))
+                }
+            }
             LazyColumn(
+                state = queueListState,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 28.dp),
             ) {
@@ -334,11 +342,14 @@ fun MoreBottomSheet(
     playback: PlaybackUiState,
     palette: GlassPalette,
     accent: Color,
+    isRemote: Boolean = false,
+    remoteDeviceName: String? = null,
     onDismiss: () -> Unit,
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSelectQuality: (AudioQuality) -> Unit,
     onAddToPlaylist: () -> Unit,
+    onOpenArtist: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberGlassHaptics()
@@ -374,8 +385,22 @@ fun MoreBottomSheet(
                 accent = palette.textPrimary,
                 onClick = { onDismiss(); onAddToPlaylist() },
             )
+            if (!playback.activeTrack?.artist.isNullOrBlank()) {
+                SheetActionRow(
+                    label = "Go to Artist",
+                    icon = Icons.Rounded.Person,
+                    palette = palette,
+                    accent = palette.textPrimary,
+                    onClick = { onDismiss(); onOpenArtist() },
+                )
+            }
             Spacer(Modifier.height(10.dp))
-            Text("Audio Quality", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (isRemote && !remoteDeviceName.isNullOrBlank()) "Audio Quality ($remoteDeviceName)" else "Audio Quality",
+                color = palette.textSecondary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AudioQuality.entries.forEach { q ->

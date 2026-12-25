@@ -21,9 +21,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,6 +35,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,6 +61,9 @@ fun DevicesBottomSheet(
     selfInfo: ConnectDeviceInfo?,
     peers: List<ConnectPeerDevice>,
     activeRemotePeerId: String?,
+    activeRemoteTrackTitle: String? = null,
+    activeRemoteTrackArtist: String? = null,
+    pairingPromptPeer: ConnectPeerDevice? = null,
     scanning: Boolean,
     statusMessage: String?,
     palette: GlassPalette,
@@ -69,11 +75,67 @@ fun DevicesBottomSheet(
     onTransfer: (ConnectPeerDevice) -> Unit,
     onPullHere: (ConnectPeerDevice) -> Unit,
     onAddManualPeer: (host: String, port: Int?, pin: String?) -> Unit,
+    onSubmitPairingPin: (peer: ConnectPeerDevice, pin: String) -> Unit = { _, _ -> },
+    onDismissPairingPrompt: () -> Unit = {},
 ) {
     var hostInput by remember { mutableStateOf("") }
     var pinInput by remember { mutableStateOf("") }
+    var dialogPin by remember(pairingPromptPeer?.deviceId) { mutableStateOf("") }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val haptics = rememberGlassHaptics()
+
+    if (pairingPromptPeer != null) {
+        AlertDialog(
+            onDismissRequest = onDismissPairingPrompt,
+            containerColor = palette.surfaceStrong,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = { Text("Pair with ${pairingPromptPeer.name.ifBlank { pairingPromptPeer.ip }}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Enter the 4-digit pairing PIN shown in Glass Connect settings on ${pairingPromptPeer.name.ifBlank { "that device" }}.",
+                        fontSize = 13.5.sp,
+                    )
+                    OutlinedTextField(
+                        value = dialogPin,
+                        onValueChange = { dialogPin = it.filter(Char::isDigit).take(4) },
+                        placeholder = { Text("4-digit PIN") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedPlaceholderColor = palette.textSecondary,
+                            unfocusedPlaceholderColor = palette.textSecondary,
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = palette.border,
+                            cursorColor = accent,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (dialogPin.length == 4) {
+                            haptics.confirm()
+                            onSubmitPairingPin(pairingPromptPeer, dialogPin)
+                        }
+                    },
+                    enabled = dialogPin.length == 4,
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = contrastOn(accent)),
+                ) {
+                    Text("Pair & Connect")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissPairingPrompt) {
+                    Text("Cancel", color = palette.textSecondary)
+                }
+            },
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -182,6 +244,13 @@ fun DevicesBottomSheet(
             } else {
                 peers.forEach { peer ->
                     val isControlling = peer.deviceId == activeRemotePeerId
+                    val needsPin = peer.pairingRequired && !peer.paired
+                    val liveTitle = if (isControlling && !activeRemoteTrackTitle.isNullOrBlank()) {
+                        activeRemoteTrackTitle
+                    } else peer.nowPlayingTitle
+                    val liveArtist = if (isControlling && !activeRemoteTrackTitle.isNullOrBlank()) {
+                        activeRemoteTrackArtist.orEmpty()
+                    } else peer.nowPlayingArtist
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -201,21 +270,34 @@ fun DevicesBottomSheet(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(peer.name.ifBlank { peer.ip }, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val sub = if (peer.nowPlayingTitle.isNotBlank()) {
-                                    "${peer.nowPlayingTitle} · ${peer.nowPlayingArtist}"
+                                val sub = if (liveTitle.isNotBlank()) {
+                                    if (liveArtist.isNotBlank()) "$liveTitle · $liveArtist" else liveTitle
                                 } else {
                                     "${peer.ip}:${peer.port} · Idle"
                                 }
                                 Text(sub, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            if (isControlling) {
+                            if (needsPin && !isControlling) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFF59E0B).copy(alpha = 0.18f))
+                                        .border(0.8.dp, Color(0xFFF59E0B).copy(alpha = 0.5f), CircleShape)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Lock, null, tint = if (palette.isLight) Color(0xFFB45309) else Color(0xFFFCD34D), modifier = Modifier.size(11.dp))
+                                    Text("PIN", color = if (palette.isLight) Color(0xFFB45309) else Color(0xFFFCD34D), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp)
+                                }
+                            } else if (isControlling) {
                                 Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(accent)
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 ) {
-                                    Text("CONTROL", color = contrastOn(accent), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                                    Text("ACTIVE", color = contrastOn(accent), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
                                 }
                             }
                         }
@@ -224,17 +306,17 @@ fun DevicesBottomSheet(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(CircleShape)
-                                    .background(if (isControlling) accent else palette.bgElevated)
-                                    .border(0.8.dp, if (isControlling) accent else palette.border, CircleShape)
-                                    .clickable { onControlPeer(peer) }
+                                    .background(if (isControlling) palette.bgElevated else palette.bgElevated)
+                                    .border(0.8.dp, if (isControlling) accent.copy(alpha = 0.55f) else palette.border, CircleShape)
+                                    .clickable { if (isControlling) onSelectLocal() else onControlPeer(peer) }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    if (isControlling) "Controlling" else "Control",
+                                    if (isControlling) "Disconnect" else if (needsPin) "Pair" else "Control",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isControlling) contrastOn(accent) else palette.textPrimary,
+                                    color = if (isControlling) accent else palette.textPrimary,
                                 )
                             }
                             Box(

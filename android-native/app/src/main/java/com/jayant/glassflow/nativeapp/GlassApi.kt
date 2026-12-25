@@ -154,6 +154,11 @@ object GlassApi {
     suspend fun connectTransfer(targetPeerId: String): ConnectOkResponse =
         postJson("/api/connect/transfer", ConnectTransferRequest(targetPeerId))
 
+    suspend fun connectSetPeerPin(peerId: String, pin: String): ConnectOkResponse =
+        postJson("/api/connect/peers/pin", ConnectPeerPinRequest(peerId, pin))
+
+    class PairingRequiredException(val peerId: String, message: String) : Exception(message)
+
     suspend fun connectPostState(snapshot: ConnectPlaybackSnapshot) {
         try {
             postJson<ConnectPlaybackSnapshot, ConnectOkResponse>("/api/connect/state", snapshot)
@@ -165,32 +170,37 @@ object GlassApi {
     suspend fun connectCommands(since: Long): ConnectCommandsResponse =
         getJson("/api/connect/commands?since=$since")
 
-    suspend fun connectFetchPeerState(ip: String, port: Int): ConnectPlaybackSnapshot =
+    suspend fun connectFetchPeerState(peerId: String): ConnectPlaybackSnapshot =
         withContext(Dispatchers.IO) {
             val req = Request.Builder()
-                .url("http://$ip:$port/api/connect/state")
+                .url("${RustCore.baseUrl}/api/connect/remote/${enc(peerId)}/state")
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (resp.code == 401) {
+                    throw PairingRequiredException(peerId, "Pairing PIN required")
+                }
                 if (!resp.isSuccessful) error("HTTP ${resp.code} reading peer state")
-                json.decodeFromString<ConnectPlaybackSnapshot>(resp.body?.string().orEmpty())
+                json.decodeFromString<ConnectPlaybackSnapshot>(body)
             }
         }
 
-    suspend fun connectSendPeerAction(ip: String, port: Int, action: String) =
-        connectSendPeerCommand(ip, port, ConnectRemoteCommand(action = action))
+    suspend fun connectSendPeerAction(peerId: String, action: String): Boolean =
+        connectSendPeerCommand(peerId, ConnectRemoteCommand(action = action))
 
-    suspend fun connectSendPeerCommand(ip: String, port: Int, command: ConnectRemoteCommand): Boolean =
+    suspend fun connectSendPeerCommand(peerId: String, command: ConnectRemoteCommand): Boolean =
         withContext(Dispatchers.IO) {
-            try {
-                val payload = json.encodeToString(command)
-                val req = Request.Builder()
-                    .url("http://$ip:$port/api/connect/command")
-                    .post(payload.toRequestBody(jsonMedia))
-                    .build()
-                client.newCall(req).execute().use { it.isSuccessful }
-            } catch (_: Throwable) {
-                false
+            val payload = json.encodeToString(command)
+            val req = Request.Builder()
+                .url("${RustCore.baseUrl}/api/connect/remote/${enc(peerId)}/command")
+                .post(payload.toRequestBody(jsonMedia))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.code == 401) {
+                    throw PairingRequiredException(peerId, "Pairing PIN required")
+                }
+                resp.isSuccessful
             }
         }
 }

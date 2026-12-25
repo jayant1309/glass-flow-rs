@@ -281,6 +281,12 @@ data class ConnectTransferRequest(
 )
 
 @Serializable
+data class ConnectPeerPinRequest(
+    val peerId: String,
+    val pin: String,
+)
+
+@Serializable
 data class ConnectOkResponse(
     val ok: Boolean = false,
     val detail: String = "",

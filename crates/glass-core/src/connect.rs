@@ -648,31 +648,42 @@ impl ConnectService {
         let self_info = self.get_self_info().await;
         let targets = subnet_scan_targets(&local_ip);
 
-        // Also keepalive-refresh any already known peers (e.g. non-default ports or manual IPs)
+        // Refresh known peers concurrently (fast timeout so /api/connect/scan stays snappy)
         let known_peers: Vec<PeerDevice> = {
             let guard = self.peers.read().await;
             guard.values().map(|(_, p)| p.clone()).collect()
         };
-        for kp in known_peers {
-            let url = format!("http://{}:{}/api/connect/info", kp.ip, kp.port);
-            if let Ok(resp) = http.get(&url).timeout(Duration::from_secs(2)).send().await {
-                if resp.status().is_success() {
-                    if let Ok(info) = resp.json::<DeviceInfo>().await {
-                        let parsed = kp.ip.parse::<IpAddr>().ok();
-                        let _ = self.register_announced_peer(info, parsed).await;
-                        let ann_url = format!("http://{}:{}/api/connect/announce", kp.ip, kp.port);
-                        let mut req = http
-                            .post(&ann_url)
-                            .json(&self_info)
-                            .timeout(Duration::from_secs(2));
-                        if let Some(pin) = self.pin_for_peer(&kp.device_id).await {
-                            req = req.header("X-Glass-Token", pin);
+        let known_futs = known_peers.into_iter().map(|kp| {
+            let http_cl = http.clone();
+            let self_cl = self.clone();
+            let self_info_cl = self_info.clone();
+            async move {
+                let url = format!("http://{}:{}/api/connect/info", kp.ip, kp.port);
+                if let Ok(resp) = http_cl
+                    .get(&url)
+                    .timeout(Duration::from_millis(1200))
+                    .send()
+                    .await
+                {
+                    if resp.status().is_success() {
+                        if let Ok(info) = resp.json::<DeviceInfo>().await {
+                            let parsed = kp.ip.parse::<IpAddr>().ok();
+                            let _ = self_cl.register_announced_peer(info, parsed).await;
+                            let ann_url = format!("http://{}:{}/api/connect/announce", kp.ip, kp.port);
+                            let mut req = http_cl
+                                .post(&ann_url)
+                                .json(&self_info_cl)
+                                .timeout(Duration::from_millis(1200));
+                            if let Some(pin) = self_cl.pin_for_peer(&kp.device_id).await {
+                                req = req.header("X-Glass-Token", pin);
+                            }
+                            let _ = req.send().await;
                         }
-                        let _ = req.send().await;
                     }
                 }
             }
-        }
+        });
+        join_all(known_futs).await;
 
         if targets.is_empty() {
             return 0;
@@ -688,7 +699,7 @@ impl ConnectService {
                 let _permit = sem_cl.acquire().await.ok()?;
                 let addr = SocketAddr::V4(SocketAddrV4::new(ip, PREFERRED_HTTP_PORT));
                 let connected = tokio::time::timeout(
-                    Duration::from_millis(950),
+                    Duration::from_millis(450),
                     TcpStream::connect(addr),
                 )
                 .await;
@@ -699,7 +710,7 @@ impl ConnectService {
                 let info_url = format!("http://{ip}:{PREFERRED_HTTP_PORT}/api/connect/info");
                 let resp = http_cl
                     .get(&info_url)
-                    .timeout(Duration::from_secs(3))
+                    .timeout(Duration::from_millis(1800))
                     .send()
                     .await
                     .ok()?;
@@ -717,7 +728,7 @@ impl ConnectService {
                 let mut ann_req = http_cl
                     .post(&ann_url)
                     .json(&self_info_cl)
-                    .timeout(Duration::from_secs(2));
+                    .timeout(Duration::from_millis(1200));
                 if let Some(pin) = self_cl.pin_for_peer(&peer.device_id).await {
                     ann_req = ann_req.header("X-Glass-Token", pin);
                 }
