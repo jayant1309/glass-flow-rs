@@ -382,15 +382,37 @@ fun NowPlayingStage(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = listOfNotNull(track?.artist, playback.codecLabel.takeIf { it.isNotBlank() }).joinToString(" · "),
-                                color = palette.textSecondary,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable(enabled = !track?.artist.isNullOrBlank(), onClick = onOpenArtist),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = track?.artist.orEmpty(),
+                                    color = palette.textSecondary,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .clickable(enabled = !track?.artist.isNullOrBlank(), onClick = onOpenArtist),
+                                )
+                                val badge = playback.codecLabel.takeIf { it.isNotBlank() }
+                                if (badge != null) {
+                                    Text(
+                                        text = badge,
+                                        color = palette.textPrimary.copy(alpha = 0.72f),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(palette.textPrimary.copy(alpha = 0.10f))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                         }
                         Spacer(Modifier.width(10.dp))
                         Box(

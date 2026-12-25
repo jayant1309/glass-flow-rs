@@ -111,6 +111,8 @@ fun GlassFlowApp(
     val storeState by store.state.collectAsState()
     val playback by player.state.collectAsState()
 
+    var remotePeer by remember { mutableStateOf<ConnectPeerDevice?>(null) }
+    var remoteSnapshot by remember { mutableStateOf<ConnectPlaybackSnapshot?>(null) }
     val palette = themeById(storeState.themeId)
     val displayedPlayback = remember(playback, remotePeer, remoteSnapshot) {
         val rp = remotePeer
@@ -162,8 +164,6 @@ fun GlassFlowApp(
     var connectPeers by remember { mutableStateOf<List<ConnectPeerDevice>>(emptyList()) }
     var connectScanning by remember { mutableStateOf(false) }
     var connectStatus by remember { mutableStateOf<String?>(null) }
-    var remotePeer by remember { mutableStateOf<ConnectPeerDevice?>(null) }
-    var remoteSnapshot by remember { mutableStateOf<ConnectPlaybackSnapshot?>(null) }
 
     var homeData by remember { mutableStateOf<PersonalizedHomeResponse?>(null) }
     var homeLoading by remember { mutableStateOf(false) }
