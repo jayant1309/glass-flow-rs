@@ -466,7 +466,7 @@ fun GlassFlowApp(
         if (remotePeer == null) null
         else remoteSnapshot?.let { rs -> rs.queue.getOrNull(rs.activeIndex) }
     }
-    LaunchedEffect(remotePeer?.deviceId, remoteActiveTrack?.stableKey) {
+    LaunchedEffect(remotePeer?.deviceId, remoteActiveTrack?.stableKey, storeState.lyricsSource) {
         val rTrack = remoteActiveTrack
         if (remotePeer == null || rTrack == null) {
             remoteLyrics = null
@@ -476,7 +476,7 @@ fun GlassFlowApp(
         remoteLyrics = null
         remoteLyricsLoading = true
         try {
-            remoteLyrics = GlassApi.lyrics(rTrack)
+            remoteLyrics = GlassApi.lyrics(rTrack, storeState.lyricsSource)
         } catch (_: Throwable) {
             remoteLyrics = null
         } finally {
@@ -923,6 +923,7 @@ fun GlassFlowApp(
                         lyricsOpen = lyricsOpen,
                         queueOpen = queueOpen,
                         cdMode = cdMode,
+                        lyricsSource = storeState.lyricsSource,
                         remoteDeviceName = remotePeer?.name,
                         statusTop = statusTop,
                         navBottom = navBottom,
@@ -932,6 +933,14 @@ fun GlassFlowApp(
                             lyricsOpen = false
                         },
                         onToggleCdMode = { haptics.tick(); cdMode = !cdMode },
+                        onSelectLyricsSource = { src ->
+                            scope.launch {
+                                store.setLyricsSource(src)
+                                if (remotePeer == null) {
+                                    player.refreshLyrics(src)
+                                }
+                            }
+                        },
                         onSelectIndex = { idx ->
                             sendRemoteOrLocal(ConnectRemoteCommand(action = "playIndex", index = idx)) {
                                 player.playIndex(idx)

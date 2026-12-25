@@ -736,7 +736,7 @@ fn b64_val(b: u8) -> Option<u8> {
     }
 }
 
-fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     let bytes: Vec<u8> = input
         .bytes()
         .filter(|b| !b.is_ascii_whitespace())

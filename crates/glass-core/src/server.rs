@@ -1393,24 +1393,22 @@ struct LyricsParams {
     artist: String,
     duration: Option<u64>,
     mode: Option<String>,
+    source: Option<String>,
 }
 
 async fn api_lyrics(
     State(state): State<Arc<AppState>>,
     Query(params): Query<LyricsParams>,
 ) -> impl IntoResponse {
-    let prefer_karaoke = !matches!(
-        params.mode.as_deref().map(str::to_lowercase).as_deref(),
-        Some("synced") | Some("line") | Some("lrclib")
-    );
+    let selected = params.source.as_deref().or(params.mode.as_deref());
     let res = state
         .lyrics
-        .fetch_lyrics(
+        .fetch_lyrics_from_source(
             &state.http,
             &params.title,
             &params.artist,
             params.duration,
-            prefer_karaoke,
+            selected,
         )
         .await;
     Json(res)

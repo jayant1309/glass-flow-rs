@@ -1,3 +1,5 @@
+import { formatLyricsSourceLabel } from "./api.js";
+
 export class LyricsView {
   constructor(scrollEl, badgeEl, resyncBtn, callbacks = {}) {
     this.scrollEl = scrollEl;
@@ -108,15 +110,17 @@ export class LyricsView {
       this.scrollEl.innerHTML = `
         <div class="lyrics-state">
           No lyrics found for this track.
-          <div class="lyrics-state-sub">Click "Edit match" above to adjust the song title or artist.</div>
+          <div class="lyrics-state-sub">Try switching the source above or click "Edit match" to adjust the song title or artist.</div>
         </div>
       `;
       return;
     }
 
+    const srcLabel = formatLyricsSourceLabel(data.source);
+
     if (data.instrumental) {
       this.mode = "instrumental";
-      this.badgeEl.textContent = "Instrumental";
+      this.badgeEl.textContent = srcLabel ? `Instrumental · ${srcLabel}` : "Instrumental";
       this.scrollEl.innerHTML = `
         <div class="lyrics-state">
           <div class="lyric-interlude"><span></span><span></span><span></span></div>
@@ -134,7 +138,7 @@ export class LyricsView {
     if (hasKaraokeWords) {
       this.mode = "karaoke";
       this.lines = data.lines;
-      this.badgeEl.textContent = "Karaoke · Word-Synced";
+      this.badgeEl.textContent = srcLabel ? `Karaoke · ${srcLabel}` : "Karaoke · Word-Synced";
       this.badgeEl.classList.add("is-karaoke");
       this._renderTimedLines(true);
       return;
@@ -143,14 +147,14 @@ export class LyricsView {
     if (data.synced && Array.isArray(data.lines) && data.lines.length > 0) {
       this.mode = "synced";
       this.lines = data.lines;
-      this.badgeEl.textContent = "Synced Lyrics";
+      this.badgeEl.textContent = srcLabel ? `Synced · ${srcLabel}` : "Synced Lyrics";
       this._renderTimedLines(false);
       return;
     }
 
     if (data.plainLyrics) {
       this.mode = "plain";
-      this.badgeEl.textContent = "Lyrics (Unsynced)";
+      this.badgeEl.textContent = srcLabel ? `Plain · ${srcLabel}` : "Lyrics (Unsynced)";
       const div = document.createElement("div");
       div.className = "lyrics-plain";
       div.textContent = data.plainLyrics;

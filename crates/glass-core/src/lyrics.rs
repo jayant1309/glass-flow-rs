@@ -12,8 +12,16 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 const BETTER_LYRICS_URL: &str = "https://lyrics-api.boidu.dev/getLyrics";
+const LYRICS_PLUS_URL: &str = "https://lyricsplus.binimum.org/v2/lyrics/get";
 const LRCLIB_BASE: &str = "https://lrclib.net/api";
+const NETEASE_SEARCH_URL: &str = "https://music.163.com/api/search/get";
+const NETEASE_LYRIC_URL: &str = "https://music.163.com/api/song/lyric";
+const KUGOU_SEARCH_URL: &str = "http://mobilecdn.kugou.com/api/v3/search/song";
+const KUGOU_CAND_URL: &str = "http://krcs.kugou.com/search";
+const KUGOU_DOWNLOAD_URL: &str = "http://lyrics.kugou.com/download";
+const LYRICS_OVH_BASE: &str = "https://api.lyrics.ovh/v1";
 const USER_AGENT: &str = "GlassMusicPlayer/1.0 (local-rust-app)";
+const BROWSER_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 static TIMESTAMP_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]").unwrap());
@@ -42,8 +50,22 @@ struct LrcLibRecord {
     synced_lyrics: Option<String>,
 }
 
+pub fn normalize_lyrics_source(raw: Option<&str>) -> &'static str {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("karaoke-ttml") | Some("betterlyrics") | Some("better-lyrics") | Some("ttml") => {
+            "karaoke-ttml"
+        }
+        Some("lyricsplus") | Some("lyrics-plus") | Some("kpoe") => "lyricsplus",
+        Some("lrclib") | Some("synced") | Some("line") => "lrclib",
+        Some("netease") | Some("163") => "netease",
+        Some("kugou") => "kugou",
+        Some("lyricsovh") | Some("lyrics-ovh") | Some("lyrics.ovh") | Some("ovh") => "lyricsovh",
+        _ => "auto",
+    }
+}
+
 pub struct LyricsService {
-    cache: Mutex<LruCache<(String, String, u64, bool), LyricsResponse>>,
+    cache: Mutex<LruCache<(String, String, u64, String), LyricsResponse>>,
 }
 
 impl Default for LyricsService {
@@ -55,7 +77,7 @@ impl Default for LyricsService {
 impl LyricsService {
     pub fn new() -> Self {
         Self {
-            cache: Mutex::new(LruCache::new(NonZeroUsize::new(250).unwrap())),
+            cache: Mutex::new(LruCache::new(NonZeroUsize::new(350).unwrap())),
         }
     }
 
@@ -67,11 +89,25 @@ impl LyricsService {
         duration: Option<u64>,
         prefer_karaoke: bool,
     ) -> LyricsResponse {
+        let source = if prefer_karaoke { "auto" } else { "lrclib" };
+        self.fetch_lyrics_from_source(client, title, artist, duration, Some(source))
+            .await
+    }
+
+    pub async fn fetch_lyrics_from_source(
+        &self,
+        client: &Client,
+        title: &str,
+        artist: &str,
+        duration: Option<u64>,
+        source: Option<&str>,
+    ) -> LyricsResponse {
         let (clean_title, clean_artist) = clean_for_lyrics(title, artist);
         if clean_title.is_empty() {
             return not_found(title, artist);
         }
 
+        let norm_source = normalize_lyrics_source(source);
         let dur_bucket = duration
             .filter(|&d| d > 0)
             .map(|d| ((d as f64 / 5.0).round() * 5.0) as u64)
@@ -80,7 +116,7 @@ impl LyricsService {
             clean_title.to_lowercase(),
             clean_artist.to_lowercase(),
             dur_bucket,
-            prefer_karaoke,
+            norm_source.to_string(),
         );
 
         {
@@ -90,23 +126,566 @@ impl LyricsService {
             }
         }
 
-        // 1. Primary: Apple Music word/syllable-timed TTML Karaoke via BetterLyrics
-        if prefer_karaoke {
-            if let Some(karaoke_res) =
-                fetch_better_lyrics_karaoke(client, &clean_title, &clean_artist, duration).await
-            {
-                self.cache.lock().await.put(cache_key, karaoke_res.clone());
-                return karaoke_res;
+        let result = match norm_source {
+            "karaoke-ttml" => {
+                fetch_better_lyrics_karaoke(client, &clean_title, &clean_artist, duration)
+                    .await
+                    .unwrap_or_else(|| not_found(&clean_title, &clean_artist))
+            }
+            "lyricsplus" => fetch_lyricsplus(client, &clean_title, &clean_artist, duration)
+                .await
+                .unwrap_or_else(|| not_found(&clean_title, &clean_artist)),
+            "lrclib" => fetch_lrclib_lyrics(client, &clean_title, &clean_artist, duration).await,
+            "netease" => fetch_netease_lyrics(client, &clean_title, &clean_artist, duration)
+                .await
+                .unwrap_or_else(|| not_found(&clean_title, &clean_artist)),
+            "kugou" => fetch_kugou_lyrics(client, &clean_title, &clean_artist, duration)
+                .await
+                .unwrap_or_else(|| not_found(&clean_title, &clean_artist)),
+            "lyricsovh" => fetch_lyrics_ovh(client, &clean_title, &clean_artist)
+                .await
+                .unwrap_or_else(|| not_found(&clean_title, &clean_artist)),
+            _ => fetch_auto_lyrics(client, &clean_title, &clean_artist, duration).await,
+        };
+
+        if result.found {
+            self.cache.lock().await.put(cache_key, result.clone());
+        }
+        result
+    }
+}
+
+async fn fetch_auto_lyrics(
+    client: &Client,
+    clean_title: &str,
+    clean_artist: &str,
+    duration: Option<u64>,
+) -> LyricsResponse {
+    // 1. BetterLyrics word/syllable-timed TTML karaoke
+    if let Some(res) = fetch_better_lyrics_karaoke(client, clean_title, clean_artist, duration).await
+    {
+        return res;
+    }
+    // 2. LyricsPlus multi-provider word-timed JSON karaoke (Apple / QQ / Musixmatch)
+    if let Some(res) = fetch_lyricsplus(client, clean_title, clean_artist, duration).await {
+        return res;
+    }
+    // 3. LRCLIB line-synced / plain
+    let lrclib = fetch_lrclib_lyrics(client, clean_title, clean_artist, duration).await;
+    if lrclib.found && lrclib.synced {
+        return lrclib;
+    }
+    // 4. NetEase line-synced LRC (great international & Hindi/Asian catalog)
+    if let Some(res) = fetch_netease_lyrics(client, clean_title, clean_artist, duration).await {
+        if res.synced {
+            return res;
+        }
+    }
+    // 5. Kugou line-synced LRC
+    if let Some(res) = fetch_kugou_lyrics(client, clean_title, clean_artist, duration).await {
+        if res.synced {
+            return res;
+        }
+    }
+    if lrclib.found {
+        return lrclib;
+    }
+    // 6. Lyrics.ovh plain lyrics last resort
+    if let Some(res) = fetch_lyrics_ovh(client, clean_title, clean_artist).await {
+        return res;
+    }
+    not_found(clean_title, clean_artist)
+}
+
+fn parse_lyricsplus_json(body: &Value, fallback_title: &str, fallback_artist: &str) -> Option<LyricsResponse> {
+    let raw_lines = body.get("lyrics").and_then(Value::as_array)?;
+    let is_word = body
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|t| t.eq_ignore_ascii_case("word"));
+    let mut lines = Vec::new();
+
+    for entry in raw_lines {
+        let start_ms = entry.get("time").and_then(Value::as_f64)?;
+        let dur_ms = entry.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+        let start = (start_ms / 1000.0 * 1000.0).round() / 1000.0;
+        let end = if dur_ms > 0.0 {
+            Some(((start_ms + dur_ms) / 1000.0 * 1000.0).round() / 1000.0)
+        } else {
+            None
+        };
+        let mut words = Vec::new();
+        if is_word {
+            if let Some(syllables) = entry.get("syllabus").and_then(Value::as_array) {
+                for syl in syllables {
+                    let Some(w_start_ms) = syl.get("time").and_then(Value::as_f64) else {
+                        continue;
+                    };
+                    let w_dur_ms = syl.get("duration").and_then(Value::as_f64).unwrap_or(40.0);
+                    let raw_text = syl.get("text").and_then(Value::as_str).unwrap_or("");
+                    let trimmed = raw_text.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let space_after = raw_text.ends_with(char::is_whitespace);
+                    let w_start = (w_start_ms / 1000.0 * 1000.0).round() / 1000.0;
+                    let w_end = (((w_start_ms + w_dur_ms.max(40.0)) / 1000.0) * 1000.0).round() / 1000.0;
+                    words.push(KaraokeWord {
+                        start: w_start,
+                        end: w_end.max(w_start + 0.04),
+                        text: trimmed.to_string(),
+                        space_after,
+                    });
+                }
             }
         }
-
-        // 2. Fallback: LRCLIB line-synced / plain lyrics (do not cache misses from transient errors)
-        let fallback = fetch_lrclib_lyrics(client, &clean_title, &clean_artist, duration).await;
-        if fallback.found {
-            self.cache.lock().await.put(cache_key, fallback.clone());
+        let text = entry
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .unwrap_or_else(|| {
+                let mut built = String::new();
+                for (idx, w) in words.iter().enumerate() {
+                    built.push_str(&w.text);
+                    if w.space_after && idx + 1 < words.len() {
+                        built.push(' ');
+                    }
+                }
+                built
+            });
+        if text.is_empty() && words.is_empty() {
+            continue;
         }
-        fallback
+        lines.push(LyricsLine {
+            time: start,
+            end,
+            text,
+            words,
+        });
     }
+
+    if lines.is_empty() {
+        return None;
+    }
+    let has_karaoke = lines.iter().any(|l| !l.words.is_empty());
+    let track_name = body
+        .pointer("/metadata/title")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(fallback_title)
+        .to_string();
+    let artist_name = body
+        .pointer("/metadata/artist")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(fallback_artist)
+        .to_string();
+
+    Some(LyricsResponse {
+        found: true,
+        synced: true,
+        karaoke: has_karaoke,
+        instrumental: false,
+        source: "lyricsplus".to_string(),
+        track_name,
+        artist_name,
+        lines,
+        plain_lyrics: String::new(),
+    })
+}
+
+async fn fetch_lyricsplus(
+    client: &Client,
+    clean_title: &str,
+    clean_artist: &str,
+    duration: Option<u64>,
+) -> Option<LyricsResponse> {
+    let mut params: Vec<(&str, String)> = vec![
+        ("title", clean_title.to_string()),
+        ("artist", clean_artist.to_string()),
+    ];
+    if let Some(d) = duration.filter(|&d| d > 0) {
+        params.push(("duration", d.to_string()));
+    }
+    let resp = client
+        .get(LYRICS_PLUS_URL)
+        .query(&params)
+        .header("User-Agent", BROWSER_UA)
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    parse_lyricsplus_json(&body, clean_title, clean_artist)
+}
+
+fn score_text_match(
+    cand_title: &str,
+    cand_artist: &str,
+    cand_dur: Option<f64>,
+    target_title: &str,
+    target_artist: &str,
+    target_dur: Option<u64>,
+) -> f64 {
+    let mut score = 0.0;
+    let want_artist = tokens(target_artist);
+    let cand_artist_t = tokens(cand_artist);
+    if !want_artist.is_empty() && !cand_artist_t.is_empty() {
+        let overlap =
+            want_artist.intersection(&cand_artist_t).count() as f64 / want_artist.len() as f64;
+        score += 30.0 * overlap;
+    }
+    let want_title = tokens(target_title);
+    let cand_title_t = tokens(cand_title);
+    if !want_title.is_empty() && !cand_title_t.is_empty() {
+        let overlap =
+            want_title.intersection(&cand_title_t).count() as f64 / want_title.len() as f64;
+        score += 30.0 * overlap;
+    }
+    if let (Some(want_d), Some(cand_d)) = (target_dur.filter(|&d| d > 0), cand_dur) {
+        let diff = (cand_d - want_d as f64).abs();
+        if diff <= 3.0 {
+            score += 25.0;
+        } else if diff <= 8.0 {
+            score += 12.0;
+        } else if diff > 25.0 {
+            score -= 25.0;
+        }
+    }
+    score
+}
+
+async fn fetch_netease_lyrics(
+    client: &Client,
+    clean_title: &str,
+    clean_artist: &str,
+    duration: Option<u64>,
+) -> Option<LyricsResponse> {
+    let query = if clean_artist.is_empty() {
+        clean_title.to_string()
+    } else {
+        format!("{clean_title} {clean_artist}")
+    };
+    let search_resp = client
+        .get(NETEASE_SEARCH_URL)
+        .query(&[("s", query.as_str()), ("type", "1"), ("limit", "6")])
+        .header("User-Agent", BROWSER_UA)
+        .header("Referer", "https://music.163.com/")
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .ok()?;
+    if !search_resp.status().is_success() {
+        return None;
+    }
+    let search_json: Value = search_resp.json().await.ok()?;
+    let songs = search_json.pointer("/result/songs").and_then(Value::as_array)?;
+    let best = songs.iter().max_by(|a, b| {
+        let a_name = a.get("name").and_then(Value::as_str).unwrap_or("");
+        let a_art = a
+            .get("artists")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.get("name").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        let a_dur = a.get("duration").and_then(Value::as_f64).map(|ms| ms / 1000.0);
+
+        let b_name = b.get("name").and_then(Value::as_str).unwrap_or("");
+        let b_art = b
+            .get("artists")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.get("name").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+        let b_dur = b.get("duration").and_then(Value::as_f64).map(|ms| ms / 1000.0);
+
+        let sa = score_text_match(a_name, &a_art, a_dur, clean_title, clean_artist, duration);
+        let sb = score_text_match(b_name, &b_art, b_dur, clean_title, clean_artist, duration);
+        sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+
+    let song_id = best.get("id").and_then(Value::as_u64)?;
+    let best_title = best
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(clean_title)
+        .to_string();
+    let best_artist = best
+        .get("artists")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.get("name").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| clean_artist.to_string());
+
+    let lyric_resp = client
+        .get(NETEASE_LYRIC_URL)
+        .query(&[
+            ("id", song_id.to_string()),
+            ("lv", "1".to_string()),
+            ("kv", "1".to_string()),
+            ("tv", "-1".to_string()),
+        ])
+        .header("User-Agent", BROWSER_UA)
+        .header("Referer", "https://music.163.com/")
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .ok()?;
+    if !lyric_resp.status().is_success() {
+        return None;
+    }
+    let lyric_json: Value = lyric_resp.json().await.ok()?;
+    let raw_lrc = lyric_json.pointer("/lrc/lyric").and_then(Value::as_str)?;
+    let lines = parse_lrc(raw_lrc);
+    if !lines.is_empty() {
+        return Some(LyricsResponse {
+            found: true,
+            synced: true,
+            karaoke: false,
+            instrumental: false,
+            source: "netease".to_string(),
+            track_name: best_title,
+            artist_name: best_artist,
+            lines,
+            plain_lyrics: String::new(),
+        });
+    }
+    let plain = raw_lrc.trim();
+    if plain.is_empty() {
+        return None;
+    }
+    Some(LyricsResponse {
+        found: true,
+        synced: false,
+        karaoke: false,
+        instrumental: false,
+        source: "netease".to_string(),
+        track_name: best_title,
+        artist_name: best_artist,
+        lines: Vec::new(),
+        plain_lyrics: plain.to_string(),
+    })
+}
+
+fn decode_kugou_base64_lrc(content: &str) -> Option<String> {
+    let bytes = crate::jiosaavn::base64_decode(content).ok()?;
+    let text = String::from_utf8_lossy(&bytes).trim().to_string();
+    if text.is_empty() { None } else { Some(text) }
+}
+
+async fn fetch_kugou_lyrics(
+    client: &Client,
+    clean_title: &str,
+    clean_artist: &str,
+    duration: Option<u64>,
+) -> Option<LyricsResponse> {
+    let keyword = if clean_artist.is_empty() {
+        clean_title.to_string()
+    } else {
+        format!("{clean_title} {clean_artist}")
+    };
+    let search_resp = client
+        .get(KUGOU_SEARCH_URL)
+        .query(&[
+            ("format", "json"),
+            ("keyword", keyword.as_str()),
+            ("pagesize", "6"),
+        ])
+        .header("User-Agent", BROWSER_UA)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .ok()?;
+    if !search_resp.status().is_success() {
+        return None;
+    }
+    let search_json: Value = search_resp.json().await.ok()?;
+    let infos = search_json.pointer("/data/info").and_then(Value::as_array)?;
+    let best = infos.iter().max_by(|a, b| {
+        let sa = score_text_match(
+            a.get("songname").and_then(Value::as_str).unwrap_or(""),
+            a.get("singername").and_then(Value::as_str).unwrap_or(""),
+            a.get("duration").and_then(Value::as_f64),
+            clean_title,
+            clean_artist,
+            duration,
+        );
+        let sb = score_text_match(
+            b.get("songname").and_then(Value::as_str).unwrap_or(""),
+            b.get("singername").and_then(Value::as_str).unwrap_or(""),
+            b.get("duration").and_then(Value::as_f64),
+            clean_title,
+            clean_artist,
+            duration,
+        );
+        sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+
+    let hash = best.get("hash").and_then(Value::as_str)?;
+    let dur_ms = best
+        .get("duration")
+        .and_then(Value::as_u64)
+        .or(duration)
+        .unwrap_or(0)
+        * 1000;
+    let best_title = best
+        .get("songname")
+        .and_then(Value::as_str)
+        .unwrap_or(clean_title)
+        .to_string();
+    let best_artist = best
+        .get("singername")
+        .and_then(Value::as_str)
+        .unwrap_or(clean_artist)
+        .to_string();
+
+    let cand_resp = client
+        .get(KUGOU_CAND_URL)
+        .query(&[
+            ("ver", "1".to_string()),
+            ("man", "yes".to_string()),
+            ("client", "mobi".to_string()),
+            ("keyword", String::new()),
+            ("duration", dur_ms.to_string()),
+            ("hash", hash.to_string()),
+        ])
+        .header("User-Agent", BROWSER_UA)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .ok()?;
+    if !cand_resp.status().is_success() {
+        return None;
+    }
+    let cand_json: Value = cand_resp.json().await.ok()?;
+    let c0 = cand_json.get("candidates").and_then(Value::as_array)?.first()?;
+    let id = c0.get("id").and_then(Value::as_str)?;
+    let accesskey = c0.get("accesskey").and_then(Value::as_str)?;
+
+    let dl_resp = client
+        .get(KUGOU_DOWNLOAD_URL)
+        .query(&[
+            ("ver", "1"),
+            ("client", "pc"),
+            ("id", id),
+            ("accesskey", accesskey),
+            ("fmt", "lrc"),
+            ("charset", "utf8"),
+        ])
+        .header("User-Agent", BROWSER_UA)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .ok()?;
+    if !dl_resp.status().is_success() {
+        return None;
+    }
+    let dl_json: Value = dl_resp.json().await.ok()?;
+    let content = dl_json.get("content").and_then(Value::as_str)?;
+    let lrc_text = decode_kugou_base64_lrc(content)?;
+    let lines = parse_lrc(&lrc_text);
+    if !lines.is_empty() {
+        return Some(LyricsResponse {
+            found: true,
+            synced: true,
+            karaoke: false,
+            instrumental: false,
+            source: "kugou".to_string(),
+            track_name: best_title,
+            artist_name: best_artist,
+            lines,
+            plain_lyrics: String::new(),
+        });
+    }
+    Some(LyricsResponse {
+        found: true,
+        synced: false,
+        karaoke: false,
+        instrumental: false,
+        source: "kugou".to_string(),
+        track_name: best_title,
+        artist_name: best_artist,
+        lines: Vec::new(),
+        plain_lyrics: lrc_text,
+    })
+}
+
+fn encode_path_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+async fn fetch_lyrics_ovh(
+    client: &Client,
+    clean_title: &str,
+    clean_artist: &str,
+) -> Option<LyricsResponse> {
+    if clean_artist.is_empty() {
+        return None;
+    }
+    let url = format!(
+        "{LYRICS_OVH_BASE}/{}/{}",
+        encode_path_segment(clean_artist),
+        encode_path_segment(clean_title)
+    );
+    let resp = client
+        .get(url)
+        .header("User-Agent", BROWSER_UA)
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: Value = resp.json().await.ok()?;
+    let plain = body
+        .get("lyrics")
+        .and_then(Value::as_str)?
+        .replace('\u{2005}', " ")
+        .trim()
+        .to_string();
+    if plain.is_empty() {
+        return None;
+    }
+    Some(LyricsResponse {
+        found: true,
+        synced: false,
+        karaoke: false,
+        instrumental: false,
+        source: "lyricsovh".to_string(),
+        track_name: clean_title.to_string(),
+        artist_name: clean_artist.to_string(),
+        lines: Vec::new(),
+        plain_lyrics: plain,
+    })
 }
 
 async fn fetch_better_lyrics_karaoke(
@@ -573,5 +1152,44 @@ mod tests {
         assert_eq!(lines[0].words[3].text, "nough");
         assert_eq!(lines[1].time, 62.5);
         assert_eq!(lines[1].text, "Next line");
+    }
+
+    #[test]
+    fn parses_lyricsplus_and_kugou_and_normalizes_sources() {
+        assert_eq!(normalize_lyrics_source(None), "auto");
+        assert_eq!(normalize_lyrics_source(Some("BetterLyrics")), "karaoke-ttml");
+        assert_eq!(normalize_lyrics_source(Some("lyrics-plus")), "lyricsplus");
+        assert_eq!(normalize_lyrics_source(Some("synced")), "lrclib");
+        assert_eq!(normalize_lyrics_source(Some("netease")), "netease");
+        assert_eq!(normalize_lyrics_source(Some("kugou")), "kugou");
+        assert_eq!(normalize_lyrics_source(Some("lyrics.ovh")), "lyricsovh");
+
+        let lp = serde_json::json!({
+            "type": "Word",
+            "metadata": { "title": "Blinding Lights", "artist": "The Weeknd" },
+            "lyrics": [{
+                "time": 30189,
+                "duration": 2340,
+                "text": "I've been enough",
+                "syllabus": [
+                    { "time": 30189, "duration": 207, "text": "I've " },
+                    { "time": 30396, "duration": 246, "text": "been " },
+                    { "time": 31839, "duration": 157, "text": "e" },
+                    { "time": 31996, "duration": 533, "text": "nough" }
+                ]
+            }]
+        });
+        let res = parse_lyricsplus_json(&lp, "fallback", "fallback").expect("lyricsplus");
+        assert!(res.karaoke);
+        assert_eq!(res.source, "lyricsplus");
+        assert_eq!(res.lines[0].words.len(), 4);
+        assert!(res.lines[0].words[0].space_after);
+        assert!(!res.lines[0].words[2].space_after);
+
+        // "[00:10.50]Hello world" in standard base64
+        let decoded = decode_kugou_base64_lrc("WzAwOjEwLjUwXUhlbGxvIHdvcmxk").expect("kugou lrc");
+        let lines = parse_lrc(&decoded);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "Hello world");
     }
 }

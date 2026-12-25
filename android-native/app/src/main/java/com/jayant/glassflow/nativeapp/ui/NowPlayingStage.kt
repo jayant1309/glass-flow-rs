@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Favorite
@@ -61,6 +62,8 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -101,6 +104,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.jayant.glassflow.nativeapp.LyricsLine
+import com.jayant.glassflow.nativeapp.LyricsSource
 import com.jayant.glassflow.nativeapp.PlaybackUiState
 import com.jayant.glassflow.nativeapp.theme.ArtworkColors
 import com.jayant.glassflow.nativeapp.theme.GlassPalette
@@ -128,11 +132,13 @@ fun NowPlayingStage(
     lyricsOpen: Boolean,
     queueOpen: Boolean,
     cdMode: Boolean,
+    lyricsSource: String = "auto",
     remoteDeviceName: String? = null,
     statusTop: Dp,
     navBottom: Dp,
     onCollapse: () -> Unit,
     onToggleCdMode: () -> Unit,
+    onSelectLyricsSource: (String) -> Unit = {},
     onSelectIndex: (Int) -> Unit,
     onTogglePlay: () -> Unit,
     onPrev: () -> Unit,
@@ -238,6 +244,8 @@ fun NowPlayingStage(
                         palette = palette,
                         accent = accent,
                         activeIdx = activeLyricIdx,
+                        lyricsSource = lyricsSource,
+                        onSelectLyricsSource = onSelectLyricsSource,
                         onSeek = onSeek,
                         onClose = onToggleLyrics,
                     )
@@ -792,6 +800,8 @@ private fun BorderlessLyricsStage(
     palette: GlassPalette,
     accent: Color,
     activeIdx: Int,
+    lyricsSource: String,
+    onSelectLyricsSource: (String) -> Unit,
     onSeek: (Long) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -803,6 +813,8 @@ private fun BorderlessLyricsStage(
     val scope = rememberCoroutineScope()
     var userScrolledAtMs by remember { mutableLongStateOf(0L) }
     var showJumpPill by remember { mutableStateOf(false) }
+    var sourceMenuOpen by remember { mutableStateOf(false) }
+    val selectedSource = remember(lyricsSource) { LyricsSource.fromId(lyricsSource) }
 
     // Detect manual user scrolling so auto-scroll pauses cleanly for ~3.5s instead of fighting your thumb.
     LaunchedEffect(listState) {
@@ -871,9 +883,14 @@ private fun BorderlessLyricsStage(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    val srcName = lyrics?.source
+                        ?.takeIf { it.isNotBlank() && it != "none" }
+                        ?.let { LyricsSource.fromId(it).label }
+                        .orEmpty()
                     val badge = when {
-                        lyrics?.karaoke == true -> "KARAOKE"
-                        lyrics?.synced == true -> "SYNCED"
+                        lyrics?.karaoke == true -> if (srcName.isNotEmpty()) "KARAOKE · ${srcName.uppercase()}" else "KARAOKE"
+                        lyrics?.synced == true -> if (srcName.isNotEmpty()) "SYNCED · ${srcName.uppercase()}" else "SYNCED"
+                        !lyrics?.plainLyrics.isNullOrBlank() -> if (srcName.isNotEmpty()) "PLAIN · ${srcName.uppercase()}" else "PLAIN"
                         else -> ""
                     }
                     if (badge.isNotEmpty()) {
@@ -883,11 +900,75 @@ private fun BorderlessLyricsStage(
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.8.sp,
+                            maxLines = 1,
                         )
                     }
                 }
             }
             Spacer(Modifier.width(8.dp))
+            Box {
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(palette.textPrimary.copy(alpha = 0.10f))
+                        .clickable {
+                            haptics.tick()
+                            sourceMenuOpen = true
+                        }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        selectedSource.label,
+                        color = palette.textPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Switch lyrics source",
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = sourceMenuOpen,
+                    onDismissRequest = { sourceMenuOpen = false },
+                    modifier = Modifier.background(palette.surfaceStrong),
+                ) {
+                    LyricsSource.entries.forEach { src ->
+                        val active = src == selectedSource
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    src.label,
+                                    color = if (active) accent else palette.textPrimary,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 13.5.sp,
+                                )
+                            },
+                            trailingIcon = if (active) {
+                                {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            } else null,
+                            onClick = {
+                                sourceMenuOpen = false
+                                haptics.tick()
+                                onSelectLyricsSource(src.apiValue)
+                            },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(6.dp))
             Box(
                 modifier = Modifier
                     .size(36.dp)

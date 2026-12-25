@@ -1767,6 +1767,53 @@ body.view-player .lyrics-close-btn {
   color: #fff;
 }
 
+.lyrics-source-select {
+  font-size: 12px;
+  font-weight: 520;
+  color: rgba(255, 255, 255, 0.86);
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  outline: none;
+  cursor: pointer;
+  color-scheme: dark;
+  transition: background 240ms ease, color 240ms ease;
+}
+
+.lyrics-source-select:hover,
+.lyrics-source-select:focus-visible {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.np-source-select {
+  font-size: 11px;
+  font-weight: 550;
+  color: rgba(255, 255, 255, 0.78);
+  padding: 2px 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  outline: none;
+  cursor: pointer;
+  color-scheme: dark;
+  max-width: 102px;
+}
+
+.np-source-select:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+:root[data-theme="paper"] .np-source-select,
+:root[data-theme="paper"] body.is-mobile:not(.is-tv).view-player .lyrics-source-select {
+  color: rgba(9, 9, 11, 0.85);
+  background: rgba(9, 9, 11, 0.06);
+  border-color: rgba(9, 9, 11, 0.14);
+  color-scheme: light;
+}
+
 .lyrics-manual-form {
   border-radius: 16px;
   padding: 8px;

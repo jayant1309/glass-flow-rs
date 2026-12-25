@@ -260,6 +260,7 @@ const dom = {
 
   lyricsPanel: document.getElementById("lyrics-panel"),
   lyricsBadge: document.getElementById("lyrics-badge"),
+  lyricsSourceSelect: document.getElementById("lyrics-source-select"),
   lyricsScroll: document.getElementById("lyrics-scroll"),
   lyricsResync: document.getElementById("lyrics-resync"),
   btnLyricsEdit: document.getElementById("btn-lyrics-edit"),
@@ -1377,7 +1378,8 @@ async function loadLyricsForTrack(track, overrideTitle = null, overrideArtist = 
       queryTitle,
       queryArtist,
       track.duration || 0,
-      lyricsAbort.signal
+      lyricsAbort.signal,
+      getSettings().lyricsSource || "auto"
     );
     lyricsView.setData(data);
     lyricsView.syncTime(audio.currentTime, true);
@@ -4714,6 +4716,19 @@ function bindUIEvents() {
     window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(track.id)}`, "_blank", "noopener");
   });
 
+  // Lyrics source switcher (persisted + synced between fullscreen & right rail)
+  const applyLyricsSource = (nextSource) => {
+    const updated = updateSettings({ lyricsSource: nextSource || "auto" });
+    if (dom.lyricsSourceSelect) dom.lyricsSourceSelect.value = updated.lyricsSource;
+    nowPlayingRail?.setLyricsSource?.(updated.lyricsSource);
+    const track = getActiveTrack();
+    if (track) loadLyricsForTrack(track);
+  };
+  if (dom.lyricsSourceSelect) {
+    dom.lyricsSourceSelect.value = getSettings().lyricsSource || "auto";
+    dom.lyricsSourceSelect.addEventListener("change", (e) => applyLyricsSource(e.target.value));
+  }
+
   // Manual lyrics edit form
   dom.btnLyricsEdit.addEventListener("click", () => {
     dom.lyricsManualForm.hidden = !dom.lyricsManualForm.hidden;
@@ -5211,6 +5226,7 @@ async function init() {
       const tr = getActiveTrack();
       if (tr) loadLyricsForTrack(tr, t, a);
     },
+    onLyricsSourceChange: (src) => applyLyricsSource(src),
     onPlayIndex: (idx) => {
       if (state.remotePeer) dispatchRemoteCommand({ action: "playIndex", index: idx });
       else if (idx !== state.activeIndex || audio.el.paused) playTrackAt(idx, true);
@@ -5232,6 +5248,9 @@ async function init() {
       if (monochromeShell?.isAlbumPeekOpen?.()) monochromeShell.closeAlbumPeek();
     },
   });
+
+  // Sync initial lyrics source dropdown inside the right rail
+  nowPlayingRail?.setLyricsSource?.(getSettings().lyricsSource || "auto");
 
   // Fluid critically-damped spring scrolling across shelves & workspace
   initFluidScrolling();

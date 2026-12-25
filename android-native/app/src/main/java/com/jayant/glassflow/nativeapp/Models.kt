@@ -237,6 +237,7 @@ data class CustomPlaylist(
 data class GlassStoreSnapshot(
     val themeId: String = "black",
     val quality: String = "high",
+    val lyricsSource: String = "auto",
     val libraryUpdatedAtMs: Long = 0L,
     val likedTracks: List<Track> = emptyList(),
     val recentTracks: List<Track> = emptyList(),
@@ -448,6 +449,22 @@ enum class AudioQuality(val apiValue: String, val label: String) {
     LOW("low", "Low"),
     MEDIUM("medium", "Std"),
     HIGH("high", "High"),
+}
+
+enum class LyricsSource(val apiValue: String, val label: String) {
+    AUTO("auto", "Auto"),
+    BETTER_LYRICS("karaoke-ttml", "BetterLyrics"),
+    LYRICS_PLUS("lyricsplus", "LyricsPlus"),
+    LRCLIB("lrclib", "LRCLIB"),
+    NETEASE("netease", "NetEase"),
+    KUGOU("kugou", "Kugou"),
+    LYRICS_OVH("lyricsovh", "Lyrics.ovh"),
+    ;
+
+    companion object {
+        fun fromId(raw: String?): LyricsSource =
+            entries.firstOrNull { it.apiValue.equals(raw, ignoreCase = true) } ?: AUTO
+    }
 }
 
 enum class RepeatMode { OFF, ALL, ONE }

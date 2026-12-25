@@ -316,10 +316,32 @@ export async function fetchRadioTracks(
   return data.tracks || [];
 }
 
-export async function fetchLyrics(title, artist = "", duration = 0, signal = undefined) {
+export const LYRICS_SOURCES = [
+  { id: "auto", label: "Auto" },
+  { id: "karaoke-ttml", label: "BetterLyrics" },
+  { id: "lyricsplus", label: "LyricsPlus" },
+  { id: "lrclib", label: "LRCLIB" },
+  { id: "netease", label: "NetEase" },
+  { id: "kugou", label: "Kugou" },
+  { id: "lyricsovh", label: "Lyrics.ovh" },
+];
+
+export function formatLyricsSourceLabel(sourceId) {
+  const hit = LYRICS_SOURCES.find((s) => s.id === sourceId);
+  return hit ? hit.label : "";
+}
+
+export async function fetchLyrics(
+  title,
+  artist = "",
+  duration = 0,
+  signal = undefined,
+  source = "auto"
+) {
   const params = new URLSearchParams({ title });
   if (artist) params.set("artist", artist);
   if (duration && duration > 0) params.set("duration", String(Math.round(duration)));
+  if (source && source !== "auto") params.set("source", source);
 
   const res = await fetch(`/api/lyrics?${params.toString()}`, { signal });
   if (!res.ok) {

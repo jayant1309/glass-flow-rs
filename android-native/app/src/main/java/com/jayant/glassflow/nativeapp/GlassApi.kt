@@ -130,12 +130,13 @@ object GlassApi {
     suspend fun prepare(videoId: String, quality: String): PrepareResponse =
         getJson("/api/prepare?id=${enc(videoId)}&quality=${enc(quality)}")
 
-    suspend fun lyrics(track: Track): LyricsResponse {
+    suspend fun lyrics(track: Track, source: String = "auto"): LyricsResponse {
         val q = buildString {
             append("/api/lyrics?title=").append(enc(track.title))
             if (track.artist.isNotBlank()) append("&artist=").append(enc(track.artist))
             if (track.duration > 0) append("&duration=").append(track.duration)
-            append("&mode=karaoke")
+            val normSource = source.trim().ifBlank { "auto" }
+            append("&source=").append(enc(normSource))
         }
         return getJson(q)
     }

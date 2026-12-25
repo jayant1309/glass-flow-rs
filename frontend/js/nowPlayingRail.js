@@ -4,7 +4,7 @@
  * completely untouched!
  */
 
-import { applyThumbWithFallback } from "./api.js";
+import { applyThumbWithFallback, formatLyricsSourceLabel } from "./api.js";
 import { primaryArtistName } from "./discover.js";
 
 function escapeHtml(str) {
@@ -48,6 +48,7 @@ export function initNowPlayingRail(ctx) {
 
     lyricsSection: document.getElementById("np-lyrics-section"),
     lyricsBadge: document.getElementById("np-lyrics-badge"),
+    lyricsSourceSelect: document.getElementById("np-lyrics-source-select"),
     btnLyricsEdit: document.getElementById("btn-np-lyrics-edit"),
     btnLyricsExpand: document.getElementById("btn-np-lyrics-expand"),
     lyricsEditForm: document.getElementById("np-lyrics-edit-form"),
@@ -344,9 +345,13 @@ export function initNowPlayingRail(ctx) {
       return;
     }
 
+    const srcLabel = formatLyricsSourceLabel(data.source);
+
     if (data.instrumental) {
       lyricsMode = "instrumental";
-      if (ui.lyricsBadge) ui.lyricsBadge.textContent = "Instrumental";
+      if (ui.lyricsBadge) {
+        ui.lyricsBadge.textContent = srcLabel ? `Instrumental · ${srcLabel}` : "Instrumental";
+      }
       const msg = `<div class="np-lyric-state">Instrumental track</div>`;
       if (ui.lyricsPreview) ui.lyricsPreview.innerHTML = msg;
       if (ui.lyricsFullScroll) ui.lyricsFullScroll.innerHTML = msg;
@@ -362,7 +367,7 @@ export function initNowPlayingRail(ctx) {
       lyricsMode = "karaoke";
       lyricsLines = data.lines;
       if (ui.lyricsBadge) {
-        ui.lyricsBadge.textContent = "Karaoke";
+        ui.lyricsBadge.textContent = srcLabel ? `Karaoke · ${srcLabel}` : "Karaoke";
         ui.lyricsBadge.classList.add("is-karaoke");
       }
       renderFullTimedLines(true);
@@ -373,7 +378,9 @@ export function initNowPlayingRail(ctx) {
     if (data.synced && Array.isArray(data.lines) && data.lines.length > 0) {
       lyricsMode = "synced";
       lyricsLines = data.lines;
-      if (ui.lyricsBadge) ui.lyricsBadge.textContent = "Synced Lyrics";
+      if (ui.lyricsBadge) {
+        ui.lyricsBadge.textContent = srcLabel ? `Synced · ${srcLabel}` : "Synced Lyrics";
+      }
       renderFullTimedLines(false);
       renderMiniPreview(-1, 0);
       return;
@@ -381,7 +388,9 @@ export function initNowPlayingRail(ctx) {
 
     if (data.plainLyrics) {
       lyricsMode = "plain";
-      if (ui.lyricsBadge) ui.lyricsBadge.textContent = "Lyrics";
+      if (ui.lyricsBadge) {
+        ui.lyricsBadge.textContent = srcLabel ? `Plain · ${srcLabel}` : "Lyrics";
+      }
       const firstLines = data.plainLyrics
         .split("\n")
         .map((s) => s.trim())
@@ -832,6 +841,9 @@ export function initNowPlayingRail(ctx) {
   });
 
   ui.lyricsPreview?.addEventListener("click", () => setLyricsExpanded(true));
+  ui.lyricsSourceSelect?.addEventListener("change", (e) => {
+    ctx.onLyricsSourceChange?.(e.target.value);
+  });
   ui.btnLyricsExpand?.addEventListener("click", () => setLyricsExpanded(!lyricsExpanded));
   ui.btnLyricsEdit?.addEventListener("click", () => {
     if (!currentTrack) return;
@@ -883,6 +895,9 @@ export function initNowPlayingRail(ctx) {
     setLyricsLoading,
     setLyricsData,
     syncLyricsTime,
+    setLyricsSource: (src) => {
+      if (ui.lyricsSourceSelect) ui.lyricsSourceSelect.value = src || "auto";
+    },
     renderQueue,
     isKaraokeActive: () => Boolean(isOpen && isDesktop() && lyricsMode === "karaoke"),
     focusLyrics: () => {
