@@ -978,6 +978,32 @@ fun GlassFlowApp(
                         onOpenArtist = {
                             displayedPlayback.activeTrack?.artist?.let { openArtist(it) }
                         },
+                        onToggleShuffle = {
+                            haptics.tick()
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "setShuffle", shuffle = !displayedPlayback.shuffle)) {
+                                player.toggleShuffle()
+                            }
+                        },
+                        onCycleRepeat = {
+                            haptics.tick()
+                            val nextRepeat = when (displayedPlayback.repeat) {
+                                RepeatMode.OFF -> "all"
+                                RepeatMode.ALL -> "one"
+                                RepeatMode.ONE -> "off"
+                            }
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "setRepeat", repeat = nextRepeat)) {
+                                player.cycleRepeat()
+                            }
+                        },
+                        onSelectQuality = { q ->
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "setQuality", quality = q.apiValue)) {
+                                player.setQuality(q)
+                            }
+                        },
+                        remoteVolume = if (remotePeer != null) (remoteSnapshot?.volume?.toFloat() ?: 0.85f) else null,
+                        onSetRemoteVolume = { vol ->
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "setVolume", volume = vol.toDouble())) {}
+                        },
                         onPullDragDelta = { dy ->
                             dismissDragPx = (dismissDragPx + dy).coerceIn(0f, fullHeightPx)
                         },
