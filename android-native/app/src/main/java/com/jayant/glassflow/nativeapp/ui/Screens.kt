@@ -69,6 +69,7 @@ import com.jayant.glassflow.nativeapp.ExploreResponse
 import com.jayant.glassflow.nativeapp.GlassApi
 import com.jayant.glassflow.nativeapp.PersonalizedHomeResponse
 import com.jayant.glassflow.nativeapp.PlaylistDetail
+import com.jayant.glassflow.nativeapp.PlaylistSummary
 import com.jayant.glassflow.nativeapp.Track
 import com.jayant.glassflow.nativeapp.UnifiedSearchResponse
 import com.jayant.glassflow.nativeapp.theme.GlassPalette
@@ -115,6 +116,7 @@ fun HomeScreen(
     onToggleLike: (Track) -> Unit,
     onOpenAlbum: (ExploreAlbum) -> Unit,
     onOpenMix: (PlaylistDetail) -> Unit,
+    onOpenArtist: (String, String?) -> Unit,
 ) {
     var tunerOpen by remember { mutableStateOf(false) }
 
@@ -221,7 +223,16 @@ fun HomeScreen(
                 } else {
                     "Because You Listened"
                 }
-                SectionHeader(heading, palette)
+                Text(
+                    heading,
+                    color = palette.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                    modifier = Modifier.clickable(enabled = because.seedArtist.isNotBlank()) {
+                        onOpenArtist(because.seedArtist, null)
+                    },
+                )
                 if (because.subtitle.isNotBlank()) {
                     Text(
                         because.subtitle,
@@ -408,6 +419,7 @@ fun LibraryScreen(
     likedTracks: List<Track>,
     recentTracks: List<Track>,
     playlists: List<CustomPlaylist>,
+    spotifyPlaylists: List<PlaylistSummary>,
     palette: GlassPalette,
     accent: Color,
     activeTrackKey: String?,
@@ -416,6 +428,7 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onOpenPlaylist: (CustomPlaylist) -> Unit,
+    onOpenSpotifyPlaylist: (PlaylistSummary) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onImportSpotifyUrl: (String) -> Unit,
     onClearRecent: () -> Unit,
@@ -514,7 +527,7 @@ fun LibraryScreen(
                 }
             }
 
-            if (playlists.isEmpty()) {
+            if (playlists.isEmpty() && spotifyPlaylists.isEmpty()) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
                         Text("Create a playlist or import one from Spotify.", color = palette.textSecondary, fontSize = 14.sp)
@@ -542,6 +555,36 @@ fun LibraryScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(pl.name, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${pl.tracks.size} songs", color = palette.textSecondary, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+                if (spotifyPlaylists.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.height(6.dp))
+                        SectionHeader("Spotify Playlists", palette)
+                    }
+                    items(spotifyPlaylists) { sp ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.surface)
+                                .border(0.8.dp, palette.border, RoundedCornerShape(18.dp))
+                                .clickable { onOpenSpotifyPlaylist(sp) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AsyncImage(
+                                model = sp.cover,
+                                contentDescription = sp.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(palette.bgElevated),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(sp.name, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (sp.trackCount > 0) "${sp.trackCount} songs" else sp.subtitle.ifBlank { "Spotify" }, color = palette.textSecondary, fontSize = 12.5.sp)
+                            }
                         }
                     }
                 }
@@ -623,6 +666,7 @@ fun SearchScreen(
     onOpenSettings: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onOpenAlbum: (ExploreAlbum) -> Unit,
+    onOpenArtist: (String, String?) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
@@ -692,6 +736,21 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = contentBottomPad),
             ) {
+                if (!res?.artists.isNullOrEmpty()) {
+                    item {
+                        SectionHeader("Artists", palette)
+                        Spacer(Modifier.height(8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(res!!.artists) { ar ->
+                                ArtistAvatarCard(
+                                    artist = ar,
+                                    palette = palette,
+                                    onClick = { onOpenArtist(ar.name, ar.id.takeIf { it.isNotBlank() }) },
+                                )
+                            }
+                        }
+                    }
+                }
                 if (!res?.albums.isNullOrEmpty()) {
                     item {
                         SectionHeader("Albums", palette)

@@ -226,6 +226,64 @@ data class GlassStoreSnapshot(
     val customPlaylists: List<CustomPlaylist> = emptyList(),
     val tasteArtists: List<String> = emptyList(),
     val savedSpotifyPlaylistIds: List<String> = emptyList(),
+    val spotifyClientId: String = "",
+    val spotifyAccessToken: String = "",
+    val spotifyRefreshToken: String = "",
+    val spotifyExpiresAtMs: Long = 0L,
+)
+
+@Serializable
+data class ConnectDeviceInfo(
+    val deviceId: String = "",
+    val name: String = "",
+    val deviceType: String = "mobile",
+    val ip: String = "",
+    val port: Int = 17420,
+    val isPlaying: Boolean = false,
+    val nowPlayingTitle: String = "",
+    val nowPlayingArtist: String = "",
+    val pairingRequired: Boolean = false,
+)
+
+@Serializable
+data class ConnectPeerDevice(
+    val deviceId: String = "",
+    val name: String = "",
+    val deviceType: String = "",
+    val ip: String = "",
+    val port: Int = 17420,
+    val isPlaying: Boolean = false,
+    val nowPlayingTitle: String = "",
+    val nowPlayingArtist: String = "",
+    val manual: Boolean = false,
+    val lastSeenMs: Long = 0L,
+    val pairingRequired: Boolean = false,
+    val paired: Boolean = false,
+)
+
+@Serializable
+data class ConnectPeersResponse(
+    val self: ConnectDeviceInfo? = null,
+    val peers: List<ConnectPeerDevice> = emptyList(),
+    val found: Int = 0,
+)
+
+@Serializable
+data class ConnectManualPeerRequest(
+    val host: String,
+    val port: Int? = null,
+    val pin: String? = null,
+)
+
+@Serializable
+data class ConnectTransferRequest(
+    val targetPeerId: String,
+)
+
+@Serializable
+data class ConnectOkResponse(
+    val ok: Boolean = false,
+    val detail: String = "",
 )
 
 enum class AppTab(val label: String) {

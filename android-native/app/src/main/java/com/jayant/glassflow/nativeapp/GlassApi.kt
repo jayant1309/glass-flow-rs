@@ -25,15 +25,25 @@ object GlassApi {
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
+    @Volatile
+    var spotifyToken: String? = null
+
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     fun streamUrl(videoId: String, quality: String): String =
         "${RustCore.baseUrl}/api/stream?id=${enc(videoId)}&quality=${enc(quality)}"
 
+    private fun Request.Builder.withSpotify(): Request.Builder {
+        val tok = spotifyToken
+        if (!tok.isNullOrBlank()) header("X-Spotify-Token", tok)
+        return this
+    }
+
     private suspend inline fun <reified T> getJson(pathAndQuery: String): T =
         withContext(Dispatchers.IO) {
             val req = Request.Builder()
                 .url("${RustCore.baseUrl}$pathAndQuery")
+                .withSpotify()
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -52,6 +62,7 @@ object GlassApi {
         val bodyStr = json.encodeToString(payload)
         val req = Request.Builder()
             .url("${RustCore.baseUrl}$path")
+            .withSpotify()
             .post(bodyStr.toRequestBody(jsonMedia))
             .build()
         client.newCall(req).execute().use { resp ->
@@ -130,4 +141,16 @@ object GlassApi {
 
     suspend fun smartRadio(req: SmartRadioRequest): List<Track> =
         postJson<SmartRadioRequest, RadioResponse>("/api/recommend/radio", req).tracks
+
+    suspend fun connectPeers(): ConnectPeersResponse =
+        getJson("/api/connect/peers")
+
+    suspend fun connectScan(): ConnectPeersResponse =
+        postJson("/api/connect/scan", emptyMap<String, String>())
+
+    suspend fun connectManualPeer(host: String, port: Int?, pin: String?): ConnectPeerDevice =
+        postJson("/api/connect/peers/manual", ConnectManualPeerRequest(host, port, pin))
+
+    suspend fun connectTransfer(targetPeerId: String): ConnectOkResponse =
+        postJson("/api/connect/transfer", ConnectTransferRequest(targetPeerId))
 }

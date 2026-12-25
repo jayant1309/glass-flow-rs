@@ -107,4 +107,26 @@ class GlassStore(context: Context) {
     suspend fun deletePlaylist(playlistId: String) {
         persist(_state.value.copy(customPlaylists = _state.value.customPlaylists.filterNot { it.id == playlistId }))
     }
+
+    suspend fun saveSpotifyAuth(
+        clientId: String,
+        accessToken: String,
+        refreshToken: String,
+        expiresAtMs: Long,
+    ) = persist(
+        _state.value.copy(
+            spotifyClientId = clientId,
+            spotifyAccessToken = accessToken,
+            spotifyRefreshToken = refreshToken,
+            spotifyExpiresAtMs = expiresAtMs,
+        )
+    )
+
+    suspend fun clearSpotifyAuth() = persist(
+        _state.value.copy(
+            spotifyAccessToken = "",
+            spotifyRefreshToken = "",
+            spotifyExpiresAtMs = 0L,
+        )
+    )
 }

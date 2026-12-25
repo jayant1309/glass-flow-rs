@@ -1,5 +1,6 @@
 package com.jayant.glassflow.nativeapp.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -70,6 +71,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.jayant.glassflow.nativeapp.AppTab
 import com.jayant.glassflow.nativeapp.AppUpdater
+import com.jayant.glassflow.nativeapp.ArtistDetail
+import com.jayant.glassflow.nativeapp.ConnectDeviceInfo
+import com.jayant.glassflow.nativeapp.ConnectPeerDevice
 import com.jayant.glassflow.nativeapp.ExploreAlbum
 import com.jayant.glassflow.nativeapp.ExploreResponse
 import com.jayant.glassflow.nativeapp.GlassApi
@@ -78,6 +82,7 @@ import com.jayant.glassflow.nativeapp.PersonalizedHomeResponse
 import com.jayant.glassflow.nativeapp.PlaybackController
 import com.jayant.glassflow.nativeapp.PlaylistDetail
 import com.jayant.glassflow.nativeapp.RecommendHomeRequest
+import com.jayant.glassflow.nativeapp.SpotifyAuth
 import com.jayant.glassflow.nativeapp.TasteArtistSeed
 import com.jayant.glassflow.nativeapp.TasteTrackSeed
 import com.jayant.glassflow.nativeapp.UpdateInfo
@@ -92,6 +97,8 @@ fun GlassFlowApp(
     serverReady: Boolean,
     store: GlassStore,
     player: PlaybackController,
+    spotifyCallbackUri: Uri? = null,
+    onSpotifyCallbackHandled: () -> Unit = {},
     onLightBarsChanged: (Boolean) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -116,6 +123,12 @@ fun GlassFlowApp(
     var cdMode by remember { mutableStateOf(false) }
     var visualizerOn by remember { mutableStateOf(true) }
     var detailSheet by remember { mutableStateOf<PlaylistDetail?>(null) }
+    var artistSheet by remember { mutableStateOf<ArtistDetail?>(null) }
+    var devicesOpen by remember { mutableStateOf(false) }
+    var connectSelf by remember { mutableStateOf<ConnectDeviceInfo?>(null) }
+    var connectPeers by remember { mutableStateOf<List<ConnectPeerDevice>>(emptyList()) }
+    var connectScanning by remember { mutableStateOf(false) }
+    var connectStatus by remember { mutableStateOf<String?>(null) }
 
     var homeData by remember { mutableStateOf<PersonalizedHomeResponse?>(null) }
     var homeLoading by remember { mutableStateOf(false) }
@@ -141,6 +154,7 @@ fun GlassFlowApp(
         scope.launch {
             homeLoading = true
             try {
+                GlassApi.spotifyToken = SpotifyAuth.ensureFreshToken(store)
                 // Derive artist + track seeds from Liked & Recently Played so Home
                 // always builds Because You Listened, Top Picks, and Made For You even
                 // before the user manually opens Tune Taste.
@@ -219,6 +233,51 @@ fun GlassFlowApp(
         }
     }
 
+    fun openArtist(name: String, id: String? = null) {
+        val clean = name.split(",", "&", "feat.", "ft.").firstOrNull()?.trim().orEmpty()
+        if (clean.isEmpty()) return
+        scope.launch {
+            try {
+                artistSheet = GlassApi.artistDetail(clean, id)
+            } catch (_: Throwable) {
+                showToast("Could not load artist")
+            }
+        }
+    }
+
+    fun refreshConnectPeers(runScan: Boolean = false) {
+        scope.launch {
+            connectScanning = runScan
+            connectStatus = if (runScan) "Scanning local Wi-Fi…" else null
+            try {
+                val res = if (runScan) GlassApi.connectScan() else GlassApi.connectPeers()
+                connectSelf = res.self
+                connectPeers = res.peers
+                connectStatus = if (runScan) {
+                    if (res.peers.isEmpty()) "Scan complete — no other devices found" else "Found ${res.peers.size} device(s)"
+                } else null
+            } catch (t: Throwable) {
+                connectStatus = "Could not reach Glass Connect: ${t.message ?: "error"}"
+            }
+            connectScanning = false
+        }
+    }
+
+    LaunchedEffect(spotifyCallbackUri, serverReady) {
+        val uri = spotifyCallbackUri ?: return@LaunchedEffect
+        if (!serverReady) return@LaunchedEffect
+        val res = SpotifyAuth.handleCallback(context, uri, store)
+        onSpotifyCallbackHandled()
+        res.fold(
+            onSuccess = { msg ->
+                showToast(msg)
+                GlassApi.spotifyToken = SpotifyAuth.ensureFreshToken(store)
+                loadHome(System.currentTimeMillis())
+            },
+            onFailure = { showToast(it.message ?: "Spotify login failed") },
+        )
+    }
+
     fun checkForUpdates(silent: Boolean = false) {
         if (checkingUpdate || downloadingUpdate) return
         scope.launch {
@@ -249,9 +308,11 @@ fun GlassFlowApp(
         }
     }
 
-    BackHandler(enabled = settingsOpen || moreOpen || queueOpen || addPlaylistOpen || detailSheet != null || lyricsOpen || playerExpanded || currentTab != AppTab.HOME) {
+    BackHandler(enabled = settingsOpen || devicesOpen || artistSheet != null || moreOpen || queueOpen || addPlaylistOpen || detailSheet != null || lyricsOpen || playerExpanded || currentTab != AppTab.HOME) {
         when {
             detailSheet != null -> detailSheet = null
+            artistSheet != null -> artistSheet = null
+            devicesOpen -> devicesOpen = false
             addPlaylistOpen -> addPlaylistOpen = false
             moreOpen -> moreOpen = false
             queueOpen -> queueOpen = false
@@ -344,6 +405,7 @@ fun GlassFlowApp(
                             onToggleLike = { track -> scope.launch { store.toggleLike(track) } },
                             onOpenAlbum = ::openAlbum,
                             onOpenMix = { detailSheet = it },
+                            onOpenArtist = ::openArtist,
                         )
                     }
                     AppTab.EXPLORE -> ExploreScreen(
@@ -363,6 +425,7 @@ fun GlassFlowApp(
                         likedTracks = storeState.likedTracks,
                         recentTracks = storeState.recentTracks,
                         playlists = storeState.customPlaylists,
+                        spotifyPlaylists = (homeData?.savedPlaylists.orEmpty() + homeData?.playlists.orEmpty()).distinctBy { it.id },
                         palette = palette,
                         accent = accent,
                         activeTrackKey = playback.activeTrack?.stableKey,
@@ -372,6 +435,16 @@ fun GlassFlowApp(
                         onPlayTracks = { list, idx -> player.playQueue(list, idx) },
                         onOpenPlaylist = { pl ->
                             detailSheet = PlaylistDetail(id = pl.id, name = pl.name, subtitle = "${pl.tracks.size} songs", cover = pl.cover, tracks = pl.tracks)
+                        },
+                        onOpenSpotifyPlaylist = { sp ->
+                            scope.launch {
+                                try {
+                                    GlassApi.spotifyToken = SpotifyAuth.ensureFreshToken(store)
+                                    detailSheet = GlassApi.spotifyPlaylist(sp.url.ifBlank { sp.id })
+                                } catch (_: Throwable) {
+                                    showToast("Could not load Spotify playlist")
+                                }
+                            }
                         },
                         onCreatePlaylist = { name -> scope.launch { store.createPlaylist(name); showToast("Playlist created") } },
                         onImportSpotifyUrl = { url ->
@@ -401,6 +474,7 @@ fun GlassFlowApp(
                         onOpenSettings = { settingsOpen = true },
                         onPlayTracks = { list, idx -> player.playQueue(list, idx) },
                         onOpenAlbum = ::openAlbum,
+                        onOpenArtist = ::openArtist,
                     )
                 }
             }
@@ -536,6 +610,13 @@ fun GlassFlowApp(
             onOpenAddPlaylist = { addPlaylistOpen = true },
             onToggleLyrics = { lyricsOpen = !lyricsOpen; if (lyricsOpen) queueOpen = false },
             onToggleQueue = { queueOpen = !queueOpen },
+            onOpenDevices = {
+                devicesOpen = true
+                refreshConnectPeers(runScan = true)
+            },
+            onOpenArtist = {
+                playback.activeTrack?.artist?.let { openArtist(it) }
+            },
             onOpenMore = { moreOpen = true },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -676,6 +757,8 @@ fun GlassFlowApp(
             SettingsBottomSheet(
                 currentThemeId = storeState.themeId,
                 currentQuality = playback.quality,
+                spotifyConnected = storeState.spotifyAccessToken.isNotBlank(),
+                spotifyClientId = storeState.spotifyClientId,
                 updateInfo = updateInfo,
                 checkingUpdate = checkingUpdate,
                 downloadingUpdate = downloadingUpdate,
@@ -685,6 +768,23 @@ fun GlassFlowApp(
                 onDismiss = { settingsOpen = false },
                 onSelectTheme = { id -> scope.launch { store.setTheme(id) } },
                 onSelectQuality = { player.setQuality(it) },
+                onConnectSpotify = { cid ->
+                    val res = SpotifyAuth.startLogin(context, cid)
+                    res.onFailure { showToast(it.message ?: "Invalid Client ID") }
+                },
+                onSyncSpotify = {
+                    loadHome(System.currentTimeMillis())
+                    showToast("Syncing Spotify…")
+                },
+                onDisconnectSpotify = {
+                    scope.launch {
+                        store.clearSpotifyAuth()
+                        GlassApi.spotifyToken = null
+                        loadHome(System.currentTimeMillis())
+                        showToast("Spotify disconnected")
+                    }
+                },
+                onCopyRedirect = { showToast("Copied ${SpotifyAuth.REDIRECT_URI}") },
                 onCheckUpdate = { checkForUpdates(silent = false) },
                 onInstallUpdate = { info ->
                     if (downloadingUpdate) return@SettingsBottomSheet
@@ -703,6 +803,53 @@ fun GlassFlowApp(
                 },
             )
         }
+        if (devicesOpen) {
+            DevicesBottomSheet(
+                selfInfo = connectSelf,
+                peers = connectPeers,
+                scanning = connectScanning,
+                statusMessage = connectStatus,
+                palette = palette,
+                accent = accent,
+                onDismiss = { devicesOpen = false },
+                onScan = { refreshConnectPeers(runScan = true) },
+                onTransfer = { peer ->
+                    scope.launch {
+                        try {
+                            GlassApi.connectTransfer(peer.deviceId)
+                            showToast("Transferred to ${peer.name}")
+                            devicesOpen = false
+                        } catch (t: Throwable) {
+                            connectStatus = "Transfer failed: ${t.message ?: "check pairing PIN"}"
+                        }
+                    }
+                },
+                onAddManualPeer = { host, port, pin ->
+                    scope.launch {
+                        try {
+                            val added = GlassApi.connectManualPeer(host, port, pin)
+                            connectStatus = "Added ${added.name}"
+                            refreshConnectPeers(runScan = false)
+                        } catch (t: Throwable) {
+                            connectStatus = "Could not add device: ${t.message ?: "error"}"
+                        }
+                    }
+                },
+            )
+        }
+        artistSheet?.let { ar ->
+            ArtistDetailSheet(
+                artist = ar,
+                palette = palette,
+                accent = accent,
+                activeTrackKey = playback.activeTrack?.stableKey,
+                isPlaying = playback.isPlaying,
+                onDismiss = { artistSheet = null },
+                onPlayTracks = { list, idx -> player.playQueue(list, idx); artistSheet = null },
+                onOpenAlbum = { alb -> artistSheet = null; openAlbum(alb) },
+                onOpenArtist = { name, id -> openArtist(name, id) },
+            )
+        }
         detailSheet?.let { det ->
             CollectionDetailSheet(
                 detail = det,
@@ -712,6 +859,7 @@ fun GlassFlowApp(
                 isPlaying = playback.isPlaying,
                 onDismiss = { detailSheet = null },
                 onPlayTrack = { list, idx -> player.playQueue(list, idx) },
+                onOpenArtist = ::openArtist,
             )
         }
     }

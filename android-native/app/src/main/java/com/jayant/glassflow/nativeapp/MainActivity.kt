@@ -1,8 +1,10 @@
 package com.jayant.glassflow.nativeapp
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -21,6 +23,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private lateinit var store: GlassStore
     private lateinit var player: PlaybackController
+    private var pendingSpotifyUri by mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -37,6 +40,7 @@ class MainActivity : ComponentActivity() {
 
         store = GlassStore(applicationContext)
         player = PlaybackController(applicationContext, store)
+        captureSpotifyIntent(intent)
 
         setContent {
             var serverReady by remember { mutableStateOf(false) }
@@ -52,6 +56,8 @@ class MainActivity : ComponentActivity() {
                 serverReady = serverReady,
                 store = store,
                 player = player,
+                spotifyCallbackUri = pendingSpotifyUri,
+                onSpotifyCallbackHandled = { pendingSpotifyUri = null },
                 onLightBarsChanged = { isLight ->
                     val style = if (isLight) {
                         SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -61,6 +67,18 @@ class MainActivity : ComponentActivity() {
                     enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                 },
             )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        captureSpotifyIntent(intent)
+    }
+
+    private fun captureSpotifyIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "glassflow" && data.host == "spotify-callback") {
+            pendingSpotifyUri = data
         }
     }
 

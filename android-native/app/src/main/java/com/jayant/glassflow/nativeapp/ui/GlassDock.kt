@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FormatQuote
@@ -91,6 +92,8 @@ fun GlassDock(
     onOpenAddPlaylist: () -> Unit,
     onToggleLyrics: () -> Unit,
     onToggleQueue: () -> Unit,
+    onOpenDevices: () -> Unit,
+    onOpenArtist: () -> Unit,
     onOpenMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -286,6 +289,7 @@ fun GlassDock(
                             fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable(enabled = !track?.artist.isNullOrBlank(), onClick = onOpenArtist),
                         )
                     }
                     IconButton(onClick = onToggleLike, modifier = Modifier.size(38.dp)) {
@@ -426,7 +430,7 @@ fun GlassDock(
 
                 HorizontalDivider(color = palette.border)
 
-                // Utility row: Lyrics & Queue
+                // Utility row: Lyrics, Devices (Glass Connect), Queue
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -438,7 +442,7 @@ fun GlassDock(
                                 .clip(CircleShape)
                                 .background(if (lyricsOpen) accent else Color.Transparent)
                                 .clickable(onClick = onToggleLyrics)
-                                .padding(horizontal = 24.dp, vertical = 8.dp),
+                                .padding(horizontal = 22.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -452,9 +456,23 @@ fun GlassDock(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
+                            .clickable(onClick = onOpenDevices)
+                            .padding(horizontal = 22.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Devices,
+                            contentDescription = "Devices",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
                             .background(if (queueOpen) accent else Color.Transparent)
                             .clickable(onClick = onToggleQueue)
-                            .padding(horizontal = 24.dp, vertical = 8.dp),
+                            .padding(horizontal = 22.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(

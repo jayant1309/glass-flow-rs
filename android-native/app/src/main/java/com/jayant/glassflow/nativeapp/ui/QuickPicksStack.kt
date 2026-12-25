@@ -154,9 +154,9 @@ fun QuickPicksStack(
 
     val peekStepPx = with(density) { 16.dp.toPx() }
     val deepStepPx = with(density) { 11.dp.toPx() }
-    val peelLiftPx = with(density) { 78.dp.toPx() }
-    // Slightly tighter drag-per-card so a longer vertical drag easily scrubs 3–5 cards
-    val dragCardPx = with(density) { 110.dp.toPx() }
+    val peelLiftPx = with(density) { 52.dp.toPx() }
+    // Responsive drag distance: short flick steps 1 card; dragging continuously scrubs cleanly.
+    val dragCardPx = with(density) { 96.dp.toPx() }
     val stackHeight = 228.dp
     val cardHeight = 172.dp
 
@@ -265,36 +265,25 @@ fun QuickPicksStack(
                                 val moved = releasePos - dragStartPos
 
                                 val target = when {
-                                    // Long continuous drag (scrubbed >= 1.35 cards) -> land right where finger stopped
-                                    abs(moved) >= 1.35f -> {
-                                        val proj = if (abs(vy) > 1400f) (-vy / 1100f).roundToInt().coerceIn(-3, 3) else 0
-                                        (releasePos.roundToInt() + proj)
-                                    }
-                                    // Strong fast fling -> jump multiple cards proportionally
-                                    abs(vy) >= 2200f -> {
-                                        val jump = (-vy / 950f).roundToInt().coerceIn(-5, 5)
-                                        baseIdx + jump
-                                    }
-                                    // Crisp single swipe / short flick -> move exactly +/-1 card
-                                    vy < -360f || moved > 0.25f -> baseIdx + 1
-                                    vy > 360f || moved < -0.25f -> baseIdx - 1
+                                    // Long continuous drag -> stop right where the finger released
+                                    abs(moved) >= 0.85f -> releasePos.roundToInt()
+                                    // Short swipe / quick flick -> slide cleanly +/-1 card
+                                    vy < -320f || moved > 0.24f -> baseIdx + 1
+                                    vy > 320f || moved < -0.24f -> baseIdx - 1
                                     else -> baseIdx
                                 }.coerceIn(0, tracks.lastIndex)
 
                                 val steps = abs(target - baseIdx)
                                 if (steps == 1) {
-                                    // Crisp light detent for single-card swipe
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 } else if (steps >= 2) {
-                                    // Distinct firm thump for multi-card long scroll / power-fling
                                     view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                                 }
 
-                                val animSpec = if (steps >= 2) {
-                                    spring<Float>(dampingRatio = 0.88f, stiffness = 240f)
-                                } else {
-                                    spring(dampingRatio = 0.86f, stiffness = 300f)
-                                }
+                                val animSpec = spring<Float>(
+                                    dampingRatio = 0.88f,
+                                    stiffness = if (steps >= 2) 320f else 300f,
+                                )
 
                                 scope.launch {
                                     animPos.snapTo(releasePos)

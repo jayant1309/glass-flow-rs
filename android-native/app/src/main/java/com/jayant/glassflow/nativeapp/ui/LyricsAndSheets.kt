@@ -60,7 +60,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import com.jayant.glassflow.nativeapp.SpotifyAuth
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -471,6 +474,8 @@ fun AddToPlaylistSheet(
 fun SettingsBottomSheet(
     currentThemeId: String,
     currentQuality: AudioQuality,
+    spotifyConnected: Boolean,
+    spotifyClientId: String,
     updateInfo: UpdateInfo?,
     checkingUpdate: Boolean,
     downloadingUpdate: Boolean,
@@ -480,10 +485,16 @@ fun SettingsBottomSheet(
     onDismiss: () -> Unit,
     onSelectTheme: (String) -> Unit,
     onSelectQuality: (AudioQuality) -> Unit,
+    onConnectSpotify: (String) -> Unit,
+    onSyncSpotify: () -> Unit,
+    onDisconnectSpotify: () -> Unit,
+    onCopyRedirect: () -> Unit,
     onCheckUpdate: () -> Unit,
     onInstallUpdate: (UpdateInfo) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboard = LocalClipboardManager.current
+    var clientIdInput by remember(spotifyClientId) { mutableStateOf(spotifyClientId) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -546,6 +557,73 @@ fun SettingsBottomSheet(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(q.label, color = if (active) contrastOn(accent) else palette.textPrimary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("Spotify Connect", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.surface)
+                    .border(0.8.dp, palette.border, RoundedCornerShape(16.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (spotifyConnected) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Connected", color = Color(0xFF1DB954), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("Syncs playlists, likes, and Home mixes.", color = palette.textSecondary, fontSize = 11.5.sp)
+                        }
+                        Button(
+                            onClick = onSyncSpotify,
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = contrastOn(accent)),
+                            shape = CircleShape,
+                        ) {
+                            Text("Sync", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(palette.bgElevated)
+                            .border(0.8.dp, palette.border, CircleShape)
+                            .clickable(onClick = onDisconnectSpotify)
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text("Disconnect Spotify", color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                } else {
+                    Text(
+                        "Redirect URI: ${SpotifyAuth.REDIRECT_URI}",
+                        color = palette.textSecondary,
+                        fontSize = 11.5.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.bgElevated)
+                            .clickable {
+                                clipboard.setText(AnnotatedString(SpotifyAuth.REDIRECT_URI))
+                                onCopyRedirect()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                    OutlinedTextField(
+                        value = clientIdInput,
+                        onValueChange = { clientIdInput = it },
+                        placeholder = { Text("Spotify Client ID (32-char hex)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = { onConnectSpotify(clientIdInput.trim()) },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954), contentColor = Color.Black),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Connect Spotify", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     }
                 }
             }
@@ -633,6 +711,7 @@ fun CollectionDetailSheet(
     isPlaying: Boolean,
     onDismiss: () -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
+    onOpenArtist: (String, String?) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -652,7 +731,20 @@ fun CollectionDetailSheet(
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(detail.name, color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(detail.artist ?: detail.subtitle, color = palette.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        detail.artist ?: detail.subtitle,
+                        color = if (!detail.artist.isNullOrBlank()) accent else palette.textSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = if (!detail.artist.isNullOrBlank()) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable(enabled = !detail.artist.isNullOrBlank()) {
+                            detail.artist?.let { name ->
+                                onDismiss()
+                                onOpenArtist(name, detail.artistId)
+                            }
+                        },
+                    )
                     Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier
