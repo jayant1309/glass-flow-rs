@@ -31,7 +31,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -92,7 +94,6 @@ private val GENRE_CARDS = listOf(
 @Composable
 fun HomeScreen(
     home: PersonalizedHomeResponse?,
-    recentTracks: List<Track>,
     likedKeys: Set<String>,
     tasteArtists: List<String>,
     loading: Boolean,
@@ -158,16 +159,55 @@ fun HomeScreen(
             }
         }
 
-        if (recentTracks.isNotEmpty()) {
+        val recTracks = home?.recommendedTracks.orEmpty()
+        if (recTracks.isNotEmpty()) {
             item {
-                SectionHeader("Recently Played", palette)
+                QuickPicksStack(
+                    tracks = recTracks,
+                    likedKeys = likedKeys,
+                    activeTrackKey = activeTrackKey,
+                    isPlaying = isPlaying,
+                    palette = palette,
+                    accent = accent,
+                    onPlayOnly = onPlayTracks,
+                    onPlayAndExpand = onPlayAndExpand,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onToggleLike = onToggleLike,
+                )
+            }
+        } else if (loading) {
+            item {
+                Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = accent)
+                }
+            }
+        }
+
+        val because = home?.becauseYouListened
+        if (because != null && because.tracks.isNotEmpty()) {
+            item {
+                val heading = if (because.seedArtist.isNotBlank()) {
+                    "Because You Listened to ${because.seedArtist}"
+                } else {
+                    "Because You Listened"
+                }
+                SectionHeader(heading, palette)
+                if (because.subtitle.isNotBlank()) {
+                    Text(
+                        because.subtitle,
+                        color = palette.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(recentTracks.take(15)) { idx, tr ->
+                    itemsIndexed(because.tracks) { idx, tr ->
                         Column(
                             modifier = Modifier
                                 .width(146.dp)
-                                .clickable { onPlayTracks(recentTracks, idx) },
+                                .clickable { onPlayTracks(because.tracks, idx) },
                         ) {
                             AsyncImage(
                                 model = tr.bestArtwork,
@@ -180,8 +220,23 @@ fun HomeScreen(
                                     .border(0.8.dp, palette.border, RoundedCornerShape(18.dp)),
                             )
                             Spacer(Modifier.height(6.dp))
-                            Text(tr.title, color = palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(tr.artist, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                tr.title,
+                                color = palette.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                            )
+                            Text(
+                                tr.artist,
+                                color = palette.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 2.dp),
+                            )
                         }
                     }
                 }
@@ -226,30 +281,6 @@ fun HomeScreen(
                             Text(mix.subtitle, color = palette.textSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                }
-            }
-        }
-
-        val recTracks = home?.recommendedTracks.orEmpty()
-        if (recTracks.isNotEmpty()) {
-            item {
-                QuickPicksStack(
-                    tracks = recTracks,
-                    likedKeys = likedKeys,
-                    activeTrackKey = activeTrackKey,
-                    isPlaying = isPlaying,
-                    palette = palette,
-                    accent = accent,
-                    onPlayOnly = onPlayTracks,
-                    onPlayAndExpand = onPlayAndExpand,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onToggleLike = onToggleLike,
-                )
-            }
-        } else if (loading) {
-            item {
-                Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = accent)
                 }
             }
         }
@@ -336,6 +367,7 @@ fun ExploreScreen(
 @Composable
 fun LibraryScreen(
     likedTracks: List<Track>,
+    recentTracks: List<Track>,
     playlists: List<CustomPlaylist>,
     palette: GlassPalette,
     accent: Color,
@@ -346,7 +378,9 @@ fun LibraryScreen(
     onOpenPlaylist: (CustomPlaylist) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onImportSpotifyUrl: (String) -> Unit,
+    onClearRecent: () -> Unit,
 ) {
+    var mode by remember { mutableStateOf(0) } // 0 = Playlists, 1 = Liked, 2 = History
     var showCreate by remember { mutableStateOf(false) }
     var showImport by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
@@ -357,107 +391,177 @@ fun LibraryScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PillButton("+ New Playlist", Icons.Rounded.Add, palette, accentStyle = true, accent = accent) {
-                    inputText = ""; showCreate = true; showImport = false
-                }
-                PillButton("Import Spotify", Icons.Rounded.Link, palette) {
-                    inputText = ""; showImport = true; showCreate = false
-                }
-            }
-        }
-
-        if (showCreate || showImport) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(palette.surfaceStrong)
-                        .border(1.dp, palette.border, RoundedCornerShape(18.dp))
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text(if (showCreate) "Playlist name" else "Paste Spotify playlist URL") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.surface)
+                    .border(1.dp, palette.border, CircleShape)
+                    .padding(4.dp),
+            ) {
+                listOf("Playlists", "Liked", "History").forEachIndexed { i, label ->
+                    val active = mode == i
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(accent)
-                            .clickable {
-                                val v = inputText.trim()
-                                if (v.isNotEmpty()) {
-                                    if (showCreate) onCreatePlaylist(v) else onImportSpotifyUrl(v)
-                                    showCreate = false; showImport = false; inputText = ""
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .clip(CircleShape)
+                            .background(if (active) accent else Color.Transparent)
+                            .clickable { mode = i }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                     ) {
-                        Text(if (showCreate) "Add" else "Import", color = contrastOn(accent), fontWeight = FontWeight.Bold)
+                        Text(
+                            label,
+                            color = if (active) contrastOn(accent) else palette.textSecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
         }
 
-        if (playlists.isNotEmpty()) {
-            item { SectionHeader("My Playlists", palette) }
-            items(playlists) { pl ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(palette.surface)
-                        .border(0.8.dp, palette.border, RoundedCornerShape(18.dp))
-                        .clickable { onOpenPlaylist(pl) }
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AsyncImage(
-                        model = pl.cover.ifBlank { pl.tracks.firstOrNull()?.bestArtwork },
-                        contentDescription = pl.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(palette.bgElevated),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(pl.name, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${pl.tracks.size} songs", color = palette.textSecondary, fontSize = 12.5.sp)
-                    }
-                }
-            }
-        }
-
-        item {
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFB7185), modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                SectionHeader("Liked Songs (${likedTracks.size})", palette)
-            }
-        }
-
-        if (likedTracks.isEmpty()) {
+        if (mode == 0) {
             item {
-                Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                    Text("Tap the heart on any song to save it here.", color = palette.textSecondary, fontSize = 14.sp)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton("+ New Playlist", Icons.Rounded.Add, palette, accentStyle = true, accent = accent) {
+                        inputText = ""; showCreate = true; showImport = false
+                    }
+                    PillButton("Import Spotify", Icons.Rounded.Link, palette) {
+                        inputText = ""; showImport = true; showCreate = false
+                    }
+                }
+            }
+
+            if (showCreate || showImport) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(palette.surfaceStrong)
+                            .border(1.dp, palette.border, RoundedCornerShape(18.dp))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = { Text(if (showCreate) "Playlist name" else "Paste Spotify playlist URL") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(accent)
+                                .clickable {
+                                    val v = inputText.trim()
+                                    if (v.isNotEmpty()) {
+                                        if (showCreate) onCreatePlaylist(v) else onImportSpotifyUrl(v)
+                                        showCreate = false; showImport = false; inputText = ""
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                        ) {
+                            Text(if (showCreate) "Add" else "Import", color = contrastOn(accent), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            if (playlists.isEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                        Text("Create a playlist or import one from Spotify.", color = palette.textSecondary, fontSize = 14.sp)
+                    }
+                }
+            } else {
+                items(playlists) { pl ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(palette.surface)
+                            .border(0.8.dp, palette.border, RoundedCornerShape(18.dp))
+                            .clickable { onOpenPlaylist(pl) }
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AsyncImage(
+                            model = pl.cover.ifBlank { pl.tracks.firstOrNull()?.bestArtwork },
+                            contentDescription = pl.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(50.dp).clip(RoundedCornerShape(12.dp)).background(palette.bgElevated),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(pl.name, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${pl.tracks.size} songs", color = palette.textSecondary, fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+        } else if (mode == 1) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Favorite, null, tint = Color(0xFFFB7185), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    SectionHeader("Liked Songs (${likedTracks.size})", palette)
+                }
+            }
+
+            if (likedTracks.isEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                        Text("Tap the heart on any song to save it here.", color = palette.textSecondary, fontSize = 14.sp)
+                    }
+                }
+            } else {
+                itemsIndexed(likedTracks) { idx, tr ->
+                    TrackRowCard(
+                        track = tr,
+                        palette = palette,
+                        accent = accent,
+                        isCurrent = tr.stableKey == activeTrackKey,
+                        isPlaying = isPlaying,
+                        onClick = { onPlayTracks(likedTracks, idx) },
+                    )
                 }
             }
         } else {
-            itemsIndexed(likedTracks) { idx, tr ->
-                TrackRowCard(
-                    track = tr,
-                    palette = palette,
-                    accent = accent,
-                    isCurrent = tr.stableKey == activeTrackKey,
-                    isPlaying = isPlaying,
-                    onClick = { onPlayTracks(likedTracks, idx) },
-                )
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.History, null, tint = palette.textSecondary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "History (${recentTracks.size})",
+                        color = palette.textPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (recentTracks.isNotEmpty()) {
+                        PillButton("Clear", Icons.Rounded.DeleteOutline, palette, onClick = onClearRecent)
+                    }
+                }
+            }
+
+            if (recentTracks.isEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                        Text("Songs you play will appear here.", color = palette.textSecondary, fontSize = 14.sp)
+                    }
+                }
+            } else {
+                itemsIndexed(recentTracks) { idx, tr ->
+                    TrackRowCard(
+                        track = tr,
+                        palette = palette,
+                        accent = accent,
+                        isCurrent = tr.stableKey == activeTrackKey,
+                        isPlaying = isPlaying,
+                        onClick = { onPlayTracks(recentTracks, idx) },
+                    )
+                }
             }
         }
     }

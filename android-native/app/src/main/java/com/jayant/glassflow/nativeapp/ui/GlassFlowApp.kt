@@ -305,7 +305,6 @@ fun GlassFlowApp(
                         }
                         HomeScreen(
                             home = homeData,
-                            recentTracks = storeState.recentTracks,
                             likedKeys = likedKeys,
                             tasteArtists = storeState.tasteArtists,
                             loading = homeLoading,
@@ -352,6 +351,7 @@ fun GlassFlowApp(
                     )
                     AppTab.LIBRARY -> LibraryScreen(
                         likedTracks = storeState.likedTracks,
+                        recentTracks = storeState.recentTracks,
                         playlists = storeState.customPlaylists,
                         palette = palette,
                         accent = accent,
@@ -372,6 +372,12 @@ fun GlassFlowApp(
                                 } catch (_: Throwable) {
                                     showToast("Could not import playlist")
                                 }
+                            }
+                        },
+                        onClearRecent = {
+                            scope.launch {
+                                store.clearRecent()
+                                showToast("History cleared")
                             }
                         },
                     )

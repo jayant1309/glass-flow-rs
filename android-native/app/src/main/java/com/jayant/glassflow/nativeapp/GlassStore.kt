@@ -64,6 +64,8 @@ class GlassStore(context: Context) {
         persist(_state.value.copy(recentTracks = (listOf(track) + deduped).take(40)))
     }
 
+    suspend fun clearRecent() = persist(_state.value.copy(recentTracks = emptyList()))
+
     suspend fun toggleTasteArtist(name: String) {
         val clean = name.trim()
         if (clean.isEmpty()) return

@@ -38,9 +38,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,10 +74,12 @@ import com.jayant.glassflow.nativeapp.theme.GlassPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private val FALLBACK_CARD_TINTS = listOf(
     Color(0xFF5D531B), // olive gold
@@ -87,11 +92,14 @@ private val FALLBACK_CARD_TINTS = listOf(
     Color(0xFF333640), // slate charcoal
 )
 
+// Shared across tab switches so returning to Home never flashes fallback colors.
+private val GLOBAL_TINT_CACHE = mutableStateMapOf<String, Color>()
+
 /**
  * Apple Smart Stack-style vertical swipe card deck for Quick Picks.
- * Each card is tinted with a rich matte color sampled from its artwork,
- * peeking neighbor cards fan behind with a subtle alternating tilt, and
- * vertical drags inside the stack flip cards without fighting Home scroll.
+ * Features a smooth physical peel-over arc, synchronous 120Hz drag tracking,
+ * persistent artwork-sampled matte tints (zero mid-swipe color jumps),
+ * and subtle alternating crate tilt on peeking neighbor cards.
  */
 @Composable
 fun QuickPicksStack(
@@ -115,35 +123,38 @@ fun QuickPicksStack(
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val scope = rememberCoroutineScope()
 
-    val position = remember { Animatable(0f) }
-    val tintCache = remember { mutableStateMapOf<String, Color>() }
+    val animPos = remember { Animatable(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragPos by remember { mutableFloatStateOf(0f) }
 
     // Keep position valid when recommendations refresh or shrink
     LaunchedEffect(tracks.size) {
-        if (position.value > tracks.lastIndex.toFloat()) {
-            position.snapTo(tracks.lastIndex.coerceAtLeast(0).toFloat())
-        }
+        val maxIdx = tracks.lastIndex.coerceAtLeast(0).toFloat()
+        if (animPos.value > maxIdx) animPos.snapTo(maxIdx)
+        if (dragPos > maxIdx) dragPos = maxIdx
     }
 
-    val currentPos = position.value
+    val currentPos = if (isDragging) dragPos else animPos.value
     val settledIndex = currentPos.roundToInt().coerceIn(0, tracks.lastIndex)
 
-    // Pre-extract rich matte artwork tints for visible + adjacent cards
-    val prefetchStart = max(0, settledIndex - 3)
-    val prefetchEnd = min(tracks.lastIndex, settledIndex + 4)
-    LaunchedEffect(tracks, settledIndex) {
-        for (i in prefetchStart..prefetchEnd) {
+    // Pre-extract ALL track tints radiating outward from current card so colors
+    // are locked in before the user swipes to them (eliminates sudden color jumps).
+    LaunchedEffect(tracks) {
+        val ordered = tracks.indices.sortedBy { abs(it - settledIndex) }
+        ordered.forEach { i ->
             val url = tracks[i].bestArtwork
-            if (url.isNotBlank() && !tintCache.containsKey(url)) {
+            if (url.isNotBlank() && !GLOBAL_TINT_CACHE.containsKey(url)) {
                 launch {
-                    extractCardTint(context, url)?.let { tintCache[url] = it }
+                    extractCardTint(context, url)?.let { GLOBAL_TINT_CACHE[url] = it }
                 }
             }
         }
     }
 
-    val peekStepPx = with(density) { 27.dp.toPx() }
-    val flipDistancePx = with(density) { 150.dp.toPx() }
+    val peekStepPx = with(density) { 24.dp.toPx() }
+    val deepStepPx = with(density) { 18.dp.toPx() }
+    val peelLiftPx = with(density) { 84.dp.toPx() }
+    val flipDistancePx = with(density) { 165.dp.toPx() }
     val stackHeight = 264.dp
     val cardHeight = 178.dp
 
@@ -191,9 +202,9 @@ fun QuickPicksStack(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val pointerId = down.id
                             val tracker = VelocityTracker()
-                            var dragging = false
+                            var draggingLocal = false
                             var dragOriginY = down.position.y
-                            var dragStartPos = position.value
+                            var dragStartPos = animPos.value
 
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -203,15 +214,16 @@ fun QuickPicksStack(
                                 val totalDx = change.position.x - down.position.x
                                 val totalDy = change.position.y - down.position.y
 
-                                if (!dragging) {
-                                    // Yield immediately to horizontal gestures
+                                if (!draggingLocal) {
                                     if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.15f) {
                                         break
                                     }
                                     if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
-                                        dragging = true
+                                        draggingLocal = true
                                         dragOriginY = change.position.y
-                                        dragStartPos = position.value
+                                        dragStartPos = if (isDragging) dragPos else animPos.value
+                                        dragPos = dragStartPos
+                                        isDragging = true
                                         tracker.resetTracking()
                                         tracker.addPosition(change.uptimeMillis, change.position)
                                         change.consume()
@@ -222,33 +234,36 @@ fun QuickPicksStack(
                                     val deltaPos = -(change.position.y - dragOriginY) / flipDistancePx
                                     val raw = dragStartPos + deltaPos
                                     val maxIdx = tracks.lastIndex.toFloat()
-                                    val bounded = when {
-                                        raw < 0f -> raw * 0.24f
-                                        raw > maxIdx -> maxIdx + (raw - maxIdx) * 0.24f
+                                    // Synchronous 120Hz update — zero coroutine-per-frame jitter
+                                    dragPos = when {
+                                        raw < 0f -> raw * 0.22f
+                                        raw > maxIdx -> maxIdx + (raw - maxIdx) * 0.22f
                                         else -> raw
                                     }
-                                    scope.launch { position.snapTo(bounded) }
                                 }
                             }
 
-                            if (dragging) {
+                            if (draggingLocal) {
                                 val vy = tracker.calculateVelocity().y
                                 val baseIdx = dragStartPos.roundToInt().coerceIn(0, tracks.lastIndex)
-                                val moved = position.value - dragStartPos
+                                val releasePos = dragPos
+                                val moved = releasePos - dragStartPos
                                 val target = when {
-                                    vy < -440f -> baseIdx + 1
-                                    vy > 440f -> baseIdx - 1
-                                    moved > 0.26f -> baseIdx + 1
-                                    moved < -0.26f -> baseIdx - 1
+                                    vy < -380f -> baseIdx + 1
+                                    vy > 380f -> baseIdx - 1
+                                    moved > 0.24f -> baseIdx + 1
+                                    moved < -0.24f -> baseIdx - 1
                                     else -> baseIdx
                                 }.coerceIn(0, tracks.lastIndex)
                                 if (target != baseIdx) {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
                                 scope.launch {
-                                    position.animateTo(
+                                    animPos.snapTo(releasePos)
+                                    isDragging = false
+                                    animPos.animateTo(
                                         targetValue = target.toFloat(),
-                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 290f),
                                     )
                                 }
                             }
@@ -263,7 +278,7 @@ fun QuickPicksStack(
                     val track = tracks[idx]
                     val rel = idx - currentPos
                     val absRel = abs(rel)
-                    if (absRel > 2.35f) continue
+                    if (absRel > 2.25f) continue
 
                     val isFront = idx == settledIndex && absRel < 0.45f
                     val isCurrentTrack = track.stableKey == activeTrackKey
@@ -271,25 +286,62 @@ fun QuickPicksStack(
                     val isLiked = likedKeys.contains(track.stableKey)
 
                     val fallbackTint = FALLBACK_CARD_TINTS[abs(track.stableKey.hashCode()) % FALLBACK_CARD_TINTS.size]
-                    val targetTint = tintCache[track.bestArtwork] ?: fallbackTint
+                    val cachedTint = GLOBAL_TINT_CACHE[track.bestArtwork]
                     val cardTint by animateColorAsState(
-                        targetValue = targetTint,
-                        animationSpec = tween(durationMillis = 420),
+                        targetValue = cachedTint ?: fallbackTint,
+                        animationSpec = tween(durationMillis = if (cachedTint != null) 380 else 0),
                         label = "qpCardTint",
                     )
 
-                    val clampedAbs = absRel.coerceAtMost(2.2f)
-                    val scale = (1f - clampedAbs * 0.068f).coerceAtLeast(0.83f)
-                    // Subtle resting fan peeks + smooth finger-tracked arc while flipping
-                    val translateYPx = rel * peekStepPx * (1f + 0.36f * (1f - absRel.coerceAtMost(1f)))
                     val tiltDir = if (idx % 2 == 0) 1f else -1f
-                    val rotationDeg = tiltDir * 2.3f * absRel.coerceAtMost(1f) + (rel.coerceIn(-1f, 1f) * 1.1f)
-                    val cardAlpha = when {
-                        absRel <= 1.35f -> 1f
-                        absRel <= 2.05f -> 1f - (absRel - 1.35f) * 0.45f
-                        else -> (0.68f - (absRel - 2.05f) * 2.1f).coerceAtLeast(0f)
+
+                    // Smooth physical Smart Stack peel-over trajectory:
+                    // - Cards leaving upward (rel in -1..0) lift clear on a sine arc and
+                    //   hand off zIndex at the apex so they never pop through the deck.
+                    // - Incoming cards below (rel in 0..1) glide straight forward calmly.
+                    val translateYPx: Float
+                    val scale: Float
+                    val rotX: Float
+                    val rotZ: Float
+                    val z: Float
+
+                    when {
+                        rel in -1f..0f -> {
+                            val t = -rel
+                            val e = smoothstep(t)
+                            val arc = sin(t * PI).toFloat()
+                            translateYPx = -t * peekStepPx - arc * peelLiftPx
+                            scale = 1f - e * 0.06f
+                            rotX = -arc * 7.5f
+                            rotZ = tiltDir * 2.1f * e
+                            z = if (t < 0.5f) 20f - t else 10f - t
+                        }
+                        rel in 0f..1f -> {
+                            val t = rel
+                            val e = smoothstep(t)
+                            translateYPx = t * peekStepPx
+                            scale = 1f - e * 0.06f
+                            rotX = 0f
+                            rotZ = tiltDir * 2.1f * e
+                            z = 12f - t
+                        }
+                        else -> {
+                            val sign = if (rel < 0f) -1f else 1f
+                            val extra = (absRel - 1f).coerceAtMost(1.3f)
+                            translateYPx = sign * (peekStepPx + extra * deepStepPx)
+                            scale = (0.94f - extra * 0.055f).coerceAtLeast(0.84f)
+                            rotX = 0f
+                            rotZ = tiltDir * 2.1f
+                            z = 8f - absRel
+                        }
                     }
-                    val z = 10f - absRel * 2f
+
+                    // Keep front + adjacent peeking cards 100% solid opaque (zero ghost text)
+                    val cardAlpha = when {
+                        absRel <= 1.55f -> 1f
+                        absRel <= 2.15f -> 1f - (absRel - 1.55f) / 0.60f
+                        else -> 0f
+                    }
 
                     QuickPickCard(
                         track = track,
@@ -297,16 +349,17 @@ fun QuickPicksStack(
                         isPlaying = isTrackPlaying,
                         isLiked = isLiked,
                         accent = accent,
-                        elevation = (18f - absRel * 5f).coerceAtLeast(2f),
+                        elevation = (18f - absRel * 4.5f).coerceAtLeast(3f),
                         onCardClick = {
                             if (isFront) {
                                 onPlayAndExpand(tracks, idx)
                             } else {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch {
-                                    position.animateTo(
+                                    isDragging = false
+                                    animPos.animateTo(
                                         targetValue = idx.toFloat(),
-                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 290f),
                                     )
                                 }
                             }
@@ -317,9 +370,10 @@ fun QuickPicksStack(
                             } else {
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch {
-                                    position.animateTo(
+                                    isDragging = false
+                                    animPos.animateTo(
                                         targetValue = idx.toFloat(),
-                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
+                                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 290f),
                                     )
                                 }
                             }
@@ -338,7 +392,9 @@ fun QuickPicksStack(
                                 translationY = translateYPx
                                 scaleX = scale
                                 scaleY = scale
-                                rotationZ = rotationDeg
+                                rotationX = rotX
+                                rotationZ = rotZ
+                                cameraDistance = 14f * density.density
                                 alpha = cardAlpha
                             },
                     )
@@ -358,6 +414,11 @@ fun QuickPicksStack(
     }
 }
 
+private fun smoothstep(x: Float): Float {
+    val t = x.coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
 @Composable
 private fun QuickPickCard(
     track: Track,
@@ -372,8 +433,8 @@ private fun QuickPickCard(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(24.dp)
-    val topColor = shiftBrightness(cardTint, 1.12f)
-    val bottomColor = shiftBrightness(cardTint, 0.80f)
+    val topColor = shiftBrightness(cardTint, 1.08f)
+    val bottomColor = shiftBrightness(cardTint, 0.85f)
     val likeScale by animateFloatAsState(
         targetValue = if (isLiked) 1.04f else 1f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
@@ -393,7 +454,7 @@ private fun QuickPickCard(
             .shadow(elevation.dp, shape, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
             .clip(shape)
             .background(Brush.verticalGradient(listOf(topColor, bottomColor)))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.14f), shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -614,7 +675,6 @@ private suspend fun extractCardTint(context: Context, url: String): Color? =
             val hsv = FloatArray(3)
             android.graphics.Color.colorToHSV(swatch.rgb, hsv)
             if (hsv[1] < 0.12f) {
-                // Keep monochrome covers rich warm slate/charcoal instead of dull grey
                 return@withContext Color(0xFF32333A)
             }
             hsv[1] = hsv[1].coerceIn(0.38f, 0.70f)
