@@ -195,11 +195,12 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
         };
     }
 
-    let api_url = format!("https://api.github.com/repos/{repo}/releases?per_page=15");
+    let api_url = format!("https://api.github.com/repos/{repo}/releases?per_page=50");
     let resp = match client
         .get(&api_url)
         .header("User-Agent", format!("GlassFlow/{CURRENT_VERSION}"))
         .header("Accept", "application/vnd.github+json")
+        .header("Cache-Control", "no-cache")
         .timeout(Duration::from_secs(10))
         .send()
         .await
@@ -296,15 +297,26 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
         let published: Vec<&Value> = list
             .iter()
             .filter(|r| {
+                let tag = r.get("tag_name").and_then(Value::as_str).unwrap_or("");
                 !r.get("draft").and_then(Value::as_bool).unwrap_or(false)
                     && !r.get("prerelease").and_then(Value::as_bool).unwrap_or(false)
+                    && !tag.to_ascii_lowercase().starts_with("native-")
             })
             .collect();
         published
             .iter()
             .copied()
-            .find(|r| pick_for_platform(r).is_some())
-            .or_else(|| published.first().copied())
+            .filter(|r| pick_for_platform(r).is_some())
+            .max_by_key(|r| {
+                let tag = r.get("tag_name").and_then(Value::as_str).unwrap_or("");
+                parse_semver(tag).unwrap_or((0, 0, 0))
+            })
+            .or_else(|| {
+                published.iter().copied().max_by_key(|r| {
+                    let tag = r.get("tag_name").and_then(Value::as_str).unwrap_or("");
+                    parse_semver(tag).unwrap_or((0, 0, 0))
+                })
+            })
             .cloned()
             .unwrap_or_else(|| serde_json::json!({}))
     } else {

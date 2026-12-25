@@ -31,7 +31,7 @@ data class UpdateInfo(
 
 object AppUpdater {
     private const val REPO = "jayant1309/glass-flow-rs"
-    private const val RELEASES_URL = "https://api.github.com/repos/$REPO/releases?per_page=20"
+    private const val RELEASES_URL = "https://api.github.com/repos/$REPO/releases?per_page=50"
 
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder()
@@ -101,6 +101,7 @@ object AppUpdater {
                 val req = Request.Builder()
                     .url(RELEASES_URL)
                     .header("Accept", "application/vnd.github+json")
+                    .header("Cache-Control", "no-cache")
                     .header("User-Agent", "GlassFlowNative/$currentVersion")
                     .build()
 
@@ -114,12 +115,17 @@ object AppUpdater {
                     val body = resp.body?.string().orEmpty()
                     val releases = json.parseToJsonElement(body).jsonArray
 
+                    var bestVersion: ParsedVersion? = null
+                    var bestInfo: UpdateInfo? = null
+
                     for (el in releases) {
                         val obj = el.jsonObject
                         val draft = obj["draft"]?.jsonPrimitive?.booleanOrNull ?: false
-                        if (draft) continue
+                        val prerelease = obj["prerelease"]?.jsonPrimitive?.booleanOrNull ?: false
+                        if (draft || prerelease) continue
                         val tag = obj["tag_name"]?.jsonPrimitive?.content.orEmpty()
-                        if (tag.isBlank()) continue
+                        if (!tag.startsWith("native-v", ignoreCase = true)) continue
+                        val parsed = parseVersion(tag) ?: continue
                         val assets = obj["assets"]?.jsonArray ?: continue
 
                         val nativeAsset = assets.firstOrNull { a ->
@@ -129,25 +135,28 @@ object AppUpdater {
                             name.endsWith(".apk") && name.contains("native") && isAllowedDownloadUrl(url)
                         }?.jsonObject ?: continue
 
-                        val assetName = nativeAsset["name"]?.jsonPrimitive?.content.orEmpty()
-                        val downloadUrl = nativeAsset["browser_download_url"]?.jsonPrimitive?.content.orEmpty()
-                        val releaseName = obj["name"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: tag
-                        val notes = obj["body"]?.jsonPrimitive?.content?.trim()?.take(400)
-                        val newer = isNewer(currentVersion, tag)
+                        if (bestVersion == null || parsed > bestVersion) {
+                            val assetName = nativeAsset["name"]?.jsonPrimitive?.content.orEmpty()
+                            val downloadUrl = nativeAsset["browser_download_url"]?.jsonPrimitive?.content.orEmpty()
+                            val releaseName = obj["name"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() } ?: tag
+                            val notes = obj["body"]?.jsonPrimitive?.content?.trim()?.take(400)
+                            val newer = isNewer(currentVersion, tag)
 
-                        return@withContext UpdateInfo(
-                            currentVersion = currentVersion,
-                            latestVersion = tag,
-                            updateAvailable = newer,
-                            releaseName = releaseName,
-                            notes = notes,
-                            assetName = assetName,
-                            downloadUrl = downloadUrl,
-                            message = if (newer) "Update $tag ready" else "You're up to date ($currentVersion)",
-                        )
+                            bestVersion = parsed
+                            bestInfo = UpdateInfo(
+                                currentVersion = currentVersion,
+                                latestVersion = tag,
+                                updateAvailable = newer,
+                                releaseName = releaseName,
+                                notes = notes,
+                                assetName = assetName,
+                                downloadUrl = downloadUrl,
+                                message = if (newer) "Update $tag ready" else "You're up to date ($currentVersion)",
+                            )
+                        }
                     }
 
-                    UpdateInfo(
+                    bestInfo ?: UpdateInfo(
                         currentVersion = currentVersion,
                         message = "No native APK release published yet",
                     )
