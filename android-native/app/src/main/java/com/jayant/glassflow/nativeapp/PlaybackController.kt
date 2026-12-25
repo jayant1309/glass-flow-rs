@@ -127,14 +127,14 @@ class PlaybackController(
         }
     }
 
-    fun playIndex(index: Int) {
+    fun playIndex(index: Int, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
         val list = _state.value.queue
         if (index !in list.indices) return
         val track = list[index]
         _state.value = _state.value.copy(
             activeIndex = index,
             isLoading = true,
-            positionMs = 0L,
+            positionMs = startPositionMs.coerceAtLeast(0L),
             durationMs = track.duration * 1000L,
             error = null,
             lyrics = null,
@@ -178,9 +178,9 @@ class PlaybackController(
 
                 val mc = controller
                 if (mc != null) {
-                    mc.setMediaItem(item)
+                    mc.setMediaItem(item, startPositionMs.coerceAtLeast(0L))
                     mc.prepare()
-                    mc.play()
+                    if (autoPlay) mc.play() else mc.pause()
                 }
                 store.recordRecent(currentTrack.copy(id = resolvedId))
 
@@ -262,6 +262,60 @@ class PlaybackController(
                 }
             }
         }
+    }
+
+    fun pause() {
+        controller?.pause()
+    }
+
+    fun play() {
+        controller?.play()
+    }
+
+    fun buildConnectSnapshot(): ConnectPlaybackSnapshot {
+        val s = _state.value
+        val rep = when (s.repeatMode) {
+            RepeatMode.OFF -> "off"
+            RepeatMode.ALL -> "all"
+            RepeatMode.ONE -> "one"
+        }
+        return ConnectPlaybackSnapshot(
+            queue = s.queue.take(60),
+            activeIndex = s.activeIndex,
+            isPlaying = s.isPlaying,
+            currentTime = s.positionMs / 1000.0,
+            duration = s.durationMs / 1000.0,
+            volume = 0.85,
+            shuffle = s.shuffle,
+            repeat = rep,
+            quality = s.quality.apiValue,
+            queueMode = "radio",
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    fun applyRemoteSnapshot(snap: ConnectPlaybackSnapshot) {
+        if (snap.queue.isEmpty()) return
+        val idx = snap.activeIndex.coerceIn(0, snap.queue.lastIndex)
+        val rep = when (snap.repeat.lowercase()) {
+            "all" -> RepeatMode.ALL
+            "one" -> RepeatMode.ONE
+            else -> RepeatMode.OFF
+        }
+        val q = AudioQuality.entries.firstOrNull { it.apiValue == snap.quality.lowercase() } ?: _state.value.quality
+        _state.value = _state.value.copy(
+            queue = snap.queue,
+            activeIndex = idx,
+            shuffle = snap.shuffle,
+            repeatMode = rep,
+            quality = q,
+            error = null,
+        )
+        playIndex(
+            index = idx,
+            startPositionMs = (snap.currentTime * 1000.0).toLong().coerceAtLeast(0L),
+            autoPlay = snap.isPlaying,
+        )
     }
 
     fun togglePlayPause() {

@@ -301,6 +301,58 @@ fun GlassFlowApp(
         }
     }
 
+    // Glass Connect: publish local playback state to LAN peers every 2s
+    LaunchedEffect(serverReady) {
+        if (!serverReady) return@LaunchedEffect
+        while (true) {
+            GlassApi.connectPostState(player.buildConnectSnapshot())
+            delay(2000L)
+        }
+    }
+
+    // Glass Connect: receive remote control & transferIn commands from Mac/Windows/TV
+    LaunchedEffect(serverReady) {
+        if (!serverReady) return@LaunchedEffect
+        var sinceSeq = 0L
+        while (true) {
+            try {
+                val res = GlassApi.connectCommands(sinceSeq)
+                if (res.latestSeq > sinceSeq) sinceSeq = res.latestSeq
+                for (entry in res.commands) {
+                    val cmd = entry.command
+                    when (cmd.action) {
+                        "transferIn" -> cmd.snapshot?.let { snap ->
+                            player.applyRemoteSnapshot(snap)
+                            playerExpanded = true
+                            showToast("Transferred playback here")
+                        }
+                        "play" -> player.play()
+                        "pause" -> player.pause()
+                        "togglePlay" -> player.togglePlayPause()
+                        "next" -> player.skipNext()
+                        "prev" -> player.skipPrevious()
+                        "seek" -> cmd.position?.let { player.seekTo((it * 1000.0).toLong()) }
+                        "playIndex" -> cmd.index?.let { player.playIndex(it) }
+                        "playTrack" -> cmd.track?.let { player.playQueue(listOf(it), 0) }
+                        "playPlaylist" -> cmd.tracks?.takeIf { it.isNotEmpty() }?.let { list ->
+                            player.playQueue(list, cmd.startIndex ?: 0)
+                        }
+                        "setShuffle" -> player.toggleShuffle()
+                        "setRepeat" -> player.cycleRepeat()
+                        "setQuality" -> cmd.quality?.let { qStr ->
+                            com.jayant.glassflow.nativeapp.AudioQuality.entries
+                                .firstOrNull { it.apiValue == qStr.lowercase() }
+                                ?.let { player.setQuality(it) }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // Retry on next poll
+            }
+            delay(1200L)
+        }
+    }
+
     LaunchedEffect(playback.error) {
         playback.error?.let {
             showToast(it)
@@ -383,6 +435,10 @@ fun GlassFlowApp(
                             isPlaying = playback.isPlaying,
                             contentBottomPad = padBottom,
                             onRefresh = { loadHome(System.currentTimeMillis()) },
+                            onOpenDevices = {
+                                devicesOpen = true
+                                refreshConnectPeers(runScan = true)
+                            },
                             onOpenSettings = { settingsOpen = true },
                             onToggleTasteArtist = { name ->
                                 scope.launch {
@@ -417,6 +473,10 @@ fun GlassFlowApp(
                         isPlaying = playback.isPlaying,
                         contentBottomPad = padBottom,
                         onRefresh = { loadExplore(true) },
+                        onOpenDevices = {
+                            devicesOpen = true
+                            refreshConnectPeers(runScan = true)
+                        },
                         onOpenSettings = { settingsOpen = true },
                         onOpenAlbum = ::openAlbum,
                         onPlayTracks = { list, idx -> player.playQueue(list, idx) },
@@ -816,11 +876,30 @@ fun GlassFlowApp(
                 onTransfer = { peer ->
                     scope.launch {
                         try {
+                            GlassApi.connectPostState(player.buildConnectSnapshot())
                             GlassApi.connectTransfer(peer.deviceId)
-                            showToast("Transferred to ${peer.name}")
+                            player.pause()
+                            showToast("Sent to ${peer.name}")
                             devicesOpen = false
                         } catch (t: Throwable) {
                             connectStatus = "Transfer failed: ${t.message ?: "check pairing PIN"}"
+                        }
+                    }
+                },
+                onPullHere = { peer ->
+                    scope.launch {
+                        try {
+                            val snap = GlassApi.connectFetchPeerState(peer.ip, peer.port)
+                            if (snap.queue.isEmpty()) {
+                                connectStatus = "${peer.name} has nothing queued yet"
+                            } else {
+                                player.applyRemoteSnapshot(snap)
+                                playerExpanded = true
+                                devicesOpen = false
+                                showToast("Pulled from ${peer.name}")
+                            }
+                        } catch (t: Throwable) {
+                            connectStatus = "Pull failed: ${t.message ?: "unreachable"}"
                         }
                     }
                 },

@@ -286,6 +286,48 @@ data class ConnectOkResponse(
     val detail: String = "",
 )
 
+@Serializable
+data class ConnectPlaybackSnapshot(
+    val queue: List<Track> = emptyList(),
+    val activeIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val currentTime: Double = 0.0,
+    val duration: Double = 0.0,
+    val volume: Double = 0.85,
+    val shuffle: Boolean = false,
+    val repeat: String = "off",
+    val quality: String = "high",
+    val queueMode: String = "radio",
+    val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+data class ConnectRemoteCommand(
+    val action: String = "",
+    val position: Double? = null,
+    val volume: Double? = null,
+    val index: Int? = null,
+    val track: Track? = null,
+    val tracks: List<Track>? = null,
+    val startIndex: Int? = null,
+    val shuffle: Boolean? = null,
+    val repeat: String? = null,
+    val quality: String? = null,
+    val snapshot: ConnectPlaybackSnapshot? = null,
+)
+
+@Serializable
+data class ConnectSequencedCommand(
+    val seq: Long = 0L,
+    val command: ConnectRemoteCommand = ConnectRemoteCommand(),
+)
+
+@Serializable
+data class ConnectCommandsResponse(
+    val latestSeq: Long = 0L,
+    val commands: List<ConnectSequencedCommand> = emptyList(),
+)
+
 enum class AppTab(val label: String) {
     HOME("Home"),
     EXPLORE("Explore"),

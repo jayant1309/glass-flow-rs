@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
@@ -109,6 +110,7 @@ fun HomeScreen(
     isPlaying: Boolean,
     contentBottomPad: androidx.compose.ui.unit.Dp,
     onRefresh: () -> Unit,
+    onOpenDevices: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleTasteArtist: (String) -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
@@ -141,6 +143,15 @@ fun HomeScreen(
                             fontWeight = FontWeight.ExtraBold,
                             modifier = Modifier.weight(1f),
                         )
+                        CircleHeaderButton(
+                            icon = Icons.Rounded.Devices,
+                            contentDescription = "Glass Connect",
+                            active = false,
+                            palette = palette,
+                            accent = accent,
+                            onClick = onOpenDevices,
+                        )
+                        Spacer(Modifier.width(8.dp))
                         CircleHeaderButton(
                             icon = Icons.Rounded.Tune,
                             contentDescription = "Tune Taste",
@@ -341,6 +352,7 @@ fun ExploreScreen(
     isPlaying: Boolean,
     contentBottomPad: androidx.compose.ui.unit.Dp,
     onRefresh: () -> Unit,
+    onOpenDevices: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAlbum: (ExploreAlbum) -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
@@ -350,6 +362,8 @@ fun ExploreScreen(
         Spacer(Modifier.height(10.dp))
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Explore", color = palette.textPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+            CircleHeaderButton(Icons.Rounded.Devices, "Glass Connect", false, palette, accent, onOpenDevices)
+            Spacer(Modifier.width(8.dp))
             CircleHeaderButton(Icons.Rounded.Settings, "Settings", false, palette, accent, onOpenSettings)
         }
         Spacer(Modifier.height(10.dp))

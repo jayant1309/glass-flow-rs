@@ -64,6 +64,7 @@ fun DevicesBottomSheet(
     onDismiss: () -> Unit,
     onScan: () -> Unit,
     onTransfer: (ConnectPeerDevice) -> Unit,
+    onPullHere: (ConnectPeerDevice) -> Unit,
     onAddManualPeer: (host: String, port: Int?, pin: String?) -> Unit,
 ) {
     var hostInput by remember { mutableStateOf("") }
@@ -188,12 +189,26 @@ fun DevicesBottomSheet(
                             Text(sub, color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = { onTransfer(peer) },
-                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = contrastOn(accent)),
-                            shape = CircleShape,
-                        ) {
-                            Text("Transfer", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(
+                                onClick = { onTransfer(peer) },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = contrastOn(accent)),
+                                shape = CircleShape,
+                            ) {
+                                Text("Send", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (peer.isPlaying || peer.nowPlayingTitle.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(palette.bgElevated)
+                                        .border(0.8.dp, palette.border, CircleShape)
+                                        .clickable { onPullHere(peer) }
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                ) {
+                                    Text("Pull Here", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
+                                }
+                            }
                         }
                     }
                 }

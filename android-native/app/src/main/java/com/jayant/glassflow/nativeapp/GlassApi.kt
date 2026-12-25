@@ -153,4 +153,27 @@ object GlassApi {
 
     suspend fun connectTransfer(targetPeerId: String): ConnectOkResponse =
         postJson("/api/connect/transfer", ConnectTransferRequest(targetPeerId))
+
+    suspend fun connectPostState(snapshot: ConnectPlaybackSnapshot) {
+        try {
+            postJson<ConnectPlaybackSnapshot, ConnectOkResponse>("/api/connect/state", snapshot)
+        } catch (_: Throwable) {
+            // Best-effort state broadcast
+        }
+    }
+
+    suspend fun connectCommands(since: Long): ConnectCommandsResponse =
+        getJson("/api/connect/commands?since=$since")
+
+    suspend fun connectFetchPeerState(ip: String, port: Int): ConnectPlaybackSnapshot =
+        withContext(Dispatchers.IO) {
+            val req = Request.Builder()
+                .url("http://$ip:$port/api/connect/state")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code} reading peer state")
+                json.decodeFromString<ConnectPlaybackSnapshot>(resp.body?.string().orEmpty())
+            }
+        }
 }
