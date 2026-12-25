@@ -298,46 +298,12 @@ fun GlassFlowApp(
                 .padding(top = statusTop)
                 .alpha(homeLayerAlpha),
         ) {
-            // Crisp Native Top Bar
-            Row(
-                modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(accent.copy(alpha = 0.16f))
-                        .border(0.8.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(9.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
-                }
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = if (currentTab == AppTab.HOME) "Glass Flow" else currentTab.label,
-                    color = palette.textPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = { settingsOpen = true },
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(palette.surface)
-                        .border(0.8.dp, palette.border, CircleShape),
-                ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = palette.textPrimary, modifier = Modifier.size(20.dp))
-                }
-            }
-
+            // Single-row Apple Music headers now live cleanly inside each tab screen.
             AnimatedContent(
                 targetState = currentTab,
                 transitionSpec = { fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) togetherWith fadeOut(spring(stiffness = Spring.StiffnessMedium)) },
                 label = "tabSwitch",
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxSize(),
             ) { tab ->
                 val padBottom = navBottom + 162.dp
                 when (tab) {
@@ -356,6 +322,7 @@ fun GlassFlowApp(
                             isPlaying = playback.isPlaying,
                             contentBottomPad = padBottom,
                             onRefresh = { loadHome(System.currentTimeMillis()) },
+                            onOpenSettings = { settingsOpen = true },
                             onToggleTasteArtist = { name ->
                                 scope.launch {
                                     store.toggleTasteArtist(name)
@@ -388,6 +355,7 @@ fun GlassFlowApp(
                         isPlaying = playback.isPlaying,
                         contentBottomPad = padBottom,
                         onRefresh = { loadExplore(true) },
+                        onOpenSettings = { settingsOpen = true },
                         onOpenAlbum = ::openAlbum,
                         onPlayTracks = { list, idx -> player.playQueue(list, idx) },
                     )
@@ -400,6 +368,7 @@ fun GlassFlowApp(
                         activeTrackKey = playback.activeTrack?.stableKey,
                         isPlaying = playback.isPlaying,
                         contentBottomPad = padBottom,
+                        onOpenSettings = { settingsOpen = true },
                         onPlayTracks = { list, idx -> player.playQueue(list, idx) },
                         onOpenPlaylist = { pl ->
                             detailSheet = PlaylistDetail(id = pl.id, name = pl.name, subtitle = "${pl.tracks.size} songs", cover = pl.cover, tracks = pl.tracks)
@@ -429,6 +398,7 @@ fun GlassFlowApp(
                         activeTrackKey = playback.activeTrack?.stableKey,
                         isPlaying = playback.isPlaying,
                         contentBottomPad = padBottom,
+                        onOpenSettings = { settingsOpen = true },
                         onPlayTracks = { list, idx -> player.playQueue(list, idx) },
                         onOpenAlbum = ::openAlbum,
                     )

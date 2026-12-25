@@ -37,11 +37,15 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,7 +94,7 @@ private val GENRE_CARDS = listOf(
     "Synthwave" to Color(0xFF321E3A),
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     home: PersonalizedHomeResponse?,
@@ -103,6 +107,7 @@ fun HomeScreen(
     isPlaying: Boolean,
     contentBottomPad: androidx.compose.ui.unit.Dp,
     onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit,
     onToggleTasteArtist: (String) -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onPlayAndExpand: (List<Track>, Int) -> Unit,
@@ -113,19 +118,44 @@ fun HomeScreen(
 ) {
     var tunerOpen by remember { mutableStateOf(false) }
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = loading && home != null,
+        onRefresh = onRefresh,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 8.dp, bottom = contentBottomPad, start = 14.dp, end = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item {
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Home", color = palette.textPrimary, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                    PillButton(label = "Tune Taste", icon = Icons.Rounded.Tune, palette = palette, onClick = { tunerOpen = !tunerOpen })
-                    Spacer(Modifier.width(8.dp))
-                    PillButton(label = "Refresh", icon = Icons.Rounded.Refresh, palette = palette, onClick = onRefresh)
-                }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 10.dp, bottom = contentBottomPad, start = 14.dp, end = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            item {
+                Column {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Home",
+                            color = palette.textPrimary,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        CircleHeaderButton(
+                            icon = Icons.Rounded.Tune,
+                            contentDescription = "Tune Taste",
+                            active = tunerOpen,
+                            palette = palette,
+                            accent = accent,
+                            onClick = { tunerOpen = !tunerOpen },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        CircleHeaderButton(
+                            icon = Icons.Rounded.Settings,
+                            contentDescription = "Settings",
+                            active = false,
+                            palette = palette,
+                            accent = accent,
+                            onClick = onOpenSettings,
+                        )
+                    }
                 AnimatedVisibility(visible = tunerOpen, enter = fadeIn(), exit = fadeOut()) {
                     Column(
                         modifier = Modifier
@@ -284,9 +314,11 @@ fun HomeScreen(
                 }
             }
         }
+        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreScreen(
     explore: ExploreResponse?,
@@ -297,15 +329,16 @@ fun ExploreScreen(
     isPlaying: Boolean,
     contentBottomPad: androidx.compose.ui.unit.Dp,
     onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenAlbum: (ExploreAlbum) -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
 ) {
     var mode by remember { mutableStateOf(0) } // 0 = Albums, 1 = Trending Tracks
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("New", color = palette.textPrimary, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-            PillButton("Refresh", Icons.Rounded.Refresh, palette, onClick = onRefresh)
+            Text("Explore", color = palette.textPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+            CircleHeaderButton(Icons.Rounded.Settings, "Settings", false, palette, accent, onOpenSettings)
         }
         Spacer(Modifier.height(10.dp))
         Row(
@@ -330,34 +363,40 @@ fun ExploreScreen(
         }
         Spacer(Modifier.height(14.dp))
 
-        if (loading && explore == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
-        } else if (mode == 0) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(bottom = contentBottomPad),
-            ) {
-                items(explore?.hotAlbums.orEmpty()) { alb ->
-                    AlbumSquareCard(album = alb, palette = palette, width = null, onClick = { onOpenAlbum(alb) })
+        PullToRefreshBox(
+            isRefreshing = loading && explore != null,
+            onRefresh = onRefresh,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            if (loading && explore == null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
+            } else if (mode == 0) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(bottom = contentBottomPad),
+                ) {
+                    items(explore?.hotAlbums.orEmpty()) { alb ->
+                        AlbumSquareCard(album = alb, palette = palette, width = null, onClick = { onOpenAlbum(alb) })
+                    }
                 }
-            }
-        } else {
-            val tracks = explore?.hotTracks.orEmpty()
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = contentBottomPad),
-            ) {
-                itemsIndexed(tracks) { idx, tr ->
-                    TrackRowCard(
-                        track = tr,
-                        palette = palette,
-                        accent = accent,
-                        isCurrent = tr.stableKey == activeTrackKey,
-                        isPlaying = isPlaying,
-                        onClick = { onPlayTracks(tracks, idx) },
-                    )
+            } else {
+                val tracks = explore?.hotTracks.orEmpty()
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = contentBottomPad),
+                ) {
+                    itemsIndexed(tracks) { idx, tr ->
+                        TrackRowCard(
+                            track = tr,
+                            palette = palette,
+                            accent = accent,
+                            isCurrent = tr.stableKey == activeTrackKey,
+                            isPlaying = isPlaying,
+                            onClick = { onPlayTracks(tracks, idx) },
+                        )
+                    }
                 }
             }
         }
@@ -374,6 +413,7 @@ fun LibraryScreen(
     activeTrackKey: String?,
     isPlaying: Boolean,
     contentBottomPad: androidx.compose.ui.unit.Dp,
+    onOpenSettings: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onOpenPlaylist: (CustomPlaylist) -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -387,9 +427,15 @@ fun LibraryScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = contentBottomPad, start = 14.dp, end = 14.dp),
+        contentPadding = PaddingValues(top = 10.dp, bottom = contentBottomPad, start = 14.dp, end = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Library", color = palette.textPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                CircleHeaderButton(Icons.Rounded.Settings, "Settings", false, palette, accent, onOpenSettings)
+            }
+        }
         item {
             Row(
                 modifier = Modifier
@@ -574,6 +620,7 @@ fun SearchScreen(
     activeTrackKey: String?,
     isPlaying: Boolean,
     contentBottomPad: androidx.compose.ui.unit.Dp,
+    onOpenSettings: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onOpenAlbum: (ExploreAlbum) -> Unit,
 ) {
@@ -596,6 +643,11 @@ fun SearchScreen(
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         Spacer(Modifier.height(10.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Search", color = palette.textPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+            CircleHeaderButton(Icons.Rounded.Settings, "Settings", false, palette, accent, onOpenSettings)
+        }
+        Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -672,6 +724,32 @@ fun SearchScreen(
 @Composable
 private fun SectionHeader(title: String, palette: GlassPalette) {
     Text(title, color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+}
+
+@Composable
+private fun CircleHeaderButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    palette: GlassPalette,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(if (active) accent else palette.surface)
+            .border(0.8.dp, if (active) accent else palette.border, CircleShape),
+    ) {
+        Icon(
+            icon,
+            contentDescription = contentDescription,
+            tint = if (active) contrastOn(accent) else palette.textPrimary,
+            modifier = Modifier.size(19.dp),
+        )
+    }
 }
 
 @Composable
