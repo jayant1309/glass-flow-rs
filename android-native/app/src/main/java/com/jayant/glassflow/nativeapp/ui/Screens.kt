@@ -467,7 +467,7 @@ fun LibraryScreen(
         if (mode == 0) {
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PillButton("+ New Playlist", Icons.Rounded.Add, palette, accentStyle = true, accent = accent) {
+                    PillButton("New Playlist", Icons.Rounded.Add, palette, accentStyle = true, accent = accent) {
                         inputText = ""; showCreate = true; showImport = false
                     }
                     PillButton("Import Spotify", Icons.Rounded.Link, palette) {

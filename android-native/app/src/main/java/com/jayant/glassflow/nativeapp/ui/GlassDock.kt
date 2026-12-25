@@ -288,25 +288,37 @@ fun GlassDock(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    IconButton(onClick = onToggleLike, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = onToggleLike, modifier = Modifier.size(38.dp)) {
                         Icon(
                             if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "Like",
                             tint = if (isLiked) Color(0xFFFB7185) else palette.textPrimary,
+                            modifier = Modifier.size(21.dp),
                         )
                     }
-                    IconButton(
-                        onClick = onOpenAddPlaylist,
-                        modifier = Modifier.size(38.dp).clip(CircleShape).background(palette.border.copy(alpha = 0.3f)),
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(palette.textPrimary.copy(alpha = 0.09f))
+                            .border(0.8.dp, palette.border, CircleShape)
+                            .clickable(onClick = onOpenAddPlaylist),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Add to playlist", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Rounded.Add, contentDescription = "Add to playlist", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = onOpenMore,
-                        modifier = Modifier.size(38.dp).clip(CircleShape).background(palette.border.copy(alpha = 0.3f)),
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(palette.textPrimary.copy(alpha = 0.09f))
+                            .border(0.8.dp, palette.border, CircleShape)
+                            .clickable(onClick = onOpenMore),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "More", tint = palette.textPrimary, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Rounded.MoreHoriz, contentDescription = "More", tint = palette.textPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
 

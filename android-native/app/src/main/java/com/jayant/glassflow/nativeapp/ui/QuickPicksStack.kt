@@ -702,9 +702,11 @@ private suspend fun extractCardTint(context: Context, url: String): Color? =
             val result = loader.execute(req)
             val bmp = ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap ?: return@withContext null
             val pal = Palette.from(bmp).clearFilters().generate()
-            val swatch = pal.darkMutedSwatch
+            // Prefer vibrant/signature album hues so covers like SOUR stay violet, not shadow-brown.
+            val swatch = pal.vibrantSwatch
+                ?: pal.lightVibrantSwatch
                 ?: pal.mutedSwatch
-                ?: pal.vibrantSwatch
+                ?: pal.darkMutedSwatch
                 ?: pal.dominantSwatch
                 ?: return@withContext null
             val hsv = FloatArray(3)
@@ -712,8 +714,8 @@ private suspend fun extractCardTint(context: Context, url: String): Color? =
             if (hsv[1] < 0.12f) {
                 return@withContext Color(0xFF32333A)
             }
-            hsv[1] = hsv[1].coerceIn(0.38f, 0.70f)
-            hsv[2] = hsv[2].coerceIn(0.32f, 0.54f)
+            hsv[1] = hsv[1].coerceIn(0.40f, 0.72f)
+            hsv[2] = hsv[2].coerceIn(0.34f, 0.54f)
             Color(android.graphics.Color.HSVToColor(hsv))
         } catch (_: Throwable) {
             null

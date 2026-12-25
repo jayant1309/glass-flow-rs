@@ -56,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -194,12 +195,13 @@ fun LyricsPanelCard(
             lyrics.instrumental -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Instrumental", color = palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
-            lyrics.lines.isNotEmpty() -> LazyColumn(
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(vertical = 12.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
+            lyrics.lines.isNotEmpty() -> Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 44.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                 itemsIndexed(lyrics.lines) { idx, line ->
                     val isActive = idx == activeIdx
                     val dist = if (activeIdx >= 0) kotlin.math.abs(idx - activeIdx) else 1
@@ -243,6 +245,14 @@ fun LyricsPanelCard(
                             .padding(vertical = 2.dp),
                     )
                 }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, palette.surfaceStrong))),
+                )
             }
             else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                 item {
