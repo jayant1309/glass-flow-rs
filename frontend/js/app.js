@@ -932,23 +932,35 @@ function updateAmbientBackdrop(thumbUrl, fallbackUrl) {
 function updateDockQualityBadge(track) {
   if (!track) {
     dom.dockQualityBadge.hidden = true;
+    dom.dockQualityBadge.removeAttribute("data-tier");
     return;
   }
   const meta = track.streamMeta?.[state.quality];
   if (meta && meta.codec && meta.bitrateKbps) {
+    const src = meta.source || (track.id?.startsWith("js:") ? "jiosaavn" : "youtube");
     const srcLabel =
-      meta.source === "jiosaavn"
-        ? "JioSaavn"
-        : meta.source === "youtube"
-          ? "YouTube"
-          : "";
+      src === "jiosaavn" ? "JioSaavn" : src === "youtube" ? "YouTube" : "";
     dom.dockQualityBadge.textContent = srcLabel
       ? `${srcLabel} · ${meta.codec} ${meta.bitrateKbps}k`
       : `${meta.codec} ${meta.bitrateKbps}k`;
+    const tier =
+      src === "jiosaavn" && meta.bitrateKbps >= 256
+        ? "hq"
+        : src === "jiosaavn" && meta.bitrateKbps >= 128
+          ? "mid"
+          : "standard";
+    dom.dockQualityBadge.dataset.tier = tier;
     dom.dockQualityBadge.hidden = false;
   } else {
-    const label = state.quality === "low" ? "64k" : state.quality === "medium" ? "128k" : "HQ";
+    const label = track.id?.startsWith("js:")
+      ? "JioSaavn"
+      : state.quality === "low"
+        ? "64k"
+        : state.quality === "medium"
+          ? "128k"
+          : "HQ";
     dom.dockQualityBadge.textContent = label;
+    dom.dockQualityBadge.dataset.tier = track.id?.startsWith("js:") ? "hq" : "standard";
     dom.dockQualityBadge.hidden = false;
   }
 }
@@ -1075,9 +1087,10 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
     loadLyricsForTrack(track);
   }
 
-  // Resolve YouTube audio ID on-the-fly for Spotify tracks
-  if (!track.id) {
-    dom.btnPlay.classList.add("is-loading");
+  // Resolve JioSaavn (preferred) or YouTube audio ID on-the-fly, and upgrade legacy YT-ID queue items
+  const needsUpgrade = track.id && !track.id.startsWith("js:");
+  if (!track.id || needsUpgrade) {
+    if (!track.id) dom.btnPlay.classList.add("is-loading");
     if (resolveAbort) resolveAbort.abort();
     resolveAbort = new AbortController();
     try {
@@ -1085,27 +1098,33 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
         track.title,
         track.artist,
         track.duration || 0,
-        resolveAbort.signal
+        resolveAbort.signal,
+        needsUpgrade ? "jiosaavn" : ""
       );
       if (reqSeq !== playRequestSeq) return;
-      track.id = matched.videoId;
-      if (!track.duration && matched.duration) track.duration = matched.duration;
-      if (!track.thumbnail && matched.thumbnail) {
-        track.thumbnail = matched.thumbnail;
-        track.thumbnailFallback = matched.thumbnailFallback;
-        updateDockTrack(track);
-        updateAmbientBackdrop(track.thumbnail, track.thumbnailFallback);
-        carousel.syncTracksInPlace(state.queue, state.activeIndex);
+      if (matched?.videoId && (!needsUpgrade || matched.videoId.startsWith("js:"))) {
+        track.id = matched.videoId;
+        track.streamMeta = {};
+        if (!track.duration && matched.duration) track.duration = matched.duration;
+        if (matched.thumbnail && !track.thumbnail) {
+          track.thumbnail = matched.thumbnail;
+          track.thumbnailFallback = matched.thumbnailFallback || matched.thumbnail;
+          updateDockTrack(track);
+          updateAmbientBackdrop(track.thumbnail, track.thumbnailFallback);
+          carousel.syncTracksInPlace(state.queue, state.activeIndex);
+        }
+        saveState();
       }
-      saveState();
     } catch (err) {
       if (err.name === "AbortError" || reqSeq !== playRequestSeq) return;
-      dom.btnPlay.classList.remove("is-loading");
-      showToast(`Couldn't find audio for "${track.title}". Skipping...`);
-      setTimeout(() => {
-        if (reqSeq === playRequestSeq) playNext(true);
-      }, 900);
-      return;
+      if (!track.id) {
+        dom.btnPlay.classList.remove("is-loading");
+        showToast(`Couldn't find audio for "${track.title}". Skipping...`);
+        setTimeout(() => {
+          if (reqSeq === playRequestSeq) playNext(true);
+        }, 900);
+        return;
+      }
     }
   }
 

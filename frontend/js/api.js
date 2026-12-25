@@ -248,10 +248,17 @@ export async function hydrateStudioArtwork(items = []) {
   return result;
 }
 
-export async function resolveYouTubeMatch(title, artist = "", duration = 0, signal = undefined) {
+export async function resolveYouTubeMatch(
+  title,
+  artist = "",
+  duration = 0,
+  signal = undefined,
+  prefer = ""
+) {
   const params = new URLSearchParams({ title });
   if (artist) params.set("artist", artist);
   if (duration && duration > 0) params.set("duration", String(Math.round(duration)));
+  if (prefer) params.set("prefer", prefer);
 
   const res = await fetch(`/api/resolve?${params.toString()}`, { signal });
   if (!res.ok) {

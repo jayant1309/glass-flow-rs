@@ -2413,27 +2413,56 @@ body.is-playing .dock-vinyl-wrap .vinyl-disc {
   min-width: 0;
 }
 
-/* Quiet dot-separated audio metadata instead of a boxed badge breaking the subline */
+/* Color-coded source/codec/bitrate audio quality pill */
 .dock-quality-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: rgba(255, 255, 255, 0.44);
-  background: transparent;
-  border: none;
-  padding: 0;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.015em;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 3px 7px;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .dock-quality-badge::before {
-  content: "·";
-  margin-right: 5px;
-  opacity: 0.65;
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.dock-quality-badge[data-tier="hq"] {
+  color: #34d399;
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.28);
+}
+
+.dock-quality-badge[data-tier="mid"] {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.28);
 }
 
 :root[data-theme="paper"] body.view-home .dock-quality-badge {
-  color: rgba(9, 9, 11, 0.5);
+  color: rgba(9, 9, 11, 0.72);
+  background: rgba(9, 9, 11, 0.07);
+  border-color: rgba(9, 9, 11, 0.12);
+}
+
+:root[data-theme="paper"] body.view-home .dock-quality-badge[data-tier="hq"] {
+  color: #059669;
+  background: rgba(5, 150, 105, 0.12);
+  border-color: rgba(5, 150, 105, 0.25);
 }
 
 /* Keep Heart always visible; reveal + Playlist & ··· More smoothly on dock hover */
