@@ -47,103 +47,146 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.jayant.glassflow.nativeapp.ExploreAlbum
 import com.jayant.glassflow.nativeapp.Track
+import com.jayant.glassflow.nativeapp.theme.ArtworkColors
 import com.jayant.glassflow.nativeapp.theme.GlassPalette
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 
+/**
+ * Desktop-style living breathing aurora mesh (3 drifting artwork-harmonized radial blobs).
+ * Pure GPU radial gradients — buttery 120Hz with zero expensive RenderEffect blur pass.
+ */
 @Composable
 fun AmbientAuroraBackdrop(
     palette: GlassPalette,
-    accent: Color,
+    colors: ArtworkColors,
     isPlaying: Boolean,
+    intensity: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val inf = rememberInfiniteTransition(label = "aurora")
-    val drift by inf.animateFloat(
+    val driftA by inf.animateFloat(
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 14000, easing = LinearEasing),
+            animation = tween(durationMillis = 18000, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "drift",
+        label = "driftA",
+    )
+    val driftB by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 24000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "driftB",
+    )
+    val breath by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isPlaying) 4600 else 8000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "breath",
     )
 
     Box(modifier = modifier.fillMaxSize().background(palette.bg)) {
-        Canvas(modifier = Modifier.fillMaxSize().blur(if (palette.isLight) 70.dp else 90.dp)) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val glowAlpha = if (palette.isLight) 0.16f else if (isPlaying) 0.34f else 0.22f
+            val pulse = if (isPlaying) 0.94f + 0.14f * ((sin(breath) + 1f) * 0.5f) else 0.92f
+            val baseAlpha = (if (palette.isLight) 0.22f else if (isPlaying) 0.42f else 0.26f) * intensity
+
+            val c1 = Offset(w * (0.20f + 0.18f * sin(driftA)), h * (0.18f + 0.12f * cos(driftA * 0.8f)))
+            val r1 = w * 1.05f * pulse
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(accent.copy(alpha = glowAlpha), Color.Transparent),
-                    center = Offset(
-                        x = w * (0.28f + 0.14f * sin(drift)),
-                        y = h * (0.22f + 0.08f * sin(drift * 0.7f)),
-                    ),
-                    radius = w * 0.85f,
+                    colors = listOf(colors.primary.copy(alpha = baseAlpha), Color.Transparent),
+                    center = c1,
+                    radius = r1,
                 ),
-                radius = w * 0.85f,
-                center = Offset(
-                    x = w * (0.28f + 0.14f * sin(drift)),
-                    y = h * (0.22f + 0.08f * sin(drift * 0.7f)),
-                ),
+                radius = r1,
+                center = c1,
             )
+
+            val c2 = Offset(w * (0.82f - 0.16f * sin(driftB)), h * (0.68f - 0.14f * cos(driftB * 0.9f)))
+            val r2 = w * 0.98f * (2f - pulse * 0.86f)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(accent.copy(alpha = glowAlpha * 0.65f), Color.Transparent),
-                    center = Offset(
-                        x = w * (0.76f - 0.12f * sin(drift * 0.9f)),
-                        y = h * (0.72f + 0.08f * sin(drift * 1.1f)),
-                    ),
-                    radius = w * 0.75f,
+                    colors = listOf(colors.secondary.copy(alpha = baseAlpha * 0.84f), Color.Transparent),
+                    center = c2,
+                    radius = r2,
                 ),
-                radius = w * 0.75f,
-                center = Offset(
-                    x = w * (0.76f - 0.12f * sin(drift * 0.9f)),
-                    y = h * (0.72f + 0.08f * sin(drift * 1.1f)),
+                radius = r2,
+                center = c2,
+            )
+
+            val c3 = Offset(w * (0.48f + 0.22f * cos(driftA * 0.7f)), h * (0.44f + 0.16f * sin(driftB * 0.6f)))
+            val r3 = w * 0.88f * pulse
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors.tertiary.copy(alpha = baseAlpha * 0.66f), Color.Transparent),
+                    center = c3,
+                    radius = r3,
                 ),
+                radius = r3,
+                center = c3,
             )
         }
     }
 }
 
+/**
+ * Replaces the old chunky equalizer bars: a soft dual-tone breathing aurora halo
+ * behind the hero album cover while audio plays.
+ */
 @Composable
-fun VisualizerBarsBackdrop(
-    accent: Color,
+fun BreathingCoverHalo(
+    colors: ArtworkColors,
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    if (!isPlaying) return
-    val inf = rememberInfiniteTransition(label = "viz")
+    val inf = rememberInfiniteTransition(label = "halo")
     val phase by inf.animateFloat(
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing),
+            animation = tween(durationMillis = if (isPlaying) 3800 else 7200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
-        label = "vizPhase",
+        label = "haloPhase",
     )
 
-    Canvas(modifier = modifier.fillMaxWidth().height(92.dp)) {
-        val barCount = 32
-        val gap = size.width / (barCount * 2f)
-        val barW = (size.width - gap * (barCount - 1)) / barCount
-        for (i in 0 until barCount) {
-            val norm = i.toFloat() / barCount
-            val env = 0.25f + 0.75f * sin(norm * PI).toFloat()
-            val wave = 0.35f + 0.65f * abs(sin(phase * 1.5f + i * 0.48f))
-            val h = (size.height * env * wave).coerceAtLeast(6f)
-            val x = i * (barW + gap)
-            drawRoundRect(
-                color = accent.copy(alpha = 0.36f + 0.3f * wave),
-                topLeft = Offset(x, size.height - h),
-                size = Size(barW, h),
-                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-            )
-        }
+    Canvas(modifier = modifier.size(380.dp)) {
+        val pulse = if (isPlaying) 0.88f + 0.18f * ((sin(phase) + 1f) * 0.5f) else 0.78f
+        val alpha = if (isPlaying) 0.44f else 0.18f
+        val r1 = (size.minDimension * 0.52f) * pulse
+        val c1 = Offset(size.width * (0.48f + 0.05f * cos(phase)), size.height * (0.50f + 0.04f * sin(phase)))
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(colors.primary.copy(alpha = alpha), Color.Transparent),
+                center = c1,
+                radius = r1,
+            ),
+            radius = r1,
+            center = c1,
+        )
+        val r2 = (size.minDimension * 0.44f) * (1.06f - 0.10f * ((sin(phase) + 1f) * 0.5f))
+        val c2 = Offset(size.width * (0.54f - 0.06f * sin(phase)), size.height * (0.48f + 0.05f * cos(phase)))
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(colors.secondary.copy(alpha = alpha * 0.65f), Color.Transparent),
+                center = c2,
+                radius = r2,
+            ),
+            radius = r2,
+            center = c2,
+        )
     }
 }
 

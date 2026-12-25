@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -87,7 +88,7 @@ import com.jayant.glassflow.nativeapp.TasteArtistSeed
 import com.jayant.glassflow.nativeapp.TasteTrackSeed
 import com.jayant.glassflow.nativeapp.UpdateInfo
 import com.jayant.glassflow.nativeapp.theme.contrastOn
-import com.jayant.glassflow.nativeapp.theme.rememberArtworkAccent
+import com.jayant.glassflow.nativeapp.theme.rememberArtworkColors
 import com.jayant.glassflow.nativeapp.theme.themeById
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -107,7 +108,8 @@ fun GlassFlowApp(
     val playback by player.state.collectAsState()
 
     val palette = themeById(storeState.themeId)
-    val accent = rememberArtworkAccent(playback.activeTrack?.bestArtwork, palette.defaultAccent, palette.isLight)
+    val artworkColors = rememberArtworkColors(playback.activeTrack?.bestArtwork, palette.defaultAccent, palette.isLight)
+    val accent = artworkColors.primary
 
     LaunchedEffect(palette.isLight) {
         onLightBarsChanged(palette.isLight)
@@ -377,16 +379,31 @@ fun GlassFlowApp(
 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dockBottomPad by animateDpAsState(
-        targetValue = if (playerExpanded) navBottom + 10.dp else navBottom + 80.dp,
-        animationSpec = spring(dampingRatio = 0.80f, stiffness = 320f),
-        label = "dockBottom",
-    )
-    val navBarAlpha by animateFloatAsState(if (playerExpanded) 0f else 1f, label = "navAlpha")
+    val expandAnim = remember { Animatable(0f) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Live crossfading artwork aurora backdrop
-        AmbientAuroraBackdrop(palette = palette, accent = accent, isPlaying = playback.isPlaying)
+    LaunchedEffect(playerExpanded) {
+        val target = if (playerExpanded) 1f else 0f
+        expandAnim.animateTo(
+            targetValue = target,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 250f),
+        )
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val fullHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+        val p = (expandAnim.value - (dismissDragPx / fullHeightPx)).coerceIn(0f, 1f)
+        val homeScale = 1f - 0.065f * p
+        val homeAlpha = (1f - 0.72f * p).coerceIn(0f, 1f)
+        val chromeAlpha = (1f - p * 2.8f).coerceIn(0f, 1f)
+
+        // Live desktop-style breathing aurora backdrop
+        AmbientAuroraBackdrop(
+            palette = palette,
+            colors = artworkColors,
+            isPlaying = playback.isPlaying,
+            intensity = 0.85f + 0.35f * p,
+        )
 
         if (!serverReady) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -396,20 +413,23 @@ fun GlassFlowApp(
                     Text("Starting Rust audio engine…", color = palette.textSecondary, fontSize = 14.sp)
                 }
             }
-            return@Box
+            return@BoxWithConstraints
         }
 
-        // Main Tabbed Content Layer (Home / Explore / Library / Search)
-        val homeLayerAlpha by animateFloatAsState(
-            targetValue = if (playerExpanded) 0f else 1f,
-            animationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
-            label = "homeLayerAlpha",
-        )
+        // Main Tabbed Content Layer (scales softly back with rounded corners as sheet opens)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = statusTop)
-                .alpha(homeLayerAlpha),
+                .graphicsLayer {
+                    scaleX = homeScale
+                    scaleY = homeScale
+                    alpha = homeAlpha
+                    if (p > 0.01f) {
+                        shape = RoundedCornerShape((28f * p).dp)
+                        clip = true
+                    }
+                }
+                .padding(top = statusTop),
         ) {
             // Single-row Apple Music headers now live cleanly inside each tab screen.
             AnimatedContent(
@@ -540,159 +560,126 @@ fun GlassFlowApp(
             }
         }
 
-        // Fullscreen Now Playing Stage (Cover Flow Carousel + Idle Tuck + Lyrics)
-        AnimatedVisibility(
-            visible = playerExpanded,
-            enter = fadeIn() + slideInVertically(spring(dampingRatio = 0.82f, stiffness = 280f)) { it / 6 },
-            exit = fadeOut() + slideOutVertically(spring(dampingRatio = 0.88f, stiffness = 320f)) { it / 6 },
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(20f)
-                .graphicsLayer { translationY = dismissDragPx },
-        ) {
-            Column(
+        // Fullscreen Open Apple Music Liquid Now Playing Sheet (slides continuously from 0f..1f)
+        if (p > 0.005f || playerExpanded) {
+            NowPlayingStage(
+                playback = playback,
+                palette = palette,
+                artworkColors = artworkColors,
+                isLiked = store.isLiked(playback.activeTrack),
+                lyricsOpen = lyricsOpen,
+                queueOpen = queueOpen,
+                cdMode = cdMode,
+                statusTop = statusTop,
+                navBottom = navBottom,
+                onCollapse = {
+                    dismissDragPx = 0f
+                    playerExpanded = false
+                    lyricsOpen = false
+                },
+                onToggleCdMode = { cdMode = !cdMode },
+                onSelectIndex = { player.playIndex(it) },
+                onTogglePlay = { player.togglePlayPause() },
+                onPrev = { player.skipPrevious() },
+                onNext = { player.skipNext() },
+                onSeek = { player.seekTo(it) },
+                onToggleLike = {
+                    playback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
+                },
+                onOpenAddPlaylist = { addPlaylistOpen = true },
+                onOpenMore = { moreOpen = true },
+                onToggleLyrics = { lyricsOpen = !lyricsOpen; if (lyricsOpen) queueOpen = false },
+                onOpenDevices = {
+                    devicesOpen = true
+                    refreshConnectPeers(runScan = true)
+                },
+                onToggleQueue = { queueOpen = !queueOpen },
+                onOpenArtist = {
+                    playback.activeTrack?.artist?.let { openArtist(it) }
+                },
+                onPullDragDelta = { dy ->
+                    dismissDragPx = (dismissDragPx + dy).coerceIn(0f, fullHeightPx)
+                },
+                onPullRelease = { shouldDismiss ->
+                    val releaseP = (expandAnim.value - (dismissDragPx / fullHeightPx)).coerceIn(0f, 1f)
+                    val dismiss = shouldDismiss || releaseP < 0.72f
+                    scope.launch {
+                        expandAnim.snapTo(releaseP)
+                        dismissDragPx = 0f
+                        if (dismiss) {
+                            playerExpanded = false
+                            lyricsOpen = false
+                        }
+                        expandAnim.animateTo(
+                            targetValue = if (dismiss) 0f else 1f,
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f),
+                        )
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = statusTop + 8.dp, bottom = navBottom + 256.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // Drag handle
-                Box(
-                    modifier = Modifier
-                        .width(42.dp)
-                        .height(4.5.dp)
-                        .clip(CircleShape)
-                        .background(palette.textPrimary.copy(alpha = 0.34f)),
-                )
-                Spacer(Modifier.height(10.dp))
-
-                // Top Stage Pills (< Browse, CD, Visualizer)
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(palette.surfaceStrong)
-                            .border(0.8.dp, palette.border, CircleShape)
-                            .clickable { playerExpanded = false; lyricsOpen = false }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Browse", color = palette.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    IconButton(
-                        onClick = { cdMode = !cdMode },
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(if (cdMode) accent else palette.surfaceStrong)
-                            .border(0.8.dp, palette.border, CircleShape),
-                    ) {
-                        Icon(Icons.Rounded.Album, "CD Mode", tint = if (cdMode) contrastOn(accent) else palette.textPrimary, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    IconButton(
-                        onClick = { visualizerOn = !visualizerOn },
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(if (visualizerOn) accent else palette.surfaceStrong)
-                            .border(0.8.dp, palette.border, CircleShape),
-                    ) {
-                        Icon(Icons.Rounded.GraphicEq, "Visualizer", tint = if (visualizerOn) contrastOn(accent) else palette.textPrimary, modifier = Modifier.size(20.dp))
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    AnimatedContent(
-                        targetState = lyricsOpen,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "stageOrLyrics",
-                    ) { showLyrics ->
-                        if (showLyrics) {
-                            LyricsPanelCard(
-                                playback = playback,
-                                palette = palette,
-                                accent = accent,
-                                onSeek = { player.seekTo(it) },
-                                onClose = { lyricsOpen = false },
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                            )
-                        } else {
-                            CoverFlowCarousel(
-                                tracks = playback.queue,
-                                activeIndex = playback.activeIndex,
-                                isPlaying = playback.isPlaying,
-                                cdMode = cdMode,
-                                visualizerOn = visualizerOn,
-                                accent = accent,
-                                forceTuck = queueOpen,
-                                onSelectIndex = { player.playIndex(it) },
-                                onTogglePlay = { player.togglePlayPause() },
-                                onDismissDrag = { dy -> dismissDragPx = dy },
-                                onDismissRelease = { shouldDismiss ->
-                                    dismissDragPx = 0f
-                                    if (shouldDismiss) playerExpanded = false
-                                },
-                                onUserInteract = {},
-                            )
+                    .zIndex(20f)
+                    .graphicsLayer {
+                        translationY = (1f - p) * fullHeightPx
+                        if (p < 0.995f) {
+                            shape = RoundedCornerShape((28f * (1f - p)).dp)
+                            clip = true
                         }
-                    }
-                }
-            }
+                    },
+            )
         }
 
-        // SINGLE Consistent Morphing Glass Dock shared between Home & Fullscreen!
-        GlassDock(
-            playback = playback,
-            palette = palette,
-            accent = accent,
-            isExpanded = playerExpanded,
-            isLiked = store.isLiked(playback.activeTrack),
-            lyricsOpen = lyricsOpen,
-            queueOpen = queueOpen,
-            onExpand = { playerExpanded = true },
-            onCollapse = { playerExpanded = false; lyricsOpen = false },
-            onTogglePlay = { player.togglePlayPause() },
-            onPrev = { player.skipPrevious() },
-            onNext = { player.skipNext() },
-            onSeek = { player.seekTo(it) },
-            onToggleLike = {
-                playback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
-            },
-            onOpenAddPlaylist = { addPlaylistOpen = true },
-            onToggleLyrics = { lyricsOpen = !lyricsOpen; if (lyricsOpen) queueOpen = false },
-            onToggleQueue = { queueOpen = !queueOpen },
-            onOpenDevices = {
-                devicesOpen = true
-                refreshConnectPeers(runScan = true)
-            },
-            onOpenArtist = {
-                playback.activeTrack?.artist?.let { openArtist(it) }
-            },
-            onOpenMore = { moreOpen = true },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 12.dp, end = 12.dp, bottom = dockBottomPad)
-                .zIndex(30f),
-        )
+        // Compact Floating Mini-Dock (fades & glides away cleanly as Now Playing rises)
+        if (chromeAlpha > 0.01f) {
+            GlassDock(
+                playback = playback,
+                palette = palette,
+                accent = accent,
+                isExpanded = false,
+                isLiked = store.isLiked(playback.activeTrack),
+                lyricsOpen = false,
+                queueOpen = false,
+                onExpand = { playerExpanded = true },
+                onCollapse = { playerExpanded = false; lyricsOpen = false },
+                onTogglePlay = { player.togglePlayPause() },
+                onPrev = { player.skipPrevious() },
+                onNext = { player.skipNext() },
+                onSeek = { player.seekTo(it) },
+                onToggleLike = {
+                    playback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
+                },
+                onOpenAddPlaylist = { addPlaylistOpen = true },
+                onToggleLyrics = { lyricsOpen = true; playerExpanded = true },
+                onToggleQueue = { queueOpen = true },
+                onOpenDevices = {
+                    devicesOpen = true
+                    refreshConnectPeers(runScan = true)
+                },
+                onOpenArtist = {
+                    playback.activeTrack?.artist?.let { openArtist(it) }
+                },
+                onOpenMore = { moreOpen = true },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 12.dp, end = 12.dp, bottom = navBottom + 80.dp)
+                    .graphicsLayer {
+                        alpha = chromeAlpha
+                        translationY = p * with(density) { 48.dp.toPx() }
+                    }
+                    .zIndex(30f),
+            )
 
-        // Floating 4-Tab Pill Bottom Navigation with Sliding Spring Indicator
-        if (!playerExpanded || navBarAlpha > 0.02f) {
+            // Floating 4-Tab Pill Bottom Navigation with Sliding Spring Indicator
             BoxWithConstraints(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(start = 12.dp, end = 12.dp, bottom = navBottom + 10.dp)
                     .fillMaxWidth()
                     .height(62.dp)
-                    .alpha(navBarAlpha)
+                    .graphicsLayer {
+                        alpha = chromeAlpha
+                        translationY = p * with(density) { 56.dp.toPx() }
+                    }
                     .zIndex(25f)
                     .shadow(18.dp, CircleShape)
                     .clip(CircleShape)

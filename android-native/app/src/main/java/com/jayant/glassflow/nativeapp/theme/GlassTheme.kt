@@ -133,35 +133,83 @@ val GlassThemes: List<GlassPalette> = listOf(
 fun themeById(id: String): GlassPalette =
     GlassThemes.firstOrNull { it.id == id } ?: GlassThemes.first()
 
+@Immutable
+data class ArtworkColors(
+    val primary: Color,
+    val secondary: Color,
+    val tertiary: Color,
+)
+
 @Composable
-fun rememberArtworkAccent(artworkUrl: String?, fallback: Color, isLightTheme: Boolean = false): Color {
+fun rememberArtworkColors(
+    artworkUrl: String?,
+    fallback: Color,
+    isLightTheme: Boolean = false,
+): ArtworkColors {
     val context = LocalContext.current
-    var rawAccent by remember { mutableStateOf(fallback) }
+    val defaultColors = remember(fallback, isLightTheme) {
+        ArtworkColors(
+            primary = fallback,
+            secondary = if (isLightTheme) Color(0xFFF472B6) else Color(0xFF9D4EDD),
+            tertiary = if (isLightTheme) Color(0xFF38BDF8) else Color(0xFF14B8A6),
+        )
+    }
+    var raw by remember(fallback, isLightTheme) { mutableStateOf(defaultColors) }
 
     LaunchedEffect(artworkUrl, fallback, isLightTheme) {
         if (artworkUrl.isNullOrBlank()) {
-            rawAccent = fallback
+            raw = defaultColors
             return@LaunchedEffect
         }
-        val extracted = extractAccentColor(context, artworkUrl, isLightTheme)
-        rawAccent = extracted ?: fallback
+        raw = extractArtworkColors(context, artworkUrl, isLightTheme) ?: defaultColors
     }
 
-    val animated by animateColorAsState(
-        targetValue = rawAccent,
-        animationSpec = tween(durationMillis = 680),
-        label = "artworkAccent",
-    )
-    return animated
+    val p by animateColorAsState(raw.primary, tween(850), label = "artPrimary")
+    val s by animateColorAsState(raw.secondary, tween(950), label = "artSecondary")
+    val t by animateColorAsState(raw.tertiary, tween(1050), label = "artTertiary")
+    return ArtworkColors(primary = p, secondary = s, tertiary = t)
 }
+
+@Composable
+fun rememberArtworkAccent(artworkUrl: String?, fallback: Color, isLightTheme: Boolean = false): Color =
+    rememberArtworkColors(artworkUrl, fallback, isLightTheme).primary
 
 fun contrastOn(accent: Color): Color =
     if (accent.luminance() > 0.45f) Color(0xFF09090D) else Color.White
 
-private suspend fun extractAccentColor(context: Context, url: String, isLightTheme: Boolean): Color? =
+private fun normalizeAccentHsv(rgb: Int, isLightTheme: Boolean, minV: Float = 0.80f): Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(rgb, hsv)
+    if (isLightTheme) {
+        hsv[2] = hsv[2].coerceAtMost(0.46f)
+        if (hsv[1] > 0.15f) hsv[1] = hsv[1].coerceAtLeast(0.55f)
+    } else {
+        if (hsv[1] < 0.14f) return Color.White
+        hsv[2] = hsv[2].coerceAtLeast(minV)
+        hsv[1] = hsv[1].coerceIn(0.42f, 0.88f)
+    }
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+private fun shiftHue(color: Color, degrees: Float): Color {
+    val hsv = FloatArray(3)
+    val argb = android.graphics.Color.argb(
+        255,
+        (color.red * 255f).toInt().coerceIn(0, 255),
+        (color.green * 255f).toInt().coerceIn(0, 255),
+        (color.blue * 255f).toInt().coerceIn(0, 255),
+    )
+    android.graphics.Color.colorToHSV(argb, hsv)
+    hsv[0] = (hsv[0] + degrees + 360f) % 360f
+    hsv[1] = hsv[1].coerceIn(0.42f, 0.82f)
+    hsv[2] = hsv[2].coerceIn(0.55f, 0.88f)
+    return Color(android.graphics.Color.HSVToColor(hsv))
+}
+
+private suspend fun extractArtworkColors(context: Context, url: String, isLightTheme: Boolean): ArtworkColors? =
     withContext(Dispatchers.IO) {
         try {
-            val loader = ImageLoader(context)
+            val loader = coil.Coil.imageLoader(context)
             val req = ImageRequest.Builder(context)
                 .data(url)
                 .allowHardware(false)
@@ -170,24 +218,31 @@ private suspend fun extractAccentColor(context: Context, url: String, isLightThe
             val result = loader.execute(req)
             val bmp = ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap ?: return@withContext null
             val palette = Palette.from(bmp).clearFilters().generate()
-            val swatch = palette.vibrantSwatch
+            val primarySwatch = palette.vibrantSwatch
                 ?: palette.lightVibrantSwatch
                 ?: palette.mutedSwatch
                 ?: palette.dominantSwatch
                 ?: return@withContext null
-            // Clamp HSV brightness so buttons/tabs/equalizer always stay vibrant & high-contrast
-            val hsv = FloatArray(3)
-            android.graphics.Color.colorToHSV(swatch.rgb, hsv)
-            if (isLightTheme) {
-                hsv[2] = hsv[2].coerceAtMost(0.46f)
-                if (hsv[1] > 0.15f) hsv[1] = hsv[1].coerceAtLeast(0.55f)
+            val primary = normalizeAccentHsv(primarySwatch.rgb, isLightTheme)
+
+            val secondarySwatch = palette.mutedSwatch?.takeIf { it.rgb != primarySwatch.rgb }
+                ?: palette.lightVibrantSwatch?.takeIf { it.rgb != primarySwatch.rgb }
+                ?: palette.darkVibrantSwatch?.takeIf { it.rgb != primarySwatch.rgb }
+            val secondary = if (secondarySwatch != null) {
+                normalizeAccentHsv(secondarySwatch.rgb, isLightTheme, minV = 0.62f)
             } else {
-                // Monochrome covers (e.g. Arctic Monkeys AM) become crisp bright white instead of dull grey
-                if (hsv[1] < 0.14f) return@withContext Color.White
-                hsv[2] = hsv[2].coerceAtLeast(0.82f)
-                hsv[1] = hsv[1].coerceIn(0.42f, 0.88f)
+                shiftHue(primary, 52f)
             }
-            Color(android.graphics.Color.HSVToColor(hsv))
+
+            val tertiarySwatch = palette.darkMutedSwatch?.takeIf { it.rgb != primarySwatch.rgb && it.rgb != secondarySwatch?.rgb }
+                ?: palette.darkVibrantSwatch?.takeIf { it.rgb != primarySwatch.rgb && it.rgb != secondarySwatch?.rgb }
+            val tertiary = if (tertiarySwatch != null) {
+                normalizeAccentHsv(tertiarySwatch.rgb, isLightTheme, minV = 0.56f)
+            } else {
+                shiftHue(primary, -48f)
+            }
+
+            ArtworkColors(primary = primary, secondary = secondary, tertiary = tertiary)
         } catch (_: Throwable) {
             null
         }

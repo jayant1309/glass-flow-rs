@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.jayant.glassflow.nativeapp.Track
+import com.jayant.glassflow.nativeapp.theme.ArtworkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -61,7 +62,7 @@ fun CoverFlowCarousel(
     activeIndex: Int,
     isPlaying: Boolean,
     cdMode: Boolean,
-    visualizerOn: Boolean,
+    artworkColors: ArtworkColors,
     accent: Color,
     forceTuck: Boolean,
     onSelectIndex: (Int) -> Unit,
@@ -226,15 +227,14 @@ fun CoverFlowCarousel(
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (visualizerOn && isPlaying) {
-            VisualizerBarsBackdrop(
-                accent = accent,
-                isPlaying = true,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .zIndex(0f),
-            )
-        }
+        // Desktop-style breathing aurora halo pulsing softly behind the hero cover
+        BreathingCoverHalo(
+            colors = artworkColors,
+            isPlaying = isPlaying,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .zIndex(0f),
+        )
 
         for (i in startIdx..endIdx) {
             val offset = i - currentPos
