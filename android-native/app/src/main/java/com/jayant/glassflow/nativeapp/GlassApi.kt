@@ -30,8 +30,8 @@ object GlassApi {
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    fun streamUrl(videoId: String, quality: String): String =
-        "${RustCore.baseUrl}/api/stream?id=${enc(videoId)}&quality=${enc(quality)}"
+    fun streamUrl(videoId: String, quality: String, refresh: Boolean = false): String =
+        "${RustCore.baseUrl}/api/stream?id=${enc(videoId)}&quality=${enc(quality)}${if (refresh) "&refresh=1" else ""}"
 
     private fun Request.Builder.withSpotify(): Request.Builder {
         val tok = spotifyToken

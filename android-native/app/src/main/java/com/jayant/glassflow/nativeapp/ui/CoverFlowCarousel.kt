@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,6 +152,8 @@ fun CoverFlowCarousel(
     val startIdx = (centerIdx - 2).coerceAtLeast(0)
     val endIdx = (centerIdx + 2).coerceAtMost(tracks.lastIndex)
     val haptics = rememberGlassHaptics()
+    val latestActiveIndex by rememberUpdatedState(activeIndex)
+    val latestOnSelectIndex by rememberUpdatedState(onSelectIndex)
 
     Box(
         modifier = modifier
@@ -192,16 +195,16 @@ fun CoverFlowCarousel(
                                 animationSpec = spring(dampingRatio = 0.80f, stiffness = 280f),
                             )
                         }
-                        if (snapped != activeIndex) {
+                        if (snapped != latestActiveIndex) {
                             haptics.tick()
-                            onSelectIndex(snapped)
+                            latestOnSelectIndex(snapped)
                         }
                     },
                     onDragCancel = {
                         isDraggingH = false
                         scope.launch {
                             position.animateTo(
-                                activeIndex.coerceIn(0, tracks.lastIndex).toFloat(),
+                                latestActiveIndex.coerceIn(0, tracks.lastIndex).toFloat(),
                                 animationSpec = spring(dampingRatio = 0.80f, stiffness = 280f),
                             )
                         }

@@ -528,9 +528,17 @@ fun GlassFlowApp(
     LaunchedEffect(serverReady) {
         if (!serverReady) return@LaunchedEffect
         var sinceSeq = 0L
+        var initialized = false
         while (true) {
             try {
                 val res = GlassApi.connectCommands(sinceSeq)
+                if (!initialized) {
+                    // Baseline to latestSeq so Activity recreation never replays old pause/skip commands.
+                    sinceSeq = res.latestSeq
+                    initialized = true
+                    delay(1200L)
+                    continue
+                }
                 if (res.latestSeq > sinceSeq) sinceSeq = res.latestSeq
                 for (entry in res.commands) {
                     val cmd = entry.command

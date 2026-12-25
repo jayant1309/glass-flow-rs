@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -52,6 +53,9 @@ class PlaybackController(
     private var radioJob: Job? = null
     private var lyricsJob: Job? = null
     private var sleepJob: Job? = null
+    private var retryJob: Job? = null
+    private var streamRetryCount: Int = 0
+    private var lastRetryTrackKey: String = ""
 
     private val _state = MutableStateFlow(
         PlaybackUiState(
@@ -89,12 +93,64 @@ class PlaybackController(
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.value = _state.value.copy(isPlaying = isPlaying)
+            if (isPlaying) {
+                streamRetryCount = 0
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val idx = _state.value.activeIndex
+            val tr = _state.value.queue.getOrNull(idx) ?: run {
+                _state.value = _state.value.copy(isLoading = false, error = error.message ?: "Playback error")
+                return
+            }
+            val pos = (controller?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
+            if (lastRetryTrackKey != tr.stableKey) {
+                lastRetryTrackKey = tr.stableKey
+                streamRetryCount = 0
+            }
+            if (streamRetryCount < 2) {
+                streamRetryCount++
+                val delayMs = if (streamRetryCount == 1) 450L else 1400L
+                retryJob?.cancel()
+                retryJob = scope.launch {
+                    delay(delayMs)
+                    if (_state.value.activeIndex == idx && _state.value.activeTrack?.stableKey == tr.stableKey) {
+                        playIndex(idx, startPositionMs = pos, autoPlay = true, forceRefresh = true)
+                    }
+                }
+            } else {
+                _state.value = _state.value.copy(
+                    isLoading = false,
+                    error = "Stream interrupted — tap play to retry",
+                )
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val loading = playbackState == Player.STATE_BUFFERING
             _state.value = _state.value.copy(isLoading = loading)
             if (playbackState == Player.STATE_ENDED) {
+                val dur = (controller?.duration?.takeIf { it > 0L } ?: _state.value.durationMs).coerceAtLeast(0L)
+                val pos = (controller?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
+                val active = _state.value.activeTrack
+                val endedEarly = dur > 15_000L && pos > 1_000L && pos < (dur - 8_000L)
+                if (endedEarly && active != null && streamRetryCount < 2) {
+                    if (lastRetryTrackKey != active.stableKey) {
+                        lastRetryTrackKey = active.stableKey
+                        streamRetryCount = 0
+                    }
+                    streamRetryCount++
+                    val idx = _state.value.activeIndex
+                    retryJob?.cancel()
+                    retryJob = scope.launch {
+                        delay(400L)
+                        if (_state.value.activeIndex == idx && _state.value.activeTrack?.stableKey == active.stableKey) {
+                            playIndex(idx, startPositionMs = pos, autoPlay = true, forceRefresh = true)
+                        }
+                    }
+                    return
+                }
                 if (_state.value.sleepEndOfTrack) {
                     cancelSleepTimer()
                     pause()
@@ -139,10 +195,20 @@ class PlaybackController(
         }
     }
 
-    fun playIndex(index: Int, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
+    fun playIndex(
+        index: Int,
+        startPositionMs: Long = 0L,
+        autoPlay: Boolean = true,
+        forceRefresh: Boolean = false,
+    ) {
         val list = _state.value.queue
         if (index !in list.indices) return
         val track = list[index]
+        if (!forceRefresh) {
+            retryJob?.cancel()
+            lastRetryTrackKey = track.stableKey
+            streamRetryCount = 0
+        }
         _state.value = _state.value.copy(
             activeIndex = index,
             isLoading = true,
@@ -180,7 +246,7 @@ class PlaybackController(
                 val streamUri = if (offlineFile != null) {
                     Uri.fromFile(offlineFile)
                 } else {
-                    Uri.parse(GlassApi.streamUrl(resolvedId, qVal))
+                    Uri.parse(GlassApi.streamUrl(resolvedId, qVal, refresh = forceRefresh))
                 }
                 if (offlineFile != null) {
                     _state.value = _state.value.copy(codecLabel = "OFFLINE")
@@ -504,6 +570,7 @@ class PlaybackController(
         radioJob?.cancel()
         lyricsJob?.cancel()
         sleepJob?.cancel()
+        retryJob?.cancel()
         controller?.removeListener(playerListener)
         controller?.release()
         controller = null
