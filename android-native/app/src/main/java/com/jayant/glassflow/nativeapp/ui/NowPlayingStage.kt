@@ -466,18 +466,35 @@ fun NowPlayingStage(
                                 )
                                 val badge = playback.codecLabel.takeIf { it.isNotBlank() }
                                 if (badge != null) {
-                                    Text(
-                                        text = badge,
-                                        color = palette.textPrimary.copy(alpha = 0.72f),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false,
+                                    val badgeColor = when {
+                                        playback.streamSource == "offline" -> Color(0xFF38BDF8)
+                                        playback.streamSource == "jiosaavn" && playback.streamBitrateKbps >= 256 -> Color(0xFF34D399)
+                                        playback.streamSource == "jiosaavn" && playback.streamBitrateKbps >= 128 -> Color(0xFFFBBF24)
+                                        else -> palette.textPrimary.copy(alpha = 0.72f)
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(palette.textPrimary.copy(alpha = 0.10f))
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                                    )
+                                            .background(badgeColor.copy(alpha = 0.14f))
+                                            .padding(horizontal = 8.dp, vertical = 2.5.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(5.dp)
+                                                .clip(CircleShape)
+                                                .background(badgeColor),
+                                        )
+                                        Text(
+                                            text = badge,
+                                            color = badgeColor,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
                                 }
                             }
                         }

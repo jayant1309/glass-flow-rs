@@ -169,6 +169,8 @@ pub struct PrepareResponse {
     pub codec: String,
     pub bitrate_kbps: u32,
     pub cached_head_bytes: usize,
+    #[serde(default)]
+    pub source: String,
 }
 
 #[derive(Debug, Clone)]

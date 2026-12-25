@@ -695,6 +695,8 @@ struct ResolveParams {
     #[serde(default)]
     artist: String,
     duration: Option<u64>,
+    #[serde(default)]
+    prefer: Option<String>,
 }
 
 async fn api_resolve(
@@ -708,12 +710,20 @@ async fn api_resolve(
         )
             .into_response();
     }
-    if let Ok(res) = state
+    let saavn_only = params
+        .prefer
+        .as_deref()
+        .is_some_and(|p| p.eq_ignore_ascii_case("jiosaavn"));
+    match state
         .jiosaavn
         .resolve_match(&state.http, &params.title, &params.artist, params.duration)
         .await
     {
-        return Json(res).into_response();
+        Ok(res) => return Json(res).into_response(),
+        Err(msg) if saavn_only => {
+            return (StatusCode::NOT_FOUND, Json(json!({ "detail": msg }))).into_response();
+        }
+        Err(_) => {}
     }
     match state
         .youtube

@@ -178,6 +178,7 @@ data class PrepareResponse(
     val codec: String = "AAC",
     val bitrateKbps: Int = 128,
     val cachedHeadBytes: Int = 0,
+    val source: String = "",
 )
 
 @Serializable

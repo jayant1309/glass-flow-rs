@@ -936,7 +936,15 @@ function updateDockQualityBadge(track) {
   }
   const meta = track.streamMeta?.[state.quality];
   if (meta && meta.codec && meta.bitrateKbps) {
-    dom.dockQualityBadge.textContent = `${meta.codec} ${meta.bitrateKbps}k`;
+    const srcLabel =
+      meta.source === "jiosaavn"
+        ? "JioSaavn"
+        : meta.source === "youtube"
+          ? "YouTube"
+          : "";
+    dom.dockQualityBadge.textContent = srcLabel
+      ? `${srcLabel} · ${meta.codec} ${meta.bitrateKbps}k`
+      : `${meta.codec} ${meta.bitrateKbps}k`;
     dom.dockQualityBadge.hidden = false;
   } else {
     const label = state.quality === "low" ? "64k" : state.quality === "medium" ? "128k" : "HQ";
@@ -1118,6 +1126,7 @@ async function playTrackAt(index, autoplay = true, resumeTime = 0, opts = {}) {
         track.streamMeta[state.quality] = {
           codec: res.codec,
           bitrateKbps: res.bitrateKbps,
+          source: res.source || (track.id?.startsWith("js:") ? "jiosaavn" : "youtube"),
         };
         preparedKeys.add(`${track.id}|${state.quality}`);
         if (getActiveTrack() === track) {
@@ -1175,6 +1184,7 @@ function scheduleNeighborPrefetch() {
         tr.streamMeta[q] = {
           codec: res.codec,
           bitrateKbps: res.bitrateKbps,
+          source: res.source || (tr.id?.startsWith("js:") ? "jiosaavn" : "youtube"),
         };
         preparedKeys.add(`${tr.id}|${q}`);
         preparedKeys.add(cacheKey);

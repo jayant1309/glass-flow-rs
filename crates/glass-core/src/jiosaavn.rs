@@ -651,6 +651,7 @@ impl JioSaavnService {
                     codec: existing.codec,
                     bitrate_kbps: existing.bitrate_kbps,
                     cached_head_bytes: existing.bytes.len(),
+                    source: "jiosaavn".to_string(),
                 });
             }
         }
@@ -715,6 +716,7 @@ impl JioSaavnService {
             codec: info.codec,
             bitrate_kbps: info.bitrate_kbps,
             cached_head_bytes: cached_len,
+            source: "jiosaavn".to_string(),
         })
     }
 }

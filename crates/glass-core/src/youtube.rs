@@ -1394,6 +1394,7 @@ impl YouTubeService {
                     codec: existing.codec,
                     bitrate_kbps: existing.bitrate_kbps,
                     cached_head_bytes: existing.bytes.len(),
+                    source: "youtube".to_string(),
                 });
             }
         }
@@ -1478,6 +1479,7 @@ impl YouTubeService {
             codec: info.codec,
             bitrate_kbps: info.bitrate_kbps,
             cached_head_bytes: cached_len,
+            source: "youtube".to_string(),
         })
     }
 }

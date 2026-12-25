@@ -187,19 +187,40 @@ fun GlassDock(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Text(
-                            text = if (track != null) {
-                                listOfNotNull(track.artist, playback.codecLabel.takeIf { it.isNotBlank() }).joinToString(" · ")
-                            } else "Pick a song to start",
+                            text = track?.artist ?: "Pick a song to start",
                             color = palette.textSecondary,
                             fontSize = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
+                        val badge = playback.codecLabel.takeIf { track != null && it.isNotBlank() }
+                        if (badge != null) {
+                            val badgeColor = when {
+                                playback.streamSource == "offline" -> Color(0xFF38BDF8)
+                                playback.streamSource == "jiosaavn" && playback.streamBitrateKbps >= 256 -> Color(0xFF34D399)
+                                playback.streamSource == "jiosaavn" && playback.streamBitrateKbps >= 128 -> Color(0xFFFBBF24)
+                                else -> palette.textSecondary
+                            }
+                            Text(
+                                text = badge,
+                                color = badgeColor,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(badgeColor.copy(alpha = 0.13f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
                         if (playback.isPlaying) {
-                            Spacer(Modifier.width(6.dp))
                             EqualizerBars(color = accent, isPlaying = true)
                         }
                     }
@@ -283,14 +304,42 @@ fun GlassDock(
                             }
                         }
                         Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = listOfNotNull(track?.artist, playback.codecLabel.takeIf { it.isNotBlank() }).joinToString(" · "),
-                            color = palette.textSecondary,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable(enabled = !track?.artist.isNullOrBlank(), onClick = onOpenArtist),
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = track?.artist.orEmpty(),
+                                color = palette.textSecondary,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clickable(enabled = !track?.artist.isNullOrBlank(), onClick = onOpenArtist),
+                            )
+                            val badge = playback.codecLabel.takeIf { it.isNotBlank() }
+                            if (badge != null) {
+                                val badgeColor = when {
+                                    playback.streamSource == "offline" -> Color(0xFF38BDF8)
+                                    playback.streamSource == "jiosaavn" && playback.streamBitrateKbps >= 256 -> Color(0xFF34D399)
+                                    playback.streamSource == "jiosaavn" && playback.streamBitrateKbps >= 128 -> Color(0xFFFBBF24)
+                                    else -> palette.textSecondary
+                                }
+                                Text(
+                                    text = badge,
+                                    color = badgeColor,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(badgeColor.copy(alpha = 0.14f))
+                                        .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                )
+                            }
+                        }
                     }
                     IconButton(onClick = onToggleLike, modifier = Modifier.size(38.dp)) {
                         Icon(

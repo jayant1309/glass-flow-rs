@@ -117,11 +117,12 @@ object GlassApi {
         return getJson(q)
     }
 
-    suspend fun resolveTrack(track: Track): ResolveResponse {
+    suspend fun resolveTrack(track: Track, prefer: String? = null): ResolveResponse {
         val q = buildString {
             append("/api/resolve?title=").append(enc(track.title))
             if (track.artist.isNotBlank()) append("&artist=").append(enc(track.artist))
             if (track.duration > 0) append("&duration=").append(track.duration)
+            if (!prefer.isNullOrBlank()) append("&prefer=").append(enc(prefer))
         }
         return getJson(q)
     }

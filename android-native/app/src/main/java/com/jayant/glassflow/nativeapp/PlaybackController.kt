@@ -30,6 +30,9 @@ data class PlaybackUiState(
     val durationMs: Long = 0L,
     val quality: AudioQuality = AudioQuality.HIGH,
     val codecLabel: String = "",
+    val streamSource: String = "",
+    val streamCodec: String = "",
+    val streamBitrateKbps: Int = 0,
     val shuffle: Boolean = false,
     val repeat: RepeatMode = RepeatMode.OFF,
     val lyrics: LyricsResponse? = null,
@@ -219,40 +222,81 @@ class PlaybackController(
             error = null,
             lyrics = null,
             codecLabel = "",
+            streamSource = "",
+            streamCodec = "",
+            streamBitrateKbps = 0,
         )
         fetchLyricsFor(track)
         loadJob?.cancel()
         loadJob = scope.launch {
             try {
-                val resolvedId = if (!track.id.isNullOrBlank()) {
-                    track.id
-                } else {
-                    val res = GlassApi.resolveTrack(track)
-                    val updated = track.copy(
-                        id = res.videoId,
-                        duration = if (track.duration > 0) track.duration else res.duration,
-                        thumbnail = track.thumbnail.ifBlank { res.thumbnail },
-                        thumbnailFallback = track.thumbnailFallback.ifBlank { res.thumbnailFallback },
-                    )
-                    val q = _state.value.queue.toMutableList()
-                    if (index in q.indices && q[index].stableKey == track.stableKey) {
-                        q[index] = updated
-                        _state.value = _state.value.copy(queue = q)
+                val cachedForExisting = OfflineCache.fileFor(context, track.id)
+                val resolvedId = when {
+                    cachedForExisting != null -> track.id!!
+                    track.id?.startsWith("js:") == true -> track.id
+                    !track.id.isNullOrBlank() -> {
+                        val saavnTry = try {
+                            GlassApi.resolveTrack(track, prefer = "jiosaavn")
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        if (saavnTry != null && saavnTry.videoId.startsWith("js:")) {
+                            val updated = track.copy(
+                                id = saavnTry.videoId,
+                                duration = if (track.duration > 0) track.duration else saavnTry.duration,
+                                thumbnail = track.thumbnail.ifBlank { saavnTry.thumbnail },
+                                thumbnailFallback = track.thumbnailFallback.ifBlank { saavnTry.thumbnailFallback },
+                            )
+                            val q = _state.value.queue.toMutableList()
+                            if (index in q.indices && q[index].stableKey == track.stableKey) {
+                                q[index] = updated
+                                _state.value = _state.value.copy(queue = q)
+                            }
+                            saavnTry.videoId
+                        } else {
+                            track.id
+                        }
                     }
-                    res.videoId
+                    else -> {
+                        val res = GlassApi.resolveTrack(track)
+                        val updated = track.copy(
+                            id = res.videoId,
+                            duration = if (track.duration > 0) track.duration else res.duration,
+                            thumbnail = track.thumbnail.ifBlank { res.thumbnail },
+                            thumbnailFallback = track.thumbnailFallback.ifBlank { res.thumbnailFallback },
+                        )
+                        val q = _state.value.queue.toMutableList()
+                        if (index in q.indices && q[index].stableKey == track.stableKey) {
+                            q[index] = updated
+                            _state.value = _state.value.copy(queue = q)
+                        }
+                        res.videoId
+                    }
                 }
 
                 val qVal = _state.value.quality.apiValue
                 val currentTrack = _state.value.queue.getOrNull(index) ?: track
-                val offlineFile = OfflineCache.fileFor(context, resolvedId)
+                val offlineFile = cachedForExisting ?: OfflineCache.fileFor(context, resolvedId)
+                val inferredSource = if (offlineFile != null) {
+                    "offline"
+                } else if (resolvedId.startsWith("js:")) {
+                    "jiosaavn"
+                } else {
+                    "youtube"
+                }
                 val streamUri = if (offlineFile != null) {
                     Uri.fromFile(offlineFile)
                 } else {
                     Uri.parse(GlassApi.streamUrl(resolvedId, qVal, refresh = forceRefresh))
                 }
-                if (offlineFile != null) {
-                    _state.value = _state.value.copy(codecLabel = "OFFLINE")
-                }
+                _state.value = _state.value.copy(
+                    streamSource = inferredSource,
+                    codecLabel = when (inferredSource) {
+                        "offline" -> "OFFLINE"
+                        "jiosaavn" -> "JioSaavn"
+                        else -> "YouTube"
+                    },
+                )
                 val item = MediaItem.Builder()
                     .setMediaId(resolvedId)
                     .setUri(streamUri)
@@ -273,13 +317,24 @@ class PlaybackController(
                 }
                 store.recordRecent(currentTrack.copy(id = resolvedId))
 
-                // Populate live codec/bitrate badge & pre-cache current head
+                // Populate live source/codec/bitrate badge & pre-cache current head
                 if (offlineFile == null) {
                     launch {
                         try {
                             val prep = GlassApi.prepare(resolvedId, qVal)
                             if (_state.value.activeTrack?.id == resolvedId) {
-                                _state.value = _state.value.copy(codecLabel = "${prep.codec} ${prep.bitrateKbps}k")
+                                val src = prep.source.ifBlank { inferredSource }
+                                val srcLabel = when (src) {
+                                    "jiosaavn" -> "JioSaavn"
+                                    "youtube" -> "YouTube"
+                                    else -> src.replaceFirstChar { it.uppercase() }
+                                }
+                                _state.value = _state.value.copy(
+                                    streamSource = src,
+                                    streamCodec = prep.codec,
+                                    streamBitrateKbps = prep.bitrateKbps,
+                                    codecLabel = "$srcLabel · ${prep.codec} ${prep.bitrateKbps}k",
+                                )
                             }
                         } catch (_: Throwable) {
                             // Optional metadata
@@ -292,23 +347,50 @@ class PlaybackController(
                     val adjTrack = _state.value.queue.getOrNull(adjIdx) ?: return@forEach
                     launch {
                         try {
-                            val adjId = if (!adjTrack.id.isNullOrBlank()) {
-                                adjTrack.id
-                            } else {
-                                val res = GlassApi.resolveTrack(adjTrack)
-                                val q = _state.value.queue.toMutableList()
-                                if (adjIdx in q.indices && q[adjIdx].stableKey == adjTrack.stableKey) {
-                                    q[adjIdx] = q[adjIdx].copy(
-                                        id = res.videoId,
-                                        duration = if (q[adjIdx].duration > 0) q[adjIdx].duration else res.duration,
-                                        thumbnail = q[adjIdx].thumbnail.ifBlank { res.thumbnail },
-                                        thumbnailFallback = q[adjIdx].thumbnailFallback.ifBlank { res.thumbnailFallback },
-                                    )
-                                    _state.value = _state.value.copy(queue = q)
+                            val adjOffline = OfflineCache.fileFor(context, adjTrack.id)
+                            val adjId = when {
+                                adjOffline != null -> adjTrack.id!!
+                                adjTrack.id?.startsWith("js:") == true -> adjTrack.id
+                                !adjTrack.id.isNullOrBlank() -> {
+                                    val saavnTry = try {
+                                        GlassApi.resolveTrack(adjTrack, prefer = "jiosaavn")
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                    if (saavnTry != null && saavnTry.videoId.startsWith("js:")) {
+                                        val q = _state.value.queue.toMutableList()
+                                        if (adjIdx in q.indices && q[adjIdx].stableKey == adjTrack.stableKey) {
+                                            q[adjIdx] = q[adjIdx].copy(
+                                                id = saavnTry.videoId,
+                                                duration = if (q[adjIdx].duration > 0) q[adjIdx].duration else saavnTry.duration,
+                                                thumbnail = q[adjIdx].thumbnail.ifBlank { saavnTry.thumbnail },
+                                                thumbnailFallback = q[adjIdx].thumbnailFallback.ifBlank { saavnTry.thumbnailFallback },
+                                            )
+                                            _state.value = _state.value.copy(queue = q)
+                                        }
+                                        saavnTry.videoId
+                                    } else {
+                                        adjTrack.id
+                                    }
                                 }
-                                res.videoId
+                                else -> {
+                                    val res = GlassApi.resolveTrack(adjTrack)
+                                    val q = _state.value.queue.toMutableList()
+                                    if (adjIdx in q.indices && q[adjIdx].stableKey == adjTrack.stableKey) {
+                                        q[adjIdx] = q[adjIdx].copy(
+                                            id = res.videoId,
+                                            duration = if (q[adjIdx].duration > 0) q[adjIdx].duration else res.duration,
+                                            thumbnail = q[adjIdx].thumbnail.ifBlank { res.thumbnail },
+                                            thumbnailFallback = q[adjIdx].thumbnailFallback.ifBlank { res.thumbnailFallback },
+                                        )
+                                        _state.value = _state.value.copy(queue = q)
+                                    }
+                                    res.videoId
+                                }
                             }
-                            GlassApi.prepare(adjId, qVal)
+                            if (adjOffline == null) {
+                                GlassApi.prepare(adjId, qVal)
+                            }
                         } catch (_: Throwable) {
                             // Best-effort prewarm
                         }
