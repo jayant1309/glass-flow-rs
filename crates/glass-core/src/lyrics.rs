@@ -521,22 +521,32 @@ async fn fetch_kugou_lyrics(
     let search_json: Value = search_resp.json().await.ok()?;
     let infos = search_json.pointer("/data/info").and_then(Value::as_array)?;
     let best = infos.iter().max_by(|a, b| {
+        let a_title = a.get("songname").and_then(Value::as_str).unwrap_or("");
+        let b_title = b.get("songname").and_then(Value::as_str).unwrap_or("");
+        let penalty = |t: &str| {
+            let l = t.to_lowercase();
+            if l.contains("live") || l.contains("remix") || l.contains("acoustic") || l.contains("cover") {
+                -8.0
+            } else {
+                0.0
+            }
+        };
         let sa = score_text_match(
-            a.get("songname").and_then(Value::as_str).unwrap_or(""),
+            a_title,
             a.get("singername").and_then(Value::as_str).unwrap_or(""),
             a.get("duration").and_then(Value::as_f64),
             clean_title,
             clean_artist,
             duration,
-        );
+        ) + penalty(a_title);
         let sb = score_text_match(
-            b.get("songname").and_then(Value::as_str).unwrap_or(""),
+            b_title,
             b.get("singername").and_then(Value::as_str).unwrap_or(""),
             b.get("duration").and_then(Value::as_f64),
             clean_title,
             clean_artist,
             duration,
-        );
+        ) + penalty(b_title);
         sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
     })?;
 

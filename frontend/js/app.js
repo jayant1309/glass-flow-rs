@@ -7,10 +7,12 @@ import {
   fetchSmartRadio,
   fetchSpotifyPlaylist,
   fetchSpotifyTrackArt,
+  formatLyricsSourceLabel,
   formatTime,
   hydrateStudioArtwork,
   needsStudioArt,
   prepareTrack,
+  renderLyricsSourcePopover,
   resolveYouTubeMatch,
   searchAll,
   searchTracks,
@@ -260,7 +262,10 @@ const dom = {
 
   lyricsPanel: document.getElementById("lyrics-panel"),
   lyricsBadge: document.getElementById("lyrics-badge"),
-  lyricsSourceSelect: document.getElementById("lyrics-source-select"),
+  btnLyricsSource: document.getElementById("btn-lyrics-source"),
+  lyricsSourceLabel: document.getElementById("lyrics-source-label"),
+  lyricsSourcePopover: document.getElementById("lyrics-source-popover"),
+  lyricsSourceList: document.getElementById("lyrics-source-list"),
   lyricsScroll: document.getElementById("lyrics-scroll"),
   lyricsResync: document.getElementById("lyrics-resync"),
   btnLyricsEdit: document.getElementById("btn-lyrics-edit"),
@@ -4716,18 +4721,51 @@ function bindUIEvents() {
     window.open(`https://www.youtube.com/watch?v=${encodeURIComponent(track.id)}`, "_blank", "noopener");
   });
 
-  // Lyrics source switcher (persisted + synced between fullscreen & right rail)
+  // Lyrics source glass popover switcher (persisted + synced between fullscreen & right rail)
+  const setLyricsSourcePopoverOpen = (open) => {
+    if (!dom.lyricsSourcePopover || !dom.btnLyricsSource) return;
+    if (open) {
+      renderLyricsSourcePopover(dom.lyricsSourceList, getSettings().lyricsSource || "auto", (srcId) => {
+        setLyricsSourcePopoverOpen(false);
+        applyLyricsSource(srcId);
+      });
+    }
+    dom.lyricsSourcePopover.hidden = !open;
+    dom.btnLyricsSource.setAttribute("aria-expanded", String(open));
+  };
   const applyLyricsSource = (nextSource) => {
     const updated = updateSettings({ lyricsSource: nextSource || "auto" });
-    if (dom.lyricsSourceSelect) dom.lyricsSourceSelect.value = updated.lyricsSource;
+    if (dom.lyricsSourceLabel) {
+      dom.lyricsSourceLabel.textContent = formatLyricsSourceLabel(updated.lyricsSource) || "Auto";
+    }
     nowPlayingRail?.setLyricsSource?.(updated.lyricsSource);
     const track = getActiveTrack();
     if (track) loadLyricsForTrack(track);
   };
-  if (dom.lyricsSourceSelect) {
-    dom.lyricsSourceSelect.value = getSettings().lyricsSource || "auto";
-    dom.lyricsSourceSelect.addEventListener("change", (e) => applyLyricsSource(e.target.value));
+  if (dom.lyricsSourceLabel) {
+    dom.lyricsSourceLabel.textContent =
+      formatLyricsSourceLabel(getSettings().lyricsSource || "auto") || "Auto";
   }
+  dom.btnLyricsSource?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const opening = Boolean(dom.lyricsSourcePopover?.hidden);
+    setLyricsSourcePopoverOpen(opening);
+  });
+  document.addEventListener("click", (e) => {
+    if (dom.lyricsSourcePopover && !dom.lyricsSourcePopover.hidden) {
+      if (
+        !dom.lyricsSourcePopover.contains(e.target) &&
+        !dom.btnLyricsSource?.contains(e.target)
+      ) {
+        setLyricsSourcePopoverOpen(false);
+      }
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && dom.lyricsSourcePopover && !dom.lyricsSourcePopover.hidden) {
+      setLyricsSourcePopoverOpen(false);
+    }
+  });
 
   // Manual lyrics edit form
   dom.btnLyricsEdit.addEventListener("click", () => {

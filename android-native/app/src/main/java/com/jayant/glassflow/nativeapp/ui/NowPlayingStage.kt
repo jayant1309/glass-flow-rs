@@ -62,10 +62,11 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -794,6 +795,111 @@ private fun UtilityPillIcon(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LyricsSourceBottomSheet(
+    selected: LyricsSource,
+    palette: GlassPalette,
+    accent: Color,
+    onDismiss: () -> Unit,
+    onSelect: (LyricsSource) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.surfaceStrong,
+        contentColor = palette.textPrimary,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Lyrics Source",
+                color = palette.textPrimary,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+            Text(
+                "Choose a provider for word-synced karaoke or line-synced LRC.",
+                color = palette.textSecondary,
+                fontSize = 12.5.sp,
+                modifier = Modifier.padding(horizontal = 4.dp).padding(bottom = 6.dp),
+            )
+            LyricsSource.entries.forEach { src ->
+                val active = src == selected
+                val badgeColor = when (src.badge) {
+                    "KARAOKE" -> Color(0xFF34D399)
+                    "SYNCED" -> Color(0xFF60A5FA)
+                    "AUTO" -> accent
+                    else -> palette.textSecondary
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (active) accent.copy(alpha = 0.16f) else palette.surface)
+                        .border(
+                            width = if (active) 1.dp else 0.8.dp,
+                            color = if (active) accent.copy(alpha = 0.72f) else palette.border,
+                            shape = RoundedCornerShape(16.dp),
+                        )
+                        .clickable { onSelect(src) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            src.label,
+                            color = palette.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            src.subtitle,
+                            color = palette.textSecondary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(badgeColor.copy(alpha = 0.16f))
+                            .border(0.7.dp, badgeColor.copy(alpha = 0.36f), CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            src.badge,
+                            color = badgeColor,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.7.sp,
+                        )
+                    }
+                    if (active) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            tint = accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun BorderlessLyricsStage(
     playback: PlaybackUiState,
@@ -906,18 +1012,20 @@ private fun BorderlessLyricsStage(
                 }
             }
             Spacer(Modifier.width(8.dp))
-            Box {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(palette.textPrimary.copy(alpha = 0.12f))
+                    .border(0.8.dp, palette.textPrimary.copy(alpha = 0.18f), CircleShape)
+                    .clickable {
+                        haptics.tick()
+                        sourceMenuOpen = true
+                    }
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+            ) {
                 Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(palette.textPrimary.copy(alpha = 0.10f))
-                        .clickable {
-                            haptics.tick()
-                            sourceMenuOpen = true
-                        }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
                         selectedSource.label,
@@ -933,40 +1041,19 @@ private fun BorderlessLyricsStage(
                         modifier = Modifier.size(14.dp),
                     )
                 }
-                DropdownMenu(
-                    expanded = sourceMenuOpen,
-                    onDismissRequest = { sourceMenuOpen = false },
-                    modifier = Modifier.background(palette.surfaceStrong),
-                ) {
-                    LyricsSource.entries.forEach { src ->
-                        val active = src == selectedSource
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    src.label,
-                                    color = if (active) accent else palette.textPrimary,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 13.5.sp,
-                                )
-                            },
-                            trailingIcon = if (active) {
-                                {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            } else null,
-                            onClick = {
-                                sourceMenuOpen = false
-                                haptics.tick()
-                                onSelectLyricsSource(src.apiValue)
-                            },
-                        )
-                    }
-                }
+            }
+            if (sourceMenuOpen) {
+                LyricsSourceBottomSheet(
+                    selected = selectedSource,
+                    palette = palette,
+                    accent = accent,
+                    onDismiss = { sourceMenuOpen = false },
+                    onSelect = { src ->
+                        sourceMenuOpen = false
+                        haptics.confirm()
+                        onSelectLyricsSource(src.apiValue)
+                    },
+                )
             }
             Spacer(Modifier.width(6.dp))
             Box(

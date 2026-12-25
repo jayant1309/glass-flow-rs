@@ -317,14 +317,69 @@ export async function fetchRadioTracks(
 }
 
 export const LYRICS_SOURCES = [
-  { id: "auto", label: "Auto" },
-  { id: "karaoke-ttml", label: "BetterLyrics" },
-  { id: "lyricsplus", label: "LyricsPlus" },
-  { id: "lrclib", label: "LRCLIB" },
-  { id: "netease", label: "NetEase" },
-  { id: "kugou", label: "Kugou" },
-  { id: "lyricsovh", label: "Lyrics.ovh" },
+  { id: "auto", label: "Auto", subtitle: "Best match across all sources", badge: "AUTO", tier: "auto" },
+  { id: "karaoke-ttml", label: "BetterLyrics", subtitle: "Word-synced Apple TTML", badge: "KARAOKE", tier: "karaoke" },
+  { id: "lyricsplus", label: "LyricsPlus", subtitle: "Word-synced multi-source", badge: "KARAOKE", tier: "karaoke" },
+  { id: "lrclib", label: "LRCLIB", subtitle: "Line-synced LRC & plain", badge: "SYNCED", tier: "synced" },
+  { id: "netease", label: "NetEase", subtitle: "Global & Asian LRC catalog", badge: "SYNCED", tier: "synced" },
+  { id: "kugou", label: "Kugou", subtitle: "Synced LRC · strong Hindi/Asia", badge: "SYNCED", tier: "synced" },
+  { id: "lyricsovh", label: "Lyrics.ovh", subtitle: "Unsynced plain text fallback", badge: "PLAIN", tier: "plain" },
 ];
+
+export function renderLyricsSourcePopover(containerEl, activeSource, onSelect) {
+  if (!containerEl) return;
+  const active = activeSource || "auto";
+  containerEl.innerHTML = "";
+  const header = document.createElement("div");
+  header.className = "ls-pop-header";
+  header.textContent = "Lyrics Source";
+  containerEl.appendChild(header);
+
+  const list = document.createElement("div");
+  list.className = "ls-pop-list";
+  for (const src of LYRICS_SOURCES) {
+    const isAct = src.id === active;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `ls-pop-item${isAct ? " is-active" : ""}`;
+    btn.setAttribute("role", "menuitemradio");
+    btn.setAttribute("aria-checked", String(isAct));
+
+    const meta = document.createElement("span");
+    meta.className = "ls-pop-meta";
+    const title = document.createElement("span");
+    title.className = "ls-pop-title";
+    title.textContent = src.label;
+    const sub = document.createElement("span");
+    sub.className = "ls-pop-sub";
+    sub.textContent = src.subtitle;
+    meta.appendChild(title);
+    meta.appendChild(sub);
+
+    const right = document.createElement("span");
+    right.className = "ls-pop-right";
+    const pill = document.createElement("span");
+    pill.className = `ls-tier-pill is-${src.tier}`;
+    pill.textContent = src.badge;
+    right.appendChild(pill);
+    if (isAct) {
+      const check = document.createElement("span");
+      check.className = "ls-pop-check";
+      check.setAttribute("aria-hidden", "true");
+      check.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+      right.appendChild(check);
+    }
+
+    btn.appendChild(meta);
+    btn.appendChild(right);
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      onSelect(src.id);
+    });
+    list.appendChild(btn);
+  }
+  containerEl.appendChild(list);
+}
 
 export function formatLyricsSourceLabel(sourceId) {
   const hit = LYRICS_SOURCES.find((s) => s.id === sourceId);

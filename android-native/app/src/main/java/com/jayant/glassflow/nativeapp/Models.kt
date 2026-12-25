@@ -451,14 +451,19 @@ enum class AudioQuality(val apiValue: String, val label: String) {
     HIGH("high", "High"),
 }
 
-enum class LyricsSource(val apiValue: String, val label: String) {
-    AUTO("auto", "Auto"),
-    BETTER_LYRICS("karaoke-ttml", "BetterLyrics"),
-    LYRICS_PLUS("lyricsplus", "LyricsPlus"),
-    LRCLIB("lrclib", "LRCLIB"),
-    NETEASE("netease", "NetEase"),
-    KUGOU("kugou", "Kugou"),
-    LYRICS_OVH("lyricsovh", "Lyrics.ovh"),
+enum class LyricsSource(
+    val apiValue: String,
+    val label: String,
+    val subtitle: String,
+    val badge: String,
+) {
+    AUTO("auto", "Auto", "Best match across all sources", "AUTO"),
+    BETTER_LYRICS("karaoke-ttml", "BetterLyrics", "Word-synced Apple TTML", "KARAOKE"),
+    LYRICS_PLUS("lyricsplus", "LyricsPlus", "Word-synced multi-source", "KARAOKE"),
+    LRCLIB("lrclib", "LRCLIB", "Line-synced LRC & plain", "SYNCED"),
+    NETEASE("netease", "NetEase", "Global & Asian LRC catalog", "SYNCED"),
+    KUGOU("kugou", "Kugou", "Synced LRC · strong Hindi/Asia", "SYNCED"),
+    LYRICS_OVH("lyricsovh", "Lyrics.ovh", "Unsynced plain text fallback", "PLAIN"),
     ;
 
     companion object {

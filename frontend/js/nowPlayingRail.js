@@ -4,7 +4,7 @@
  * completely untouched!
  */
 
-import { applyThumbWithFallback, formatLyricsSourceLabel } from "./api.js";
+import { applyThumbWithFallback, formatLyricsSourceLabel, renderLyricsSourcePopover } from "./api.js";
 import { primaryArtistName } from "./discover.js";
 
 function escapeHtml(str) {
@@ -48,7 +48,10 @@ export function initNowPlayingRail(ctx) {
 
     lyricsSection: document.getElementById("np-lyrics-section"),
     lyricsBadge: document.getElementById("np-lyrics-badge"),
-    lyricsSourceSelect: document.getElementById("np-lyrics-source-select"),
+    btnLyricsSource: document.getElementById("btn-np-lyrics-source"),
+    lyricsSourceLabel: document.getElementById("np-lyrics-source-label"),
+    lyricsSourcePopover: document.getElementById("np-lyrics-source-popover"),
+    lyricsSourceList: document.getElementById("np-lyrics-source-list"),
     btnLyricsEdit: document.getElementById("btn-np-lyrics-edit"),
     btnLyricsExpand: document.getElementById("btn-np-lyrics-expand"),
     lyricsEditForm: document.getElementById("np-lyrics-edit-form"),
@@ -841,8 +844,34 @@ export function initNowPlayingRail(ctx) {
   });
 
   ui.lyricsPreview?.addEventListener("click", () => setLyricsExpanded(true));
-  ui.lyricsSourceSelect?.addEventListener("change", (e) => {
-    ctx.onLyricsSourceChange?.(e.target.value);
+  let currentLyricsSource = "auto";
+  const setSourcePopoverOpen = (open) => {
+    if (!ui.lyricsSourcePopover || !ui.btnLyricsSource) return;
+    if (open) {
+      renderLyricsSourcePopover(ui.lyricsSourceList, currentLyricsSource, (srcId) => {
+        setSourcePopoverOpen(false);
+        ctx.onLyricsSourceChange?.(srcId);
+      });
+    }
+    ui.lyricsSourcePopover.hidden = !open;
+    ui.btnLyricsSource.setAttribute("aria-expanded", String(open));
+  };
+  ui.btnLyricsSource?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const opening = Boolean(ui.lyricsSourcePopover?.hidden);
+    setSourcePopoverOpen(opening);
+  });
+  document.addEventListener("click", (e) => {
+    if (ui.lyricsSourcePopover && !ui.lyricsSourcePopover.hidden) {
+      if (!ui.lyricsSourcePopover.contains(e.target) && !ui.btnLyricsSource?.contains(e.target)) {
+        setSourcePopoverOpen(false);
+      }
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && ui.lyricsSourcePopover && !ui.lyricsSourcePopover.hidden) {
+      setSourcePopoverOpen(false);
+    }
   });
   ui.btnLyricsExpand?.addEventListener("click", () => setLyricsExpanded(!lyricsExpanded));
   ui.btnLyricsEdit?.addEventListener("click", () => {
@@ -896,7 +925,16 @@ export function initNowPlayingRail(ctx) {
     setLyricsData,
     syncLyricsTime,
     setLyricsSource: (src) => {
-      if (ui.lyricsSourceSelect) ui.lyricsSourceSelect.value = src || "auto";
+      currentLyricsSource = src || "auto";
+      if (ui.lyricsSourceLabel) {
+        ui.lyricsSourceLabel.textContent = formatLyricsSourceLabel(currentLyricsSource) || "Auto";
+      }
+      if (ui.lyricsSourcePopover && !ui.lyricsSourcePopover.hidden) {
+        renderLyricsSourcePopover(ui.lyricsSourceList, currentLyricsSource, (srcId) => {
+          setSourcePopoverOpen(false);
+          ctx.onLyricsSourceChange?.(srcId);
+        });
+      }
     },
     renderQueue,
     isKaraokeActive: () => Boolean(isOpen && isDesktop() && lyricsMode === "karaoke"),
