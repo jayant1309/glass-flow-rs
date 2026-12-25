@@ -168,6 +168,128 @@ fn pick_android_asset(assets: &[Value]) -> Option<(String, String)> {
     best.map(|(_, n, u)| (n, u))
 }
 
+fn parse_atom_tags(xml: &str) -> Vec<String> {
+    let Ok(re) = regex::Regex::new(r#"releases/tag/([^"<&/\s]+)"#) else {
+        return Vec::new();
+    };
+    let mut tags: Vec<String> = Vec::new();
+    for cap in re.captures_iter(xml) {
+        let tag = cap[1].trim().to_string();
+        if tag.is_empty()
+            || tag.to_ascii_lowercase().starts_with("native-")
+            || parse_semver(&tag).is_none()
+            || tags.contains(&tag)
+        {
+            continue;
+        }
+        tags.push(tag);
+    }
+    tags.sort_by_key(|t| std::cmp::Reverse(parse_semver(t).unwrap_or((0, 0, 0))));
+    tags.truncate(10);
+    tags
+}
+
+fn parse_expanded_assets(html: &str, repo: &str) -> Vec<Value> {
+    let pattern = format!(
+        r#"href="(/{}/releases/download/[^"]+)""#,
+        regex::escape(repo)
+    );
+    let Ok(re) = regex::Regex::new(&pattern) else {
+        return Vec::new();
+    };
+    let mut assets = Vec::new();
+    for cap in re.captures_iter(html) {
+        let path = &cap[1];
+        let url = format!("https://github.com{path}");
+        let name = path.rsplit('/').next().unwrap_or("");
+        if name.is_empty() || !is_allowed_download_url(&url) {
+            continue;
+        }
+        assets.push(serde_json::json!({
+            "name": name,
+            "browser_download_url": url,
+        }));
+    }
+    assets
+}
+
+async fn check_via_web_feed(
+    client: &Client,
+    repo: &str,
+    platform: &str,
+    is_windows: bool,
+    is_android: bool,
+) -> Option<UpdateCheckResponse> {
+    let atom_url = format!("https://github.com/{repo}/releases.atom");
+    let xml = client
+        .get(&atom_url)
+        .header("User-Agent", format!("GlassFlow/{CURRENT_VERSION}"))
+        .header("Cache-Control", "no-cache")
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .text()
+        .await
+        .ok()?;
+    let tags = parse_atom_tags(&xml);
+    for tag in tags {
+        let expanded_url = format!("https://github.com/{repo}/releases/expanded_assets/{tag}");
+        let Ok(resp) = client
+            .get(&expanded_url)
+            .header("User-Agent", format!("GlassFlow/{CURRENT_VERSION}"))
+            .header("Cache-Control", "no-cache")
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await
+        else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(html) = resp.text().await else {
+            continue;
+        };
+        let assets = parse_expanded_assets(&html, repo);
+        let picked = if is_windows {
+            pick_windows_asset(&assets)
+        } else if is_android {
+            pick_android_asset(&assets)
+        } else {
+            pick_macos_asset(&assets)
+        };
+        let Some((asset_name, download_url)) = picked else {
+            continue;
+        };
+        let latest_version = tag.trim().trim_start_matches(['v', 'V']).to_string();
+        let newer = !latest_version.is_empty() && is_newer_version(CURRENT_VERSION, &latest_version);
+        let message = if newer {
+            format!("Update v{latest_version} is ready to install.")
+        } else {
+            format!("Glass Flow is up to date (v{CURRENT_VERSION}).")
+        };
+        return Some(UpdateCheckResponse {
+            supported: true,
+            platform: platform.to_string(),
+            repo: repo.to_string(),
+            current_version: CURRENT_VERSION.to_string(),
+            latest_version: Some(latest_version),
+            update_available: newer,
+            release_name: Some(tag.clone()),
+            notes: None,
+            published_at: None,
+            asset_name: Some(asset_name),
+            download_url: Some(download_url),
+            html_url: Some(format!("https://github.com/{repo}/releases/tag/{tag}")),
+            message,
+        });
+    }
+    None
+}
+
 pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
     let repo = update_repo();
     let is_macos = cfg!(target_os = "macos");
@@ -193,6 +315,10 @@ pub async fn check_for_update(client: &Client) -> UpdateCheckResponse {
             message: "Auto-update checks are enabled for macOS, Windows, and Android builds."
                 .to_string(),
         };
+    }
+
+    if let Some(res) = check_via_web_feed(client, &repo, &platform, is_windows, is_android).await {
+        return res;
     }
 
     let api_url = format!("https://api.github.com/repos/{repo}/releases?per_page=50");
@@ -938,5 +1064,30 @@ mod tests {
         let msi = build_windows_update_script(true);
         assert!(msi.contains("'msiexec.exe'"));
         assert!(msi.contains("'/passive', '/norestart'"));
+    }
+
+    #[test]
+    fn parses_atom_tags_and_expanded_assets() {
+        let xml = r#"
+            <feed>
+              <entry><link href="https://github.com/jayant1309/glass-flow-rs/releases/tag/v0.5.5"/></entry>
+              <entry><link href="https://github.com/jayant1309/glass-flow-rs/releases/tag/native-v0.5.0"/></entry>
+              <entry><link href="https://github.com/jayant1309/glass-flow-rs/releases/tag/v0.5.6"/></entry>
+              <entry><link href="https://github.com/jayant1309/glass-flow-rs/releases/tag/v0.5.6"/></entry>
+            </feed>
+        "#;
+        assert_eq!(parse_atom_tags(xml), vec!["v0.5.6", "v0.5.5"]);
+
+        let html = r#"
+            <a href="/jayant1309/glass-flow-rs/releases/download/v0.5.6/Glass-Flow-macOS.dmg">dmg</a>
+            <a href="/jayant1309/glass-flow-rs/releases/download/v0.5.6/glass-flow-native-android.apk">apk</a>
+            <a href="/evil/repo/releases/download/v9.9.9/malware.dmg">bad</a>
+        "#;
+        let assets = parse_expanded_assets(html, "jayant1309/glass-flow-rs");
+        assert_eq!(assets.len(), 2);
+        assert_eq!(
+            pick_macos_asset(&assets).map(|(n, _)| n),
+            Some("Glass-Flow-macOS.dmg".to_string())
+        );
     }
 }
