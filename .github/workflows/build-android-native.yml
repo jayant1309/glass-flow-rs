@@ -100,3 +100,4 @@ jobs:
         with:
           files: dist/glass-flow-native-android.apk
           generate_release_notes: true
+          make_latest: "false"
