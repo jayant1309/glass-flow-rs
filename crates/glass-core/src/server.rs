@@ -2089,6 +2089,50 @@ async fn api_update_install(
 
 async fn static_handler(uri: Uri) -> Response {
     let raw_path = uri.path().trim_start_matches('/');
+
+    #[cfg(target_os = "android")]
+    if raw_path.is_empty() {
+        let q = uri.query().unwrap_or("");
+        if q.contains("code=") || q.contains("error=") {
+            let html = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Glass Flow — Spotify</title>
+<style>
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:#09090d; color:#fff; font-family:-apple-system,system-ui,sans-serif; text-align:center; padding:24px; }
+  a { display:inline-block; margin-top:16px; padding:12px 22px; border-radius:999px; background:#1db954; color:#09090d; font-weight:700; text-decoration:none; }
+</style>
+</head>
+<body>
+  <div>
+    <h2>Returning to Glass Flow…</h2>
+    <p>Tap below if the app does not open automatically.</p>
+    <a id="ret" href="glassflow://spotify-callback">Open Glass Flow</a>
+  </div>
+  <script>
+    const qs = window.location.search || "";
+    const deep = "glassflow://spotify-callback" + qs;
+    document.getElementById("ret").href = deep;
+    window.location.replace(deep);
+  </script>
+</body>
+</html>"#;
+            return (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-store"),
+                    (HeaderName::from_static("x-content-type-options"), "nosniff"),
+                    (HeaderName::from_static("referrer-policy"), "no-referrer"),
+                ],
+                html,
+            )
+                .into_response();
+        }
+    }
+
     let path = if raw_path.is_empty() {
         "index.html"
     } else {

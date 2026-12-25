@@ -18,7 +18,9 @@ import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 object SpotifyAuth {
-    const val REDIRECT_URI = "glassflow://spotify-callback"
+    // Reuse the loopback redirect URI registered in the Spotify Dashboard for desktop/mobile;
+    // glass-core on Android bounces http://127.0.0.1:17420/?code=... to glassflow://spotify-callback.
+    const val REDIRECT_URI = "http://127.0.0.1:17420/"
     private const val PREFS_NAME = "glass_spotify_pkce"
     private const val SCOPES = "user-read-private playlist-read-private playlist-read-collaborative user-top-read user-library-read"
 

@@ -122,6 +122,9 @@ export async function startSpotifyLogin(clientId) {
   if (isLocalhostHostname()) {
     throw new Error("Spotify blocks 'localhost'. Open Glass Flow on http://127.0.0.1:" + (window.location.port || "17420") + "/ instead.");
   }
+  if (window.location.port && window.location.port !== "17420") {
+    throw new Error(`Expected port 17420 (currently ${window.location.port}). Quit other Glass Flow instances so Spotify Redirect URI matches http://127.0.0.1:17420/.`);
+  }
 
   const verifier = randomString(64);
   const state = randomString(24);
