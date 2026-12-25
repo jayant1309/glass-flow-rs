@@ -108,6 +108,20 @@ data class BecauseYouListenedShelf(
 )
 
 @Serializable
+data class SpotifyProfile(
+    val name: String = "",
+    val avatar: String = "",
+)
+
+@Serializable
+data class PersonalSpotify(
+    val profile: SpotifyProfile = SpotifyProfile(),
+    val playlists: List<PlaylistSummary> = emptyList(),
+    val topTracks: List<Track> = emptyList(),
+    val likedTracks: List<Track> = emptyList(),
+)
+
+@Serializable
 data class PersonalizedHomeResponse(
     val mode: String = "",
     val dailyMixes: List<PlaylistDetail> = emptyList(),
@@ -116,6 +130,7 @@ data class PersonalizedHomeResponse(
     val pickAlbums: List<ExploreAlbum> = emptyList(),
     val playlists: List<PlaylistSummary> = emptyList(),
     val savedPlaylists: List<PlaylistSummary> = emptyList(),
+    val personal: PersonalSpotify? = null,
     val authError: Boolean = false,
 )
 

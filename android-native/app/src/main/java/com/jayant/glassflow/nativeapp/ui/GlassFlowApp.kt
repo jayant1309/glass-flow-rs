@@ -257,7 +257,11 @@ fun GlassFlowApp(
                     )
                 )
                 homeData = loadedHome
-                val fetchedSp = (loadedHome.savedPlaylists + loadedHome.playlists)
+                val fetchedSp = (
+                    loadedHome.personal?.playlists.orEmpty() +
+                        loadedHome.savedPlaylists +
+                        loadedHome.playlists
+                    )
                     .filter { it.id.isNotBlank() && it.source.lowercase().contains("spotify") }
                     .distinctBy { it.id }
                 if (fetchedSp.isNotEmpty()) {
@@ -785,7 +789,12 @@ fun GlassFlowApp(
                         offlineTracks = storeState.offlineTracks,
                         offlineSizeMb = String.format("%.1f MB saved offline", offlineBytes / (1024f * 1024f)),
                         playlists = storeState.customPlaylists,
-                        spotifyPlaylists = (homeData?.savedPlaylists.orEmpty() + homeData?.playlists.orEmpty() + storeState.spotifyPlaylists)
+                        spotifyPlaylists = (
+                            homeData?.personal?.playlists.orEmpty() +
+                                homeData?.savedPlaylists.orEmpty() +
+                                homeData?.playlists.orEmpty() +
+                                storeState.spotifyPlaylists
+                            )
                             .filter { it.id.isNotBlank() }
                             .distinctBy { it.id },
                         palette = palette,

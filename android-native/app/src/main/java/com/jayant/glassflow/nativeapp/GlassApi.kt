@@ -107,7 +107,7 @@ object GlassApi {
         getJson("/api/deezer/album?id=${enc(id)}")
 
     suspend fun spotifyPlaylist(urlOrId: String): PlaylistDetail =
-        getJson("/api/spotify/playlist?url=${enc(urlOrId)}")
+        getJson("/api/spotify/playlist?url_or_id=${enc(urlOrId)}")
 
     suspend fun artistDetail(name: String, id: String? = null): ArtistDetail {
         val q = buildString {

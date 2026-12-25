@@ -675,10 +675,31 @@ export function initMonochromeShell(ctx) {
      Library (Custom Playlists, Liked Tracks, Top Artists, Hidden Tracks)
      ======================================================================== */
 
+  function getSpotifyPlaylistsForUi() {
+    const live = Array.isArray(spotifyPersonal?.playlists) ? spotifyPersonal.playlists : [];
+    let persisted = [];
+    try {
+      const raw = localStorage.getItem("glass_spotify_playlists_v1");
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) persisted = parsed;
+    } catch {
+      persisted = [];
+    }
+    const merged = [...live, ...persisted]
+      .filter((p) => p && p.id)
+      .filter((p, idx, arr) => arr.findIndex((x) => x.id === p.id) === idx);
+    merged.sort((a, b) => {
+      const ap = a.source === "spotify-personal" ? 0 : 1;
+      const bp = b.source === "spotify-personal" ? 0 : 1;
+      return ap - bp;
+    });
+    return merged;
+  }
+
   function renderSidebarPlaylists() {
     if (!ui.sidebarPlaylistsList) return;
     const list = getCustomPlaylists();
-    const spotifyList = Array.isArray(spotifyPersonal?.playlists) ? spotifyPersonal.playlists : [];
+    const spotifyList = getSpotifyPlaylistsForUi();
     ui.sidebarPlaylistsList.innerHTML = "";
     if (!list.length && !spotifyList.length) {
       ui.sidebarPlaylistsList.innerHTML = `<div class="sidebar-empty-hint">No custom playlists yet</div>`;
@@ -832,7 +853,7 @@ export function initMonochromeShell(ctx) {
         frag.appendChild(card);
       });
 
-      const spotifyPls = Array.isArray(spotifyPersonal?.playlists) ? spotifyPersonal.playlists : [];
+      const spotifyPls = getSpotifyPlaylistsForUi();
       spotifyPls.forEach((pl) => {
         const card = document.createElement("article");
         card.className = "mono-album-card";
@@ -2450,6 +2471,7 @@ export function initMonochromeShell(ctx) {
     trackNormKey: (tr) => ctx.trackNormKey(tr),
     syncPlayingTrackRows: () => ctx.syncPlayingTrackRows(),
     onLibraryUpdated: () => {
+      renderSidebarPlaylists();
       if (activePage === "library") renderLibrary();
     },
     showToast: (msg) => ctx.showToast(msg),
@@ -2498,6 +2520,7 @@ export function initMonochromeShell(ctx) {
       });
     },
     onLibraryUpdated: () => {
+      renderSidebarPlaylists();
       if (activePage === "library") renderLibrary();
     },
     onTrackStarted: () => {

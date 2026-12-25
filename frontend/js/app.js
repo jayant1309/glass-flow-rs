@@ -2235,19 +2235,29 @@ async function loadHomeFeed(silent = false) {
     if (reqSeq !== homeRequestSeq) return;
     state.homeData = data;
     try {
-      const spList = [...(data.savedPlaylists || []), ...(data.playlists || [])]
+      const spList = [
+        ...(data.personal?.playlists || []),
+        ...(data.savedPlaylists || []),
+        ...(data.playlists || []),
+      ]
         .filter((p) => p && p.id)
         .filter((p, idx, arr) => arr.findIndex((x) => x.id === p.id) === idx);
       if (spList.length > 0) {
-        localStorage.setItem("glass_spotify_playlists_v1", JSON.stringify(spList));
+        const prevRaw = localStorage.getItem("glass_spotify_playlists_v1") || "";
+        const nextRaw = JSON.stringify(spList);
+        localStorage.setItem("glass_spotify_playlists_v1", nextRaw);
         let added = false;
         for (const p of spList) {
+          if (p.source === "spotify-personal") continue;
           if (!state.savedPlaylists.includes(p.id)) {
             state.savedPlaylists.push(p.id);
             added = true;
           }
         }
         if (added) saveState();
+        if (prevRaw !== nextRaw) {
+          window.dispatchEvent(new CustomEvent("glass:spotify-playlists-updated", { detail: spList }));
+        }
       }
     } catch {
       // Ignore storage errors
@@ -5154,11 +5164,13 @@ async function init() {
     }
     let added = false;
     for (const p of merged.spotifyPlaylists) {
+      if (p?.source === "spotify-personal") continue;
       if (p && p.id && !state.savedPlaylists.includes(p.id)) {
         state.savedPlaylists.push(p.id);
         added = true;
       }
     }
+    monochromeShell?.onLibraryUpdated?.();
     if (added) {
       saveState();
       loadHomeFeed(true);

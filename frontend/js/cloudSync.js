@@ -288,6 +288,10 @@ export function initCloudSync({ getQuality, setQuality, showToast }) {
     })
     .catch(() => {});
 
+  window.addEventListener("glass:spotify-playlists-updated", () => {
+    if (current?.signedIn && !syncing) doSync(true);
+  });
+
   setInterval(() => {
     if (current?.signedIn && !syncing) doSync(true);
   }, 60_000);
