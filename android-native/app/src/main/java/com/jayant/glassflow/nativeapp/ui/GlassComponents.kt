@@ -89,7 +89,7 @@ fun AmbientAuroraBackdrop(
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isPlaying) 4600 else 8000, easing = LinearEasing),
+            animation = tween(durationMillis = if (isPlaying) 3200 else 7600, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "breath",
@@ -99,14 +99,19 @@ fun AmbientAuroraBackdrop(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val pulse = if (isPlaying) 0.94f + 0.14f * ((sin(breath) + 1f) * 0.5f) else 0.92f
-            val baseAlpha = (if (palette.isLight) 0.22f else if (isPlaying) 0.42f else 0.26f) * intensity
+            val breathWave = (sin(breath) + 1f) * 0.5f
+            val pulse = if (isPlaying) 0.84f + 0.34f * breathWave else 0.88f
+            val baseAlpha = (if (palette.isLight) 0.28f else if (isPlaying) 0.56f else 0.28f) * intensity
 
-            val c1 = Offset(w * (0.20f + 0.18f * sin(driftA)), h * (0.18f + 0.12f * cos(driftA * 0.8f)))
-            val r1 = w * 1.05f * pulse
+            val c1 = Offset(w * (0.18f + 0.24f * sin(driftA)), h * (0.18f + 0.14f * cos(driftA * 0.8f)))
+            val r1 = w * 0.96f * pulse
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(colors.primary.copy(alpha = baseAlpha), Color.Transparent),
+                    colors = listOf(
+                        colors.primary.copy(alpha = (baseAlpha * 1.1f).coerceAtMost(0.76f)),
+                        colors.primary.copy(alpha = baseAlpha * 0.38f),
+                        Color.Transparent,
+                    ),
                     center = c1,
                     radius = r1,
                 ),
@@ -114,11 +119,15 @@ fun AmbientAuroraBackdrop(
                 center = c1,
             )
 
-            val c2 = Offset(w * (0.82f - 0.16f * sin(driftB)), h * (0.68f - 0.14f * cos(driftB * 0.9f)))
-            val r2 = w * 0.98f * (2f - pulse * 0.86f)
+            val c2 = Offset(w * (0.84f - 0.22f * sin(driftB)), h * (0.68f - 0.16f * cos(driftB * 0.9f)))
+            val r2 = w * 0.92f * (1.18f - 0.28f * breathWave)
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(colors.secondary.copy(alpha = baseAlpha * 0.84f), Color.Transparent),
+                    colors = listOf(
+                        colors.secondary.copy(alpha = (baseAlpha * 0.92f).coerceAtMost(0.68f)),
+                        colors.secondary.copy(alpha = baseAlpha * 0.28f),
+                        Color.Transparent,
+                    ),
                     center = c2,
                     radius = r2,
                 ),
@@ -126,11 +135,14 @@ fun AmbientAuroraBackdrop(
                 center = c2,
             )
 
-            val c3 = Offset(w * (0.48f + 0.22f * cos(driftA * 0.7f)), h * (0.44f + 0.16f * sin(driftB * 0.6f)))
-            val r3 = w * 0.88f * pulse
+            val c3 = Offset(w * (0.50f + 0.26f * cos(driftA * 0.7f)), h * (0.44f + 0.18f * sin(driftB * 0.6f)))
+            val r3 = w * 0.82f * pulse
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(colors.tertiary.copy(alpha = baseAlpha * 0.66f), Color.Transparent),
+                    colors = listOf(
+                        colors.tertiary.copy(alpha = (baseAlpha * 0.75f).coerceAtMost(0.56f)),
+                        Color.Transparent,
+                    ),
                     center = c3,
                     radius = r3,
                 ),
@@ -142,8 +154,7 @@ fun AmbientAuroraBackdrop(
 }
 
 /**
- * Replaces the old chunky equalizer bars: a soft dual-tone breathing aurora halo
- * behind the hero album cover while audio plays.
+ * Lush dual-tone breathing aurora halo blooming visibly around all 4 edges of the hero cover.
  */
 @Composable
 fun BreathingCoverHalo(
@@ -156,31 +167,39 @@ fun BreathingCoverHalo(
         initialValue = 0f,
         targetValue = (2 * PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isPlaying) 3800 else 7200, easing = LinearEasing),
+            animation = tween(durationMillis = if (isPlaying) 2800 else 7200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "haloPhase",
     )
 
-    Canvas(modifier = modifier.size(380.dp)) {
-        val pulse = if (isPlaying) 0.88f + 0.18f * ((sin(phase) + 1f) * 0.5f) else 0.78f
-        val alpha = if (isPlaying) 0.44f else 0.18f
-        val r1 = (size.minDimension * 0.52f) * pulse
-        val c1 = Offset(size.width * (0.48f + 0.05f * cos(phase)), size.height * (0.50f + 0.04f * sin(phase)))
+    Canvas(modifier = modifier.size(440.dp)) {
+        val wave = (sin(phase) + 1f) * 0.5f
+        val pulse = if (isPlaying) 0.84f + 0.26f * wave else 0.76f
+        val alpha = if (isPlaying) 0.50f + 0.24f * wave else 0.20f
+        val r1 = (size.minDimension * 0.50f) * pulse
+        val c1 = Offset(size.width * (0.47f + 0.07f * cos(phase)), size.height * (0.50f + 0.05f * sin(phase)))
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(colors.primary.copy(alpha = alpha), Color.Transparent),
+                colors = listOf(
+                    colors.primary.copy(alpha = alpha.coerceAtMost(0.76f)),
+                    colors.primary.copy(alpha = alpha * 0.36f),
+                    Color.Transparent,
+                ),
                 center = c1,
                 radius = r1,
             ),
             radius = r1,
             center = c1,
         )
-        val r2 = (size.minDimension * 0.44f) * (1.06f - 0.10f * ((sin(phase) + 1f) * 0.5f))
-        val c2 = Offset(size.width * (0.54f - 0.06f * sin(phase)), size.height * (0.48f + 0.05f * cos(phase)))
+        val r2 = (size.minDimension * 0.46f) * (1.08f - 0.16f * wave)
+        val c2 = Offset(size.width * (0.55f - 0.08f * sin(phase)), size.height * (0.48f + 0.06f * cos(phase)))
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(colors.secondary.copy(alpha = alpha * 0.65f), Color.Transparent),
+                colors = listOf(
+                    colors.secondary.copy(alpha = (alpha * 0.78f).coerceAtMost(0.62f)),
+                    Color.Transparent,
+                ),
                 center = c2,
                 radius = r2,
             ),

@@ -570,114 +570,147 @@ fun GlassFlowApp(
             }
         }
 
-        // Fullscreen Open Apple Music Liquid Now Playing Sheet (slides continuously from 0f..1f)
-        if (p > 0.005f || playerExpanded) {
-            NowPlayingStage(
-                playback = playback,
-                palette = palette,
-                artworkColors = artworkColors,
-                isLiked = store.isLiked(playback.activeTrack),
-                lyricsOpen = lyricsOpen,
-                queueOpen = queueOpen,
-                cdMode = cdMode,
-                statusTop = statusTop,
-                navBottom = navBottom,
-                onCollapse = {
-                    dismissDragPx = 0f
-                    playerExpanded = false
-                    lyricsOpen = false
-                },
-                onToggleCdMode = { cdMode = !cdMode },
-                onSelectIndex = { player.playIndex(it) },
-                onTogglePlay = { player.togglePlayPause() },
-                onPrev = { player.skipPrevious() },
-                onNext = { player.skipNext() },
-                onSeek = { player.seekTo(it) },
-                onToggleLike = {
-                    playback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
-                },
-                onOpenAddPlaylist = { addPlaylistOpen = true },
-                onOpenMore = { moreOpen = true },
-                onToggleLyrics = { lyricsOpen = !lyricsOpen; if (lyricsOpen) queueOpen = false },
-                onOpenDevices = {
-                    devicesOpen = true
-                    refreshConnectPeers(runScan = true)
-                },
-                onToggleQueue = { queueOpen = !queueOpen },
-                onOpenArtist = {
-                    playback.activeTrack?.artist?.let { openArtist(it) }
-                },
-                onPullDragDelta = { dy ->
-                    dismissDragPx = (dismissDragPx + dy).coerceIn(0f, fullHeightPx)
-                },
-                onPullRelease = { shouldDismiss ->
-                    val releaseP = (expandAnim.value - (dismissDragPx / fullHeightPx)).coerceIn(0f, 1f)
-                    val dismiss = shouldDismiss || releaseP < 0.72f
-                    scope.launch {
-                        expandAnim.snapTo(releaseP)
-                        dismissDragPx = 0f
-                        if (dismiss) {
+        // Dock-origin expanding container: literally grows OUT of the mini-dock rect
+        // (12dp inset, 64dp height, navBottom+80dp from bottom, 22dp radius) to fill the screen!
+        val fullWidthDp = maxWidth
+        val fullHeightDp = maxHeight
+        val dockBottomOffsetDp = navBottom + 80.dp
+        val dockHeightDp = 64.dp
+        val dockTopDp = (fullHeightDp - dockBottomOffsetDp - dockHeightDp).coerceAtLeast(0.dp)
+        val curTopDp = dockTopDp * (1f - p)
+        val curHorizPadDp = 12.dp * (1f - p)
+        val curHeightDp = dockHeightDp + (fullHeightDp - dockHeightDp) * p
+        val curRadiusDp = 22.dp * (1f - p)
+        val stageAlpha = ((p - 0.08f) / 0.50f).coerceIn(0f, 1f)
+        val miniAlpha = (1f - p * 3.8f).coerceIn(0f, 1f)
+
+        Box(
+            modifier = Modifier
+                .offset(x = curHorizPadDp, y = curTopDp)
+                .width(fullWidthDp - curHorizPadDp * 2)
+                .height(curHeightDp)
+                .zIndex(30f)
+                .shadow(
+                    elevation = if (p < 0.99f) (18f * (1f - p * 0.4f)).dp else 0.dp,
+                    shape = RoundedCornerShape(curRadiusDp),
+                )
+                .clip(RoundedCornerShape(curRadiusDp))
+                .background(if (p < 0.04f) palette.surfaceStrong else palette.bg)
+                .border(
+                    width = if (p < 0.95f) (1f * (1f - p)).dp else 0.dp,
+                    color = palette.border.copy(alpha = (palette.border.alpha * (1f - p)).coerceIn(0f, 1f)),
+                    shape = RoundedCornerShape(curRadiusDp),
+                ),
+        ) {
+            if (p > 0.01f || playerExpanded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = stageAlpha
+                            val s = 0.94f + 0.06f * p
+                            scaleX = s
+                            scaleY = s
+                        },
+                ) {
+                    NowPlayingStage(
+                        playback = playback,
+                        palette = palette,
+                        artworkColors = artworkColors,
+                        isLiked = store.isLiked(playback.activeTrack),
+                        lyricsOpen = lyricsOpen,
+                        queueOpen = queueOpen,
+                        cdMode = cdMode,
+                        statusTop = statusTop,
+                        navBottom = navBottom,
+                        onCollapse = {
+                            dismissDragPx = 0f
                             playerExpanded = false
                             lyricsOpen = false
-                        }
-                        expandAnim.animateTo(
-                            targetValue = if (dismiss) 0f else 1f,
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f),
-                        )
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(20f)
-                    .graphicsLayer {
-                        translationY = (1f - p) * fullHeightPx
-                        if (p < 0.995f) {
-                            shape = RoundedCornerShape((28f * (1f - p)).dp)
-                            clip = true
-                        }
+                        },
+                        onToggleCdMode = { cdMode = !cdMode },
+                        onSelectIndex = { player.playIndex(it) },
+                        onTogglePlay = { player.togglePlayPause() },
+                        onPrev = { player.skipPrevious() },
+                        onNext = { player.skipNext() },
+                        onSeek = { player.seekTo(it) },
+                        onToggleLike = {
+                            playback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
+                        },
+                        onOpenAddPlaylist = { addPlaylistOpen = true },
+                        onOpenMore = { moreOpen = true },
+                        onToggleLyrics = { lyricsOpen = !lyricsOpen; if (lyricsOpen) queueOpen = false },
+                        onOpenDevices = {
+                            devicesOpen = true
+                            refreshConnectPeers(runScan = true)
+                        },
+                        onToggleQueue = { queueOpen = !queueOpen },
+                        onOpenArtist = {
+                            playback.activeTrack?.artist?.let { openArtist(it) }
+                        },
+                        onPullDragDelta = { dy ->
+                            dismissDragPx = (dismissDragPx + dy).coerceIn(0f, fullHeightPx)
+                        },
+                        onPullRelease = { shouldDismiss ->
+                            val releaseP = (expandAnim.value - (dismissDragPx / fullHeightPx)).coerceIn(0f, 1f)
+                            val dismiss = shouldDismiss || releaseP < 0.72f
+                            scope.launch {
+                                expandAnim.snapTo(releaseP)
+                                dismissDragPx = 0f
+                                if (dismiss) {
+                                    playerExpanded = false
+                                    lyricsOpen = false
+                                }
+                                expandAnim.animateTo(
+                                    targetValue = if (dismiss) 0f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 260f),
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+
+            if (miniAlpha > 0.01f) {
+                GlassDock(
+                    playback = playback,
+                    palette = palette,
+                    accent = accent,
+                    isExpanded = false,
+                    isLiked = store.isLiked(playback.activeTrack),
+                    lyricsOpen = false,
+                    queueOpen = false,
+                    onExpand = { playerExpanded = true },
+                    onCollapse = { playerExpanded = false; lyricsOpen = false },
+                    onTogglePlay = { player.togglePlayPause() },
+                    onPrev = { player.skipPrevious() },
+                    onNext = { player.skipNext() },
+                    onSeek = { player.seekTo(it) },
+                    onToggleLike = {
+                        playback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
                     },
-            )
+                    onOpenAddPlaylist = { addPlaylistOpen = true },
+                    onToggleLyrics = { lyricsOpen = true; playerExpanded = true },
+                    onToggleQueue = { queueOpen = true },
+                    onOpenDevices = {
+                        devicesOpen = true
+                        refreshConnectPeers(runScan = true)
+                    },
+                    onOpenArtist = {
+                        playback.activeTrack?.artist?.let { openArtist(it) }
+                    },
+                    onOpenMore = { moreOpen = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.Center)
+                        .graphicsLayer { alpha = miniAlpha },
+                )
+            }
         }
 
-        // Compact Floating Mini-Dock (fades & glides away cleanly as Now Playing rises)
+        // Floating 4-Tab Pill Bottom Navigation with Sliding Spring Indicator
         if (chromeAlpha > 0.01f) {
-            GlassDock(
-                playback = playback,
-                palette = palette,
-                accent = accent,
-                isExpanded = false,
-                isLiked = store.isLiked(playback.activeTrack),
-                lyricsOpen = false,
-                queueOpen = false,
-                onExpand = { playerExpanded = true },
-                onCollapse = { playerExpanded = false; lyricsOpen = false },
-                onTogglePlay = { player.togglePlayPause() },
-                onPrev = { player.skipPrevious() },
-                onNext = { player.skipNext() },
-                onSeek = { player.seekTo(it) },
-                onToggleLike = {
-                    playback.activeTrack?.let { tr -> scope.launch { store.toggleLike(tr) } }
-                },
-                onOpenAddPlaylist = { addPlaylistOpen = true },
-                onToggleLyrics = { lyricsOpen = true; playerExpanded = true },
-                onToggleQueue = { queueOpen = true },
-                onOpenDevices = {
-                    devicesOpen = true
-                    refreshConnectPeers(runScan = true)
-                },
-                onOpenArtist = {
-                    playback.activeTrack?.artist?.let { openArtist(it) }
-                },
-                onOpenMore = { moreOpen = true },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 12.dp, end = 12.dp, bottom = navBottom + 80.dp)
-                    .graphicsLayer {
-                        alpha = chromeAlpha
-                        translationY = p * with(density) { 48.dp.toPx() }
-                    }
-                    .zIndex(30f),
-            )
 
             // Floating 4-Tab Pill Bottom Navigation with Sliding Spring Indicator
             BoxWithConstraints(
@@ -891,7 +924,8 @@ fun GlassFlowApp(
                                 connectStatus = "${peer.name} has nothing queued yet"
                             } else {
                                 GlassApi.connectSendPeerAction(peer.ip, peer.port, "pause")
-                                player.applyRemoteSnapshot(snap)
+                                // Explicitly resume playback on this phone when user taps Pull Here
+                                player.applyRemoteSnapshot(snap.copy(isPlaying = true))
                                 playerExpanded = true
                                 devicesOpen = false
                                 showToast("Pulled from ${peer.name}")

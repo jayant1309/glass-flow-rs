@@ -184,7 +184,7 @@ class PlaybackController(
                 }
                 store.recordRecent(currentTrack.copy(id = resolvedId))
 
-                // Populate live codec/bitrate badge & pre-cache next track head in RAM
+                // Populate live codec/bitrate badge & pre-cache current head
                 launch {
                     try {
                         val prep = GlassApi.prepare(resolvedId, qVal)
@@ -193,6 +193,34 @@ class PlaybackController(
                         }
                     } catch (_: Throwable) {
                         // Optional metadata
+                    }
+                }
+
+                // Pre-resolve & pre-warm adjacent queue tracks so Next/Prev skip starts in ~50ms
+                listOf(index + 1, index - 1).forEach { adjIdx ->
+                    val adjTrack = _state.value.queue.getOrNull(adjIdx) ?: return@forEach
+                    launch {
+                        try {
+                            val adjId = if (!adjTrack.id.isNullOrBlank()) {
+                                adjTrack.id
+                            } else {
+                                val res = GlassApi.resolveTrack(adjTrack)
+                                val q = _state.value.queue.toMutableList()
+                                if (adjIdx in q.indices && q[adjIdx].stableKey == adjTrack.stableKey) {
+                                    q[adjIdx] = q[adjIdx].copy(
+                                        id = res.videoId,
+                                        duration = if (q[adjIdx].duration > 0) q[adjIdx].duration else res.duration,
+                                        thumbnail = q[adjIdx].thumbnail.ifBlank { res.thumbnail },
+                                        thumbnailFallback = q[adjIdx].thumbnailFallback.ifBlank { res.thumbnailFallback },
+                                    )
+                                    _state.value = _state.value.copy(queue = q)
+                                }
+                                res.videoId
+                            }
+                            GlassApi.prepare(adjId, qVal)
+                        } catch (_: Throwable) {
+                            // Best-effort prewarm
+                        }
                     }
                 }
                 prefetchNeighbor(index + 1)
