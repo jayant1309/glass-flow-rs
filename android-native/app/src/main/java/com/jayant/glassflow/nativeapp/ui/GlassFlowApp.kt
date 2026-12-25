@@ -275,27 +275,45 @@ fun GlassFlowApp(
             ) { tab ->
                 val padBottom = navBottom + 162.dp
                 when (tab) {
-                    AppTab.HOME -> HomeScreen(
-                        home = homeData,
-                        recentTracks = storeState.recentTracks,
-                        tasteArtists = storeState.tasteArtists,
-                        loading = homeLoading,
-                        palette = palette,
-                        accent = accent,
-                        activeTrackKey = playback.activeTrack?.stableKey,
-                        isPlaying = playback.isPlaying,
-                        contentBottomPad = padBottom,
-                        onRefresh = { loadHome(System.currentTimeMillis()) },
-                        onToggleTasteArtist = { name ->
-                            scope.launch {
-                                store.toggleTasteArtist(name)
-                                loadHome(System.currentTimeMillis())
-                            }
-                        },
-                        onPlayTracks = { list, idx -> player.playQueue(list, idx) },
-                        onOpenAlbum = ::openAlbum,
-                        onOpenMix = { detailSheet = it },
-                    )
+                    AppTab.HOME -> {
+                        val likedKeys = remember(storeState.likedTracks) {
+                            storeState.likedTracks.map { it.stableKey }.toSet()
+                        }
+                        HomeScreen(
+                            home = homeData,
+                            recentTracks = storeState.recentTracks,
+                            likedKeys = likedKeys,
+                            tasteArtists = storeState.tasteArtists,
+                            loading = homeLoading,
+                            palette = palette,
+                            accent = accent,
+                            activeTrackKey = playback.activeTrack?.stableKey,
+                            isPlaying = playback.isPlaying,
+                            contentBottomPad = padBottom,
+                            onRefresh = { loadHome(System.currentTimeMillis()) },
+                            onToggleTasteArtist = { name ->
+                                scope.launch {
+                                    store.toggleTasteArtist(name)
+                                    loadHome(System.currentTimeMillis())
+                                }
+                            },
+                            onPlayTracks = { list, idx -> player.playQueue(list, idx) },
+                            onPlayAndExpand = { list, idx ->
+                                val picked = list.getOrNull(idx)
+                                val alreadyActive = picked != null && picked.stableKey == playback.activeTrack?.stableKey
+                                if (alreadyActive) {
+                                    if (!playback.isPlaying) player.togglePlayPause()
+                                } else {
+                                    player.playQueue(list, idx)
+                                }
+                                playerExpanded = true
+                            },
+                            onTogglePlayPause = { player.togglePlayPause() },
+                            onToggleLike = { track -> scope.launch { store.toggleLike(track) } },
+                            onOpenAlbum = ::openAlbum,
+                            onOpenMix = { detailSheet = it },
+                        )
+                    }
                     AppTab.EXPLORE -> ExploreScreen(
                         explore = exploreData,
                         loading = exploreLoading,

@@ -93,6 +93,7 @@ private val GENRE_CARDS = listOf(
 fun HomeScreen(
     home: PersonalizedHomeResponse?,
     recentTracks: List<Track>,
+    likedKeys: Set<String>,
     tasteArtists: List<String>,
     loading: Boolean,
     palette: GlassPalette,
@@ -103,6 +104,9 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onToggleTasteArtist: (String) -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
+    onPlayAndExpand: (List<Track>, Int) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onToggleLike: (Track) -> Unit,
     onOpenAlbum: (ExploreAlbum) -> Unit,
     onOpenMix: (PlaylistDetail) -> Unit,
 ) {
@@ -228,15 +232,18 @@ fun HomeScreen(
 
         val recTracks = home?.recommendedTracks.orEmpty()
         if (recTracks.isNotEmpty()) {
-            item { SectionHeader("Quick Picks", palette) }
-            itemsIndexed(recTracks) { idx, tr ->
-                TrackRowCard(
-                    track = tr,
+            item {
+                QuickPicksStack(
+                    tracks = recTracks,
+                    likedKeys = likedKeys,
+                    activeTrackKey = activeTrackKey,
+                    isPlaying = isPlaying,
                     palette = palette,
                     accent = accent,
-                    isCurrent = tr.stableKey == activeTrackKey,
-                    isPlaying = isPlaying,
-                    onClick = { onPlayTracks(recTracks, idx) },
+                    onPlayOnly = onPlayTracks,
+                    onPlayAndExpand = onPlayAndExpand,
+                    onTogglePlayPause = onTogglePlayPause,
+                    onToggleLike = onToggleLike,
                 )
             }
         } else if (loading) {
