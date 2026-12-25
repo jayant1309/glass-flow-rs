@@ -1154,6 +1154,9 @@ function scheduleNeighborPrefetch() {
       if (!tr) return;
 
       const cacheKey = `${tr.id || trackNormKey(tr)}|${q}`;
+      if (offset === 1 && idx === state.activeIndex + 1 && state.quality === q && tr.id) {
+        audio.preloadNext(tr, q);
+      }
       if (preparedKeys.has(cacheKey)) return;
 
       try {
@@ -1172,6 +1175,9 @@ function scheduleNeighborPrefetch() {
         };
         preparedKeys.add(`${tr.id}|${q}`);
         preparedKeys.add(cacheKey);
+        if (offset === 1 && idx === state.activeIndex + 1 && state.quality === q && tr.id) {
+          audio.preloadNext(tr, q);
+        }
         saveState();
       } catch {
         // Non-fatal background prefetch miss
@@ -2293,6 +2299,27 @@ async function loadHomeFeed(silent = false) {
     );
     dom.homeRecommendedGrid.appendChild(rFrag);
     recordShownTracks(rec);
+    // Warm stream cache for the first visible track so cold first-tap starts near-instantly.
+    const firstWarm = rec[0] || data.personal?.topTracks?.[0];
+    if (firstWarm && !getActiveTrack()) {
+      const q = state.quality;
+      const warmKey = `${firstWarm.id || trackNormKey(firstWarm)}|${q}`;
+      if (!preparedKeys.has(warmKey)) {
+        prepareTrack({
+          videoId: firstWarm.id || "",
+          title: firstWarm.title || "",
+          artist: firstWarm.artist || "",
+          duration: firstWarm.duration || 0,
+          quality: q,
+        })
+          .then((res) => {
+            if (!firstWarm.id && res.videoId) firstWarm.id = res.videoId;
+            if (firstWarm.id) preparedKeys.add(`${firstWarm.id}|${q}`);
+            preparedKeys.add(warmKey);
+          })
+          .catch(() => {});
+      }
+    }
     monochromeShell?.applyHomeSectionVisibility?.();
     monochromeShell?.onHomeDataLoaded?.(data);
     syncPlayingTrackRows();
@@ -3673,6 +3700,7 @@ function handleIncomingCommand(cmd) {
       audio.pause();
       break;
     case "toggle":
+    case "togglePlay":
       if (!audio.el.src && state.queue.length > 0) {
         playTrackAt(Math.max(0, state.activeIndex), true);
       } else {

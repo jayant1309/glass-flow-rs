@@ -558,6 +558,7 @@ export class AudioEngine {
     const spare = this._spareEl;
     if (!spare.paused) return;
     this._preloadedKey = key;
+    spare.preload = "auto";
     spare.src = getStreamUrl(track.id, quality);
     spare.load();
   }
@@ -678,11 +679,14 @@ export class AudioEngine {
   ) {
     if (!track || !track.id) return;
     this.cancelFade();
+    const key = `${track.id}|${quality}`;
     const spare = this._spareEl;
-    if (spare && spare.getAttribute("src") && this._preloadedKey !== `${track.id}|${quality}`) {
-      this._resetDeck(spare);
-      this._preloadedKey = "";
-    }
+    const canPromoteSpare =
+      !refresh &&
+      resumeTime <= 0 &&
+      this._preloadedKey === key &&
+      spare &&
+      Boolean(spare.getAttribute("src"));
 
     this.currentTrack = track;
     this.currentQuality = quality;
@@ -693,8 +697,35 @@ export class AudioEngine {
     }
     this.pendingSeekTime = resumeTime > 0 ? resumeTime : 0;
 
-    this.el.src = getStreamUrl(track.id, quality, refresh);
-    this.el.load();
+    if (canPromoteSpare) {
+      // Promote already-buffered spare deck directly for near-instant skip startup.
+      const outIdx = this.activeDeck;
+      const inIdx = this._spareDeckIndex;
+      const outDeck = this.decks[outIdx];
+      this.activeDeck = inIdx;
+      this._preloadedKey = "";
+      this._resetDeck(outDeck);
+      if (this.audioCtx && this.deckGains[inIdx]) {
+        const now = this.audioCtx.currentTime;
+        this.deckGains[inIdx].gain.cancelScheduledValues(now);
+        this.deckGains[inIdx].gain.setValueAtTime(1.0, now);
+      }
+      if (this.el.readyState > 0) {
+        try {
+          this.el.currentTime = 0;
+        } catch {}
+      }
+    } else {
+      if (spare && spare.getAttribute("src") && this._preloadedKey !== key) {
+        this._resetDeck(spare);
+        this._preloadedKey = "";
+      }
+      this.el.preload = "auto";
+      this.el.src = getStreamUrl(track.id, quality, refresh);
+      if (!autoplay) {
+        this.el.load();
+      }
+    }
     this.updateMediaSession(track);
 
     if (autoplay) {

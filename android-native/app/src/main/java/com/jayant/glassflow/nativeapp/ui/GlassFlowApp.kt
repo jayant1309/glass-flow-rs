@@ -113,8 +113,10 @@ fun GlassFlowApp(
 
     var remotePeer by remember { mutableStateOf<ConnectPeerDevice?>(null) }
     var remoteSnapshot by remember { mutableStateOf<ConnectPlaybackSnapshot?>(null) }
+    var remoteLyrics by remember { mutableStateOf<com.jayant.glassflow.nativeapp.LyricsResponse?>(null) }
+    var remoteLyricsLoading by remember { mutableStateOf(false) }
     val palette = themeById(storeState.themeId)
-    val displayedPlayback = remember(playback, remotePeer, remoteSnapshot) {
+    val displayedPlayback = remember(playback, remotePeer, remoteSnapshot, remoteLyrics, remoteLyricsLoading) {
         val rp = remotePeer
         val rs = remoteSnapshot
         if (rp != null && rs != null) {
@@ -134,8 +136,8 @@ fun GlassFlowApp(
                     "one" -> RepeatMode.ONE
                     else -> RepeatMode.OFF
                 },
-                lyrics = playback.lyrics,
-                lyricsLoading = playback.lyricsLoading,
+                lyrics = remoteLyrics,
+                lyricsLoading = remoteLyricsLoading,
             )
         } else {
             playback
@@ -370,6 +372,29 @@ fun GlassFlowApp(
         }
     }
 
+    // Keep lyrics synced to the active track playing on the remote peer
+    val remoteActiveTrack = remember(remotePeer, remoteSnapshot?.activeIndex, remoteSnapshot?.queue) {
+        if (remotePeer == null) null
+        else remoteSnapshot?.let { rs -> rs.queue.getOrNull(rs.activeIndex) }
+    }
+    LaunchedEffect(remotePeer?.deviceId, remoteActiveTrack?.stableKey) {
+        val rTrack = remoteActiveTrack
+        if (remotePeer == null || rTrack == null) {
+            remoteLyrics = null
+            remoteLyricsLoading = false
+            return@LaunchedEffect
+        }
+        remoteLyrics = null
+        remoteLyricsLoading = true
+        try {
+            remoteLyrics = GlassApi.lyrics(rTrack)
+        } catch (_: Throwable) {
+            remoteLyrics = null
+        } finally {
+            remoteLyricsLoading = false
+        }
+    }
+
     fun sendRemoteOrLocal(command: ConnectRemoteCommand, localFallback: () -> Unit) {
         val rp = remotePeer
         if (rp == null) {
@@ -382,13 +407,27 @@ fun GlassFlowApp(
                 showToast("Could not reach ${rp.name}")
             } else {
                 // Quick refresh so UI reflects the remote change immediately
-                delay(220L)
+                delay(180L)
                 try {
                     remoteSnapshot = GlassApi.connectFetchPeerState(rp.ip, rp.port)
                 } catch (_: Throwable) {
                     // Next poll picks it up
                 }
             }
+        }
+    }
+
+    fun playTracksOrRemote(list: List<com.jayant.glassflow.nativeapp.Track>, idx: Int) {
+        if (list.isEmpty()) return
+        val safeIdx = idx.coerceIn(0, list.lastIndex)
+        if (remotePeer != null) {
+            val window = list.take(60)
+            val start = safeIdx.coerceIn(0, window.lastIndex)
+            sendRemoteOrLocal(
+                ConnectRemoteCommand(action = "playPlaylist", tracks = window, startIndex = start)
+            ) {}
+        } else {
+            player.playQueue(list, safeIdx)
         }
     }
 
@@ -411,6 +450,10 @@ fun GlassFlowApp(
                 if (res.latestSeq > sinceSeq) sinceSeq = res.latestSeq
                 for (entry in res.commands) {
                     val cmd = entry.command
+                    if (cmd.action.isNotBlank() && remotePeer != null) {
+                        remotePeer = null
+                        remoteSnapshot = null
+                    }
                     when (cmd.action) {
                         "transferIn" -> cmd.snapshot?.let { snap ->
                             player.applyRemoteSnapshot(snap)
@@ -419,7 +462,7 @@ fun GlassFlowApp(
                         }
                         "play" -> player.play()
                         "pause" -> player.pause()
-                        "togglePlay" -> player.togglePlayPause()
+                        "toggle", "togglePlay" -> player.togglePlayPause()
                         "next" -> player.skipNext()
                         "prev" -> player.skipPrevious()
                         "seek" -> cmd.position?.let { player.seekTo((it * 1000.0).toLong()) }
@@ -428,6 +471,7 @@ fun GlassFlowApp(
                         "playPlaylist" -> cmd.tracks?.takeIf { it.isNotEmpty() }?.let { list ->
                             player.playQueue(list, cmd.startIndex ?: 0)
                         }
+                        "removeFromQueue" -> cmd.index?.let { player.removeFromQueue(it) }
                         "setShuffle" -> {
                             val explicit = cmd.shuffle
                             if (explicit != null) player.setShuffle(explicit) else player.toggleShuffle()
@@ -550,8 +594,8 @@ fun GlassFlowApp(
                             loading = homeLoading,
                             palette = palette,
                             accent = accent,
-                            activeTrackKey = playback.activeTrack?.stableKey,
-                            isPlaying = playback.isPlaying,
+                            activeTrackKey = displayedPlayback.activeTrack?.stableKey,
+                            isPlaying = displayedPlayback.isPlaying,
                             contentBottomPad = padBottom,
                             onRefresh = { loadHome(System.currentTimeMillis()) },
                             onOpenDevices = {
@@ -565,18 +609,26 @@ fun GlassFlowApp(
                                     loadHome(System.currentTimeMillis())
                                 }
                             },
-                            onPlayTracks = { list, idx -> player.playQueue(list, idx) },
+                            onPlayTracks = { list, idx -> playTracksOrRemote(list, idx) },
                             onPlayAndExpand = { list, idx ->
                                 val picked = list.getOrNull(idx)
-                                val alreadyActive = picked != null && picked.stableKey == playback.activeTrack?.stableKey
+                                val alreadyActive = picked != null && picked.stableKey == displayedPlayback.activeTrack?.stableKey
                                 if (alreadyActive) {
-                                    if (!playback.isPlaying) player.togglePlayPause()
+                                    if (!displayedPlayback.isPlaying) {
+                                        sendRemoteOrLocal(ConnectRemoteCommand(action = "play")) {
+                                            player.togglePlayPause()
+                                        }
+                                    }
                                 } else {
-                                    player.playQueue(list, idx)
+                                    playTracksOrRemote(list, idx)
                                 }
                                 playerExpanded = true
                             },
-                            onTogglePlayPause = { player.togglePlayPause() },
+                            onTogglePlayPause = {
+                                sendRemoteOrLocal(ConnectRemoteCommand(action = "toggle")) {
+                                    player.togglePlayPause()
+                                }
+                            },
                             onToggleLike = { track -> scope.launch { store.toggleLike(track) } },
                             onOpenAlbum = ::openAlbum,
                             onOpenMix = { detailSheet = it },
@@ -588,8 +640,8 @@ fun GlassFlowApp(
                         loading = exploreLoading,
                         palette = palette,
                         accent = accent,
-                        activeTrackKey = playback.activeTrack?.stableKey,
-                        isPlaying = playback.isPlaying,
+                        activeTrackKey = displayedPlayback.activeTrack?.stableKey,
+                        isPlaying = displayedPlayback.isPlaying,
                         contentBottomPad = padBottom,
                         onRefresh = { loadExplore(true) },
                         onOpenDevices = {
@@ -598,7 +650,7 @@ fun GlassFlowApp(
                         },
                         onOpenSettings = { settingsOpen = true },
                         onOpenAlbum = ::openAlbum,
-                        onPlayTracks = { list, idx -> player.playQueue(list, idx) },
+                        onPlayTracks = { list, idx -> playTracksOrRemote(list, idx) },
                     )
                     AppTab.LIBRARY -> LibraryScreen(
                         likedTracks = storeState.likedTracks,
@@ -607,11 +659,11 @@ fun GlassFlowApp(
                         spotifyPlaylists = (homeData?.savedPlaylists.orEmpty() + homeData?.playlists.orEmpty()).distinctBy { it.id },
                         palette = palette,
                         accent = accent,
-                        activeTrackKey = playback.activeTrack?.stableKey,
-                        isPlaying = playback.isPlaying,
+                        activeTrackKey = displayedPlayback.activeTrack?.stableKey,
+                        isPlaying = displayedPlayback.isPlaying,
                         contentBottomPad = padBottom,
                         onOpenSettings = { settingsOpen = true },
-                        onPlayTracks = { list, idx -> player.playQueue(list, idx) },
+                        onPlayTracks = { list, idx -> playTracksOrRemote(list, idx) },
                         onOpenPlaylist = { pl ->
                             detailSheet = PlaylistDetail(id = pl.id, name = pl.name, subtitle = "${pl.tracks.size} songs", cover = pl.cover, tracks = pl.tracks)
                         },
@@ -647,11 +699,11 @@ fun GlassFlowApp(
                     AppTab.SEARCH -> SearchScreen(
                         palette = palette,
                         accent = accent,
-                        activeTrackKey = playback.activeTrack?.stableKey,
-                        isPlaying = playback.isPlaying,
+                        activeTrackKey = displayedPlayback.activeTrack?.stableKey,
+                        isPlaying = displayedPlayback.isPlaying,
                         contentBottomPad = padBottom,
                         onOpenSettings = { settingsOpen = true },
-                        onPlayTracks = { list, idx -> player.playQueue(list, idx) },
+                        onPlayTracks = { list, idx -> playTracksOrRemote(list, idx) },
                         onOpenAlbum = ::openAlbum,
                         onOpenArtist = ::openArtist,
                     )
@@ -725,7 +777,7 @@ fun GlassFlowApp(
                             }
                         },
                         onTogglePlay = {
-                            sendRemoteOrLocal(ConnectRemoteCommand(action = "togglePlay")) {
+                            sendRemoteOrLocal(ConnectRemoteCommand(action = "toggle")) {
                                 player.togglePlayPause()
                             }
                         },
@@ -794,7 +846,7 @@ fun GlassFlowApp(
                     onExpand = { playerExpanded = true },
                     onCollapse = { playerExpanded = false; lyricsOpen = false },
                     onTogglePlay = {
-                        sendRemoteOrLocal(ConnectRemoteCommand(action = "togglePlay")) {
+                        sendRemoteOrLocal(ConnectRemoteCommand(action = "toggle")) {
                             player.togglePlayPause()
                         }
                     },
@@ -928,24 +980,54 @@ fun GlassFlowApp(
         // Native Modal Sheets
         if (queueOpen) {
             QueueBottomSheet(
-                playback = playback,
+                playback = displayedPlayback,
                 palette = palette,
                 accent = accent,
                 onDismiss = { queueOpen = false },
-                onJump = { idx -> player.playIndex(idx); queueOpen = false },
-                onRemove = { player.removeFromQueue(it) },
-                onClearUpcoming = { player.clearUpcoming() },
+                onJump = { idx ->
+                    sendRemoteOrLocal(ConnectRemoteCommand(action = "playIndex", index = idx)) {
+                        player.playIndex(idx)
+                    }
+                    queueOpen = false
+                },
+                onRemove = { idx ->
+                    sendRemoteOrLocal(ConnectRemoteCommand(action = "removeFromQueue", index = idx)) {
+                        player.removeFromQueue(idx)
+                    }
+                },
+                onClearUpcoming = {
+                    if (remotePeer == null) player.clearUpcoming()
+                    else showToast("Clear queue on ${remotePeer?.name}")
+                },
             )
         }
         if (moreOpen) {
             MoreBottomSheet(
-                playback = playback,
+                playback = displayedPlayback,
                 palette = palette,
                 accent = accent,
                 onDismiss = { moreOpen = false },
-                onToggleShuffle = { player.toggleShuffle() },
-                onCycleRepeat = { player.cycleRepeat() },
-                onSelectQuality = { player.setQuality(it); moreOpen = false },
+                onToggleShuffle = {
+                    sendRemoteOrLocal(ConnectRemoteCommand(action = "setShuffle", shuffle = !displayedPlayback.shuffle)) {
+                        player.toggleShuffle()
+                    }
+                },
+                onCycleRepeat = {
+                    val nextRepeat = when (displayedPlayback.repeat) {
+                        RepeatMode.OFF -> "all"
+                        RepeatMode.ALL -> "one"
+                        RepeatMode.ONE -> "off"
+                    }
+                    sendRemoteOrLocal(ConnectRemoteCommand(action = "setRepeat", repeat = nextRepeat)) {
+                        player.cycleRepeat()
+                    }
+                },
+                onSelectQuality = { q ->
+                    sendRemoteOrLocal(ConnectRemoteCommand(action = "setQuality", quality = q.apiValue)) {
+                        player.setQuality(q)
+                    }
+                    moreOpen = false
+                },
                 onAddToPlaylist = { addPlaylistOpen = true },
             )
         }
@@ -956,10 +1038,10 @@ fun GlassFlowApp(
                 accent = accent,
                 onDismiss = { addPlaylistOpen = false },
                 onPick = { plId ->
-                    playback.activeTrack?.let { tr -> scope.launch { store.addTrackToPlaylist(plId, tr); showToast("Added to playlist") } }
+                    displayedPlayback.activeTrack?.let { tr -> scope.launch { store.addTrackToPlaylist(plId, tr); showToast("Added to playlist") } }
                 },
                 onCreateAndAdd = { name ->
-                    playback.activeTrack?.let { tr ->
+                    displayedPlayback.activeTrack?.let { tr ->
                         scope.launch {
                             val pl = store.createPlaylist(name)
                             store.addTrackToPlaylist(pl.id, tr)
@@ -1037,6 +1119,7 @@ fun GlassFlowApp(
                     showToast("Controlling this phone")
                 },
                 onControlPeer = { peer ->
+                    player.pause()
                     remotePeer = peer
                     devicesOpen = false
                     showToast("Controlling ${peer.name}")
@@ -1101,10 +1184,10 @@ fun GlassFlowApp(
                 artist = ar,
                 palette = palette,
                 accent = accent,
-                activeTrackKey = playback.activeTrack?.stableKey,
-                isPlaying = playback.isPlaying,
+                activeTrackKey = displayedPlayback.activeTrack?.stableKey,
+                isPlaying = displayedPlayback.isPlaying,
                 onDismiss = { artistSheet = null },
-                onPlayTracks = { list, idx -> player.playQueue(list, idx); artistSheet = null },
+                onPlayTracks = { list, idx -> playTracksOrRemote(list, idx); artistSheet = null },
                 onOpenAlbum = { alb -> artistSheet = null; openAlbum(alb) },
                 onOpenArtist = { name, id -> openArtist(name, id) },
             )
@@ -1114,10 +1197,10 @@ fun GlassFlowApp(
                 detail = det,
                 palette = palette,
                 accent = accent,
-                activeTrackKey = playback.activeTrack?.stableKey,
-                isPlaying = playback.isPlaying,
+                activeTrackKey = displayedPlayback.activeTrack?.stableKey,
+                isPlaying = displayedPlayback.isPlaying,
                 onDismiss = { detailSheet = null },
-                onPlayTrack = { list, idx -> player.playQueue(list, idx) },
+                onPlayTrack = { list, idx -> playTracksOrRemote(list, idx) },
                 onOpenArtist = ::openArtist,
             )
         }
