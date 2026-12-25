@@ -909,79 +909,23 @@ fun GlassFlowApp(
             }
         }
 
-        // Floating 4-Tab Pill Bottom Navigation with Sliding Spring Indicator
+        // Floating iOS 26-style Liquid Glass 4-Tab Pill Navigation
         if (chromeAlpha > 0.01f) {
-
-            // Floating 4-Tab Pill Bottom Navigation with Sliding Spring Indicator
-            BoxWithConstraints(
+            LiquidGlassTabBar(
+                currentTab = currentTab,
+                palette = palette,
+                accent = accent,
+                haptics = haptics,
+                onSelectTab = { currentTab = it },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(start = 12.dp, end = 12.dp, bottom = navBottom + 10.dp)
-                    .fillMaxWidth()
-                    .height(62.dp)
                     .graphicsLayer {
                         alpha = chromeAlpha
                         translationY = p * with(density) { 56.dp.toPx() }
                     }
-                    .zIndex(25f)
-                    .shadow(18.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(palette.surfaceStrong)
-                    .border(1.dp, palette.border, CircleShape)
-                    .padding(5.dp),
-            ) {
-                val tabWidth = maxWidth / 4
-                val pillOffset by animateDpAsState(
-                    targetValue = tabWidth * currentTab.ordinal,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
-                    label = "tabPillOffset",
-                )
-                Box(
-                    modifier = Modifier
-                        .offset(x = pillOffset)
-                        .width(tabWidth)
-                        .height(52.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = if (palette.isLight) 0.14f else 0.22f))
-                        .border(0.8.dp, accent.copy(alpha = 0.35f), CircleShape),
-                )
-                Row(modifier = Modifier.fillMaxSize()) {
-                    AppTab.entries.forEach { tab ->
-                        val active = tab == currentTab
-                        val icon = when (tab) {
-                            AppTab.HOME -> Icons.Rounded.Home
-                            AppTab.EXPLORE -> Icons.Rounded.Explore
-                            AppTab.LIBRARY -> Icons.Rounded.LibraryMusic
-                            AppTab.SEARCH -> Icons.Rounded.Search
-                        }
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(52.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    if (currentTab != tab) haptics.tick()
-                                    currentTab = tab
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                icon,
-                                contentDescription = tab.label,
-                                tint = if (active) accent else palette.textSecondary,
-                                modifier = Modifier.size(21.dp),
-                            )
-                            Text(
-                                tab.label,
-                                color = if (active) palette.textPrimary else palette.textSecondary,
-                                fontSize = 10.5.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-            }
+                    .zIndex(25f),
+            )
         }
 
         // Toast Pill
