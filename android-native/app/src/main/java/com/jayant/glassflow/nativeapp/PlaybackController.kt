@@ -274,7 +274,7 @@ class PlaybackController(
 
     fun buildConnectSnapshot(): ConnectPlaybackSnapshot {
         val s = _state.value
-        val rep = when (s.repeatMode) {
+        val rep = when (s.repeat) {
             RepeatMode.OFF -> "off"
             RepeatMode.ALL -> "all"
             RepeatMode.ONE -> "one"
@@ -307,7 +307,7 @@ class PlaybackController(
             queue = snap.queue,
             activeIndex = idx,
             shuffle = snap.shuffle,
-            repeatMode = rep,
+            repeat = rep,
             quality = q,
             error = null,
         )
