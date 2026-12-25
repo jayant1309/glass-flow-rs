@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.delay
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.BaseAudioProcessor
@@ -267,6 +268,20 @@ fun rememberAudioReactiveState(isPlaying: Boolean): AudioReactiveState {
     LaunchedEffect(isPlaying) {
         var lastNanos = 0L
         while (true) {
+            if (!isPlaying &&
+                state.bass < 0.002f &&
+                state.mid < 0.002f &&
+                state.high < 0.002f &&
+                state.beat < 0.002f
+            ) {
+                state.bass = 0f
+                state.mid = 0f
+                state.high = 0f
+                state.beat = 0f
+                lastNanos = 0L
+                delay(180L)
+                continue
+            }
             withFrameNanos { nanos ->
                 val dt = if (lastNanos == 0L) 0.016f
                 else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)

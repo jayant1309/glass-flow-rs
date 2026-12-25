@@ -65,31 +65,36 @@ object OfflineCache {
 
             val outFile = File(dir(context), "${safeId(videoId)}.audio")
             val tmpFile = File(dir(context), "${safeId(videoId)}.tmp")
-            val req = Request.Builder()
-                .url(GlassApi.streamUrl(videoId, quality))
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException("Download HTTP ${resp.code}"))
-                }
-                val body = resp.body ?: return@withContext Result.failure(IllegalStateException("Empty stream"))
-                tmpFile.outputStream().use { out ->
-                    body.byteStream().use { input ->
-                        input.copyTo(out, bufferSize = 32 * 1024)
+            try {
+                val req = Request.Builder()
+                    .url(GlassApi.streamUrl(videoId, quality))
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        return@withContext Result.failure(IllegalStateException("Download HTTP ${resp.code}"))
+                    }
+                    val body = resp.body ?: return@withContext Result.failure(IllegalStateException("Empty stream"))
+                    tmpFile.outputStream().use { out ->
+                        body.byteStream().use { input ->
+                            input.copyTo(out, bufferSize = 32 * 1024)
+                        }
                     }
                 }
-            }
-            if (tmpFile.length() <= 16_384L) {
+                if (tmpFile.length() <= 16_384L) {
+                    tmpFile.delete()
+                    return@withContext Result.failure(IllegalStateException("Downloaded file too small"))
+                }
+                if (outFile.exists()) outFile.delete()
+                if (!tmpFile.renameTo(outFile)) {
+                    tmpFile.copyTo(outFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                Result.success(resolvedTrack)
+            } catch (t: Throwable) {
                 tmpFile.delete()
-                return@withContext Result.failure(IllegalStateException("Downloaded file too small"))
+                Result.failure(t)
             }
-            if (outFile.exists()) outFile.delete()
-            if (!tmpFile.renameTo(outFile)) {
-                tmpFile.copyTo(outFile, overwrite = true)
-                tmpFile.delete()
-            }
-            Result.success(resolvedTrack)
         } catch (t: Throwable) {
             Result.failure(t)
         }

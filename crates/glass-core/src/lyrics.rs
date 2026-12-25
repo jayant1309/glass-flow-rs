@@ -100,9 +100,11 @@ impl LyricsService {
             }
         }
 
-        // 2. Fallback: LRCLIB line-synced / plain lyrics
+        // 2. Fallback: LRCLIB line-synced / plain lyrics (do not cache misses from transient errors)
         let fallback = fetch_lrclib_lyrics(client, &clean_title, &clean_artist, duration).await;
-        self.cache.lock().await.put(cache_key, fallback.clone());
+        if fallback.found {
+            self.cache.lock().await.put(cache_key, fallback.clone());
+        }
         fallback
     }
 }
