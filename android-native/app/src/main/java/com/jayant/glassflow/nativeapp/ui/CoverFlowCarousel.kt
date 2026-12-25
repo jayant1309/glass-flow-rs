@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.jayant.glassflow.nativeapp.Track
+import com.jayant.glassflow.nativeapp.rememberAudioReactiveState
 import com.jayant.glassflow.nativeapp.theme.ArtworkColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -227,7 +228,8 @@ fun CoverFlowCarousel(
             },
         contentAlignment = Alignment.Center,
     ) {
-        // Desktop-style breathing aurora halo pulsing softly behind the hero cover
+        // Desktop-style music-reactive aurora halo pulsing behind the hero cover
+        val audio = rememberAudioReactiveState(isPlaying)
         BreathingCoverHalo(
             colors = artworkColors,
             isPlaying = isPlaying,
@@ -257,9 +259,10 @@ fun CoverFlowCarousel(
                     .size(cardSizeDp)
                     .zIndex(z)
                     .graphicsLayer {
+                        val audioPump = if (isCenter && isPlaying) 1f + audio.bass * 0.014f + audio.beat * 0.022f else 1f
                         translationX = tx
-                        scaleX = finalScale
-                        scaleY = finalScale
+                        scaleX = finalScale * audioPump
+                        scaleY = finalScale * audioPump
                         rotationY = rotY
                         rotationZ = if (cdMode && isCenter) cdAngle else 0f
                         this.alpha = alpha
