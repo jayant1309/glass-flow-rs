@@ -44,6 +44,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -506,6 +507,15 @@ fun LibraryScreen(
                             onValueChange = { inputText = it },
                             placeholder = { Text(if (showCreate) "Playlist name" else "Paste Spotify playlist URL") },
                             singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = palette.textPrimary,
+                                unfocusedTextColor = palette.textPrimary,
+                                focusedPlaceholderColor = palette.textSecondary,
+                                unfocusedPlaceholderColor = palette.textSecondary,
+                                focusedBorderColor = accent,
+                                unfocusedBorderColor = palette.border,
+                                cursorColor = accent,
+                            ),
                             modifier = Modifier.weight(1f),
                         )
                         Box(
@@ -699,6 +709,15 @@ fun SearchScreen(
             placeholder = { Text("Artists, albums, songs, and more") },
             singleLine = true,
             shape = CircleShape,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary,
+                focusedPlaceholderColor = palette.textSecondary,
+                unfocusedPlaceholderColor = palette.textSecondary,
+                focusedBorderColor = accent,
+                unfocusedBorderColor = palette.border,
+                cursorColor = accent,
+            ),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(16.dp))
@@ -736,12 +755,13 @@ fun SearchScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = contentBottomPad),
             ) {
-                if (!res?.artists.isNullOrEmpty()) {
+                val uniqueArtists = res?.artists.orEmpty().distinctBy { it.name.trim().lowercase() }
+                if (uniqueArtists.isNotEmpty()) {
                     item {
                         SectionHeader("Artists", palette)
                         Spacer(Modifier.height(8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(res!!.artists) { ar ->
+                            items(uniqueArtists) { ar ->
                                 ArtistAvatarCard(
                                     artist = ar,
                                     palette = palette,

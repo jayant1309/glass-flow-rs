@@ -31,6 +31,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -206,6 +207,15 @@ fun DevicesBottomSheet(
                     onValueChange = { hostInput = it },
                     placeholder = { Text("192.168.1.10:17420") },
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedPlaceholderColor = palette.textSecondary,
+                        unfocusedPlaceholderColor = palette.textSecondary,
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = palette.border,
+                        cursorColor = accent,
+                    ),
                     modifier = Modifier.weight(1f),
                 )
                 OutlinedTextField(
@@ -213,6 +223,15 @@ fun DevicesBottomSheet(
                     onValueChange = { pinInput = it.filter(Char::isDigit).take(4) },
                     placeholder = { Text("PIN") },
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedPlaceholderColor = palette.textSecondary,
+                        unfocusedPlaceholderColor = palette.textSecondary,
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = palette.border,
+                        cursorColor = accent,
+                    ),
                     modifier = Modifier.width(84.dp),
                 )
                 Box(

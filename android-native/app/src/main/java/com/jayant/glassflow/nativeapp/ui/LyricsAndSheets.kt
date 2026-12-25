@@ -45,6 +45,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -433,6 +434,15 @@ fun AddToPlaylistSheet(
                     onValueChange = { newName = it },
                     placeholder = { Text("New playlist name") },
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedPlaceholderColor = palette.textSecondary,
+                        unfocusedPlaceholderColor = palette.textSecondary,
+                        focusedBorderColor = accent,
+                        unfocusedBorderColor = palette.border,
+                        cursorColor = accent,
+                    ),
                     modifier = Modifier.weight(1f),
                 )
                 Box(
@@ -615,6 +625,15 @@ fun SettingsBottomSheet(
                         onValueChange = { clientIdInput = it },
                         placeholder = { Text("Spotify Client ID (32-char hex)") },
                         singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedPlaceholderColor = palette.textSecondary,
+                            unfocusedPlaceholderColor = palette.textSecondary,
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = palette.border,
+                            cursorColor = accent,
+                        ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Button(
