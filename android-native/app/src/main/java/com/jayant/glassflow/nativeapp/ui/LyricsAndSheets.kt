@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -397,12 +399,19 @@ fun AddToPlaylistSheet(
     onCreateAndAdd: (String) -> Unit,
 ) {
     var newName by remember { mutableStateOf("") }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = palette.surfaceStrong,
         contentColor = palette.textPrimary,
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp),
+        ) {
             Text("Add to Playlist", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -464,12 +473,19 @@ fun SettingsBottomSheet(
     onCheckUpdate: () -> Unit,
     onInstallUpdate: (UpdateInfo) -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = palette.surfaceStrong,
         contentColor = palette.textPrimary,
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp),
+        ) {
             Text("Settings", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = palette.textPrimary)
             Spacer(Modifier.height(14.dp))
             Text("Theme", color = palette.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)

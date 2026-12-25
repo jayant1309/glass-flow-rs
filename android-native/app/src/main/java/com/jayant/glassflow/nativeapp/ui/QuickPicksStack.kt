@@ -285,9 +285,9 @@ fun QuickPicksStack(
                     val tiltDir = if (idx % 2 == 0) 1f else -1f
                     val rotationDeg = tiltDir * 2.3f * absRel.coerceAtMost(1f) + (rel.coerceIn(-1f, 1f) * 1.1f)
                     val cardAlpha = when {
-                        absRel <= 1f -> 1f - absRel * 0.14f
-                        absRel <= 2f -> 0.86f - (absRel - 1f) * 0.28f
-                        else -> (0.58f - (absRel - 2f) * 1.6f).coerceAtLeast(0f)
+                        absRel <= 1.35f -> 1f
+                        absRel <= 2.05f -> 1f - (absRel - 1.35f) * 0.45f
+                        else -> (0.68f - (absRel - 2.05f) * 2.1f).coerceAtLeast(0f)
                     }
                     val z = 10f - absRel * 2f
 
