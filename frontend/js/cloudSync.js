@@ -5,6 +5,8 @@
 
 const SETTINGS_KEY = "glass_settings_v1";
 const PLAYLISTS_KEY = "glass_playlists_v1";
+const SPOTIFY_PLAYLISTS_KEY = "glass_spotify_playlists_v1";
+const PLAYER_STATE_KEY = "glass_player_v2";
 const TASTE_KEY = "glass_taste_v1";
 const CLOUD_TS_KEY = "glass_cloud_updated_at_ms";
 
@@ -29,6 +31,7 @@ function buildLocalPayload(getQuality) {
   const taste = readJson(TASTE_KEY, {});
   const settings = readJson(SETTINGS_KEY, {});
   const playlists = readJson(PLAYLISTS_KEY, []);
+  const spotifyPlaylists = readJson(SPOTIFY_PLAYLISTS_KEY, []);
   const tracksMap = taste && typeof taste.tracks === "object" ? taste.tracks : {};
   const likedTracks = Object.values(tracksMap)
     .filter((t) => t && t.liked)
@@ -59,6 +62,7 @@ function buildLocalPayload(getQuality) {
     likedTracks,
     recentTracks,
     customPlaylists: Array.isArray(playlists) ? playlists : [],
+    spotifyPlaylists: Array.isArray(spotifyPlaylists) ? spotifyPlaylists : [],
     tasteArtists,
     themeId: settings.theme || null,
     quality: getQuality ? getQuality() : null,
@@ -90,6 +94,16 @@ function applyMergedPayload(merged, hooks) {
 
   if (Array.isArray(merged.customPlaylists)) {
     writeJson(PLAYLISTS_KEY, merged.customPlaylists);
+  }
+  if (Array.isArray(merged.spotifyPlaylists) && merged.spotifyPlaylists.length > 0) {
+    writeJson(SPOTIFY_PLAYLISTS_KEY, merged.spotifyPlaylists);
+    const ps = readJson(PLAYER_STATE_KEY, {});
+    const existingIds = Array.isArray(ps.savedPlaylists) ? ps.savedPlaylists : [];
+    const mergedIds = Array.from(
+      new Set([...existingIds, ...merged.spotifyPlaylists.map((p) => p && p.id).filter(Boolean)])
+    );
+    ps.savedPlaylists = mergedIds;
+    writeJson(PLAYER_STATE_KEY, ps);
   }
 
   const settings = readJson(SETTINGS_KEY, {});

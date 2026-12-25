@@ -2205,6 +2205,24 @@ async function loadHomeFeed(silent = false) {
     const data = await fetchPersonalizedHome(payload, token, homeAbort.signal);
     if (reqSeq !== homeRequestSeq) return;
     state.homeData = data;
+    try {
+      const spList = [...(data.savedPlaylists || []), ...(data.playlists || [])]
+        .filter((p) => p && p.id)
+        .filter((p, idx, arr) => arr.findIndex((x) => x.id === p.id) === idx);
+      if (spList.length > 0) {
+        localStorage.setItem("glass_spotify_playlists_v1", JSON.stringify(spList));
+        let added = false;
+        for (const p of spList) {
+          if (!state.savedPlaylists.includes(p.id)) {
+            state.savedPlaylists.push(p.id);
+            added = true;
+          }
+        }
+        if (added) saveState();
+      }
+    } catch {
+      // Ignore storage errors
+    }
 
     if (data.authError) {
       disconnectSpotify();

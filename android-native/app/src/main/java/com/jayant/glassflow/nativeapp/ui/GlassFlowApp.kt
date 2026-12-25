@@ -246,15 +246,23 @@ fun GlassFlowApp(
                             weight = 1.2,
                         )
                     }
-                homeData = GlassApi.recommendHome(
+                val loadedHome = GlassApi.recommendHome(
                     RecommendHomeRequest(
                         artistSeeds = artistWeights.entries.take(8).map { TasteArtistSeed(it.key, it.value) },
                         trackSeeds = trackSeeds,
                         recentKeys = storeState.recentTracks.take(20).map { it.stableKey },
                         likedKeys = storeState.likedTracks.take(40).map { it.stableKey },
+                        savedPlaylists = storeState.savedSpotifyPlaylistIds,
                         refreshSeed = refreshSeed,
                     )
                 )
+                homeData = loadedHome
+                val fetchedSp = (loadedHome.savedPlaylists + loadedHome.playlists)
+                    .filter { it.id.isNotBlank() && it.source.lowercase().contains("spotify") }
+                    .distinctBy { it.id }
+                if (fetchedSp.isNotEmpty()) {
+                    store.saveSpotifyPlaylists(fetchedSp)
+                }
             } catch (_: Throwable) {
                 // Retry silently
             }
@@ -761,7 +769,9 @@ fun GlassFlowApp(
                         offlineTracks = storeState.offlineTracks,
                         offlineSizeMb = String.format("%.1f MB saved offline", offlineBytes / (1024f * 1024f)),
                         playlists = storeState.customPlaylists,
-                        spotifyPlaylists = (homeData?.savedPlaylists.orEmpty() + homeData?.playlists.orEmpty()).distinctBy { it.id },
+                        spotifyPlaylists = (homeData?.savedPlaylists.orEmpty() + homeData?.playlists.orEmpty() + storeState.spotifyPlaylists)
+                            .filter { it.id.isNotBlank() }
+                            .distinctBy { it.id },
                         palette = palette,
                         accent = accent,
                         activeTrackKey = displayedPlayback.activeTrack?.stableKey,

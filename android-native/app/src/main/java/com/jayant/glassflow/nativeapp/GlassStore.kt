@@ -46,6 +46,7 @@ class GlassStore(context: Context) {
             likedTracks = s.likedTracks,
             recentTracks = s.recentTracks,
             customPlaylists = s.customPlaylists,
+            spotifyPlaylists = s.spotifyPlaylists,
             tasteArtists = s.tasteArtists,
             themeId = s.themeId,
             quality = s.quality,
@@ -67,6 +68,8 @@ class GlassStore(context: Context) {
                 likedTracks = merged.likedTracks,
                 recentTracks = merged.recentTracks,
                 customPlaylists = merged.customPlaylists,
+                spotifyPlaylists = merged.spotifyPlaylists.ifEmpty { cur.spotifyPlaylists },
+                savedSpotifyPlaylistIds = (cur.savedSpotifyPlaylistIds + merged.spotifyPlaylists.mapNotNull { it.id.takeIf(String::isNotBlank) }).distinct(),
                 tasteArtists = merged.tasteArtists,
                 themeId = merged.themeId?.takeIf { it.isNotBlank() } ?: cur.themeId,
                 quality = merged.quality?.takeIf { it.isNotBlank() } ?: cur.quality,
@@ -179,6 +182,21 @@ class GlassStore(context: Context) {
             spotifyExpiresAtMs = expiresAtMs,
         )
     )
+
+    suspend fun saveSpotifyPlaylists(items: List<PlaylistSummary>) {
+        val deduped = items.filter { it.id.isNotBlank() }.distinctBy { it.id }
+        if (deduped.isEmpty()) return
+        val cur = _state.value
+        val curIds = cur.spotifyPlaylists.map { it.id to it.cover }
+        val nextIds = deduped.map { it.id to it.cover }
+        if (curIds == nextIds && cur.spotifyPlaylists.size == deduped.size) return
+        persist(
+            cur.copy(
+                spotifyPlaylists = deduped,
+                savedSpotifyPlaylistIds = (cur.savedSpotifyPlaylistIds + deduped.map { it.id }).distinct(),
+            ),
+        )
+    }
 
     suspend fun clearSpotifyAuth() = persist(
         _state.value.copy(

@@ -157,6 +157,8 @@ pub struct SyncLibraryPayload {
     #[serde(default)]
     pub custom_playlists: Vec<Value>,
     #[serde(default)]
+    pub spotify_playlists: Vec<Value>,
+    #[serde(default)]
     pub taste_artists: Vec<String>,
     #[serde(default)]
     pub theme_id: Option<String>,
@@ -957,6 +959,7 @@ pub fn merge_library_states(local: SyncLibraryPayload, remote: SyncLibraryPayloa
         liked_tracks: union_tracks(primary.liked_tracks, secondary.liked_tracks, 2000),
         recent_tracks: union_tracks(primary.recent_tracks, secondary.recent_tracks, 40),
         custom_playlists: merge_playlists(primary.custom_playlists, secondary.custom_playlists),
+        spotify_playlists: merge_playlists(primary.spotify_playlists, secondary.spotify_playlists),
         taste_artists,
         theme_id: primary.theme_id.or(secondary.theme_id),
         quality: primary.quality.or(secondary.quality),
@@ -977,6 +980,7 @@ mod tests {
             liked_tracks: vec![json!({"id": "a", "title": "A", "artist": "X"})],
             recent_tracks: vec![json!({"id": "a", "title": "A", "artist": "X"})],
             custom_playlists: vec![json!({"id": "p1", "name": "Mix", "tracks": [{"id": "a"}]})],
+            spotify_playlists: vec![json!({"id": "sp1", "name": "Chill", "cover": ""})],
             taste_artists: vec!["Weeknd".to_string()],
             theme_id: Some("ocean".to_string()),
             quality: Some("high".to_string()),
@@ -993,6 +997,10 @@ mod tests {
                 json!({"id": "p1", "name": "Mix", "tracks": [{"id": "a"}, {"id": "b"}]}),
                 json!({"id": "p2", "name": "Gym", "tracks": [{"id": "c"}]}),
             ],
+            spotify_playlists: vec![
+                json!({"id": "sp1", "name": "Chill", "cover": "https://img/1.jpg"}),
+                json!({"id": "sp2", "name": "Focus", "cover": "https://img/2.jpg"}),
+            ],
             taste_artists: vec!["weeknd".to_string(), "SZA".to_string()],
             theme_id: Some("black".to_string()),
             quality: Some("std".to_string()),
@@ -1006,6 +1014,8 @@ mod tests {
         assert_eq!(merged.liked_tracks.len(), 2);
         assert_eq!(merged.recent_tracks.len(), 2);
         assert_eq!(merged.custom_playlists.len(), 2);
+        assert_eq!(merged.spotify_playlists.len(), 2);
+        assert_eq!(merged.spotify_playlists[0]["cover"].as_str(), Some("https://img/1.jpg"));
         assert_eq!(merged.taste_artists.len(), 2);
         let p1_tracks = merged.custom_playlists[0]["tracks"].as_array().unwrap();
         assert_eq!(p1_tracks.len(), 2);
