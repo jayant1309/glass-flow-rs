@@ -176,4 +176,18 @@ object GlassApi {
                 json.decodeFromString<ConnectPlaybackSnapshot>(resp.body?.string().orEmpty())
             }
         }
+
+    suspend fun connectSendPeerAction(ip: String, port: Int, action: String) =
+        withContext(Dispatchers.IO) {
+            try {
+                val payload = json.encodeToString(ConnectRemoteCommand(action = action))
+                val req = Request.Builder()
+                    .url("http://$ip:$port/api/connect/command")
+                    .post(payload.toRequestBody(jsonMedia))
+                    .build()
+                client.newCall(req).execute().close()
+            } catch (_: Throwable) {
+                // Best-effort pause/control on source peer
+            }
+        }
 }

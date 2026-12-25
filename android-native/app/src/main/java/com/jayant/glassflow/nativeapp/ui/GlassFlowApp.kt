@@ -339,8 +339,18 @@ fun GlassFlowApp(
                         "playPlaylist" -> cmd.tracks?.takeIf { it.isNotEmpty() }?.let { list ->
                             player.playQueue(list, cmd.startIndex ?: 0)
                         }
-                        "setShuffle" -> player.toggleShuffle()
-                        "setRepeat" -> player.cycleRepeat()
+                        "setShuffle" -> {
+                            val explicit = cmd.shuffle
+                            if (explicit != null) player.setShuffle(explicit) else player.toggleShuffle()
+                        }
+                        "setRepeat" -> {
+                            when (cmd.repeat?.lowercase()) {
+                                "off" -> player.setRepeat(com.jayant.glassflow.nativeapp.RepeatMode.OFF)
+                                "all" -> player.setRepeat(com.jayant.glassflow.nativeapp.RepeatMode.ALL)
+                                "one" -> player.setRepeat(com.jayant.glassflow.nativeapp.RepeatMode.ONE)
+                                else -> player.cycleRepeat()
+                            }
+                        }
                         "setQuality" -> cmd.quality?.let { qStr ->
                             com.jayant.glassflow.nativeapp.AudioQuality.entries
                                 .firstOrNull { it.apiValue == qStr.lowercase() }
@@ -880,6 +890,7 @@ fun GlassFlowApp(
                             if (snap.queue.isEmpty()) {
                                 connectStatus = "${peer.name} has nothing queued yet"
                             } else {
+                                GlassApi.connectSendPeerAction(peer.ip, peer.port, "pause")
                                 player.applyRemoteSnapshot(snap)
                                 playerExpanded = true
                                 devicesOpen = false

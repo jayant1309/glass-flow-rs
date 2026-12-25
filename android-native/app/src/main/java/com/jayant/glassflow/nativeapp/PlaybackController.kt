@@ -368,6 +368,10 @@ class PlaybackController(
         _state.value = _state.value.copy(shuffle = !_state.value.shuffle)
     }
 
+    fun setShuffle(enabled: Boolean) {
+        _state.value = _state.value.copy(shuffle = enabled)
+    }
+
     fun cycleRepeat() {
         val next = when (_state.value.repeat) {
             RepeatMode.OFF -> RepeatMode.ALL
@@ -375,6 +379,10 @@ class PlaybackController(
             RepeatMode.ONE -> RepeatMode.OFF
         }
         _state.value = _state.value.copy(repeat = next)
+    }
+
+    fun setRepeat(mode: RepeatMode) {
+        _state.value = _state.value.copy(repeat = mode)
     }
 
     fun setQuality(quality: AudioQuality) {
