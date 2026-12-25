@@ -113,3 +113,9 @@ create policy "Users can delete own connect commands"
   on public.connect_commands
   for delete
   using (auth.uid() = user_id);
+
+-- Explicit grants for the authenticated role (required on newer Supabase projects; RLS still enforces auth.uid() = user_id)
+grant select, insert, update, delete on public.user_library to authenticated;
+grant select, insert, update, delete on public.connect_devices to authenticated;
+grant select, insert, delete on public.connect_commands to authenticated;
+grant usage, select on sequence public.connect_commands_id_seq to authenticated;
