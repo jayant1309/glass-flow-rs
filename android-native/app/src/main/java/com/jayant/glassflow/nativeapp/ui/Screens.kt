@@ -115,43 +115,43 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = contentBottomPad, start = 14.dp, end = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = contentBottomPad, start = 14.dp, end = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Home", color = palette.textPrimary, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
-                PillButton(label = "Tune Taste", icon = Icons.Rounded.Tune, palette = palette, onClick = { tunerOpen = !tunerOpen })
-                Spacer(Modifier.width(8.dp))
-                PillButton(label = "Refresh", icon = Icons.Rounded.Refresh, palette = palette, onClick = onRefresh)
-            }
-        }
-
-        item {
-            AnimatedVisibility(visible = tunerOpen, enter = fadeIn(), exit = fadeOut()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(palette.surfaceStrong)
-                        .border(1.dp, palette.border, RoundedCornerShape(22.dp))
-                        .padding(14.dp),
-                ) {
-                    Text("Tune Your Recommendations", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                    Text("Tap artists you love for better mixes.", color = palette.textSecondary, fontSize = 12.5.sp)
-                    Spacer(Modifier.height(10.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SEED_ARTISTS.forEach { name ->
-                            val selected = tasteArtists.any { it.equals(name, ignoreCase = true) }
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (selected) accent else palette.surface)
-                                    .border(1.dp, if (selected) accent else palette.border, CircleShape)
-                                    .clickable { onToggleTasteArtist(name) }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
-                            ) {
-                                Text(name, color = if (selected) contrastOn(accent) else palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Column {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Home", color = palette.textPrimary, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                    PillButton(label = "Tune Taste", icon = Icons.Rounded.Tune, palette = palette, onClick = { tunerOpen = !tunerOpen })
+                    Spacer(Modifier.width(8.dp))
+                    PillButton(label = "Refresh", icon = Icons.Rounded.Refresh, palette = palette, onClick = onRefresh)
+                }
+                AnimatedVisibility(visible = tunerOpen, enter = fadeIn(), exit = fadeOut()) {
+                    Column(
+                        modifier = Modifier
+                            .padding(top = 12.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(palette.surfaceStrong)
+                            .border(1.dp, palette.border, RoundedCornerShape(22.dp))
+                            .padding(14.dp),
+                    ) {
+                        Text("Tune Your Recommendations", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Tap artists you love for better mixes.", color = palette.textSecondary, fontSize = 12.5.sp)
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SEED_ARTISTS.forEach { name ->
+                                val selected = tasteArtists.any { it.equals(name, ignoreCase = true) }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selected) accent else palette.surface)
+                                        .border(1.dp, if (selected) accent else palette.border, CircleShape)
+                                        .clickable { onToggleTasteArtist(name) }
+                                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                                ) {
+                                    Text(name, color = if (selected) contrastOn(accent) else palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                }
                             }
                         }
                     }

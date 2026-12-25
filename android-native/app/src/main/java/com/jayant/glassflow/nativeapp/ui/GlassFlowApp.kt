@@ -79,6 +79,7 @@ import com.jayant.glassflow.nativeapp.PlaybackController
 import com.jayant.glassflow.nativeapp.PlaylistDetail
 import com.jayant.glassflow.nativeapp.RecommendHomeRequest
 import com.jayant.glassflow.nativeapp.TasteArtistSeed
+import com.jayant.glassflow.nativeapp.TasteTrackSeed
 import com.jayant.glassflow.nativeapp.UpdateInfo
 import com.jayant.glassflow.nativeapp.theme.contrastOn
 import com.jayant.glassflow.nativeapp.theme.rememberArtworkAccent
@@ -140,9 +141,50 @@ fun GlassFlowApp(
         scope.launch {
             homeLoading = true
             try {
+                // Derive artist + track seeds from Liked & Recently Played so Home
+                // always builds Because You Listened, Top Picks, and Made For You even
+                // before the user manually opens Tune Taste.
+                val artistWeights = linkedMapOf<String, Double>()
+                storeState.tasteArtists.forEach { name ->
+                    val clean = name.trim()
+                    if (clean.isNotEmpty()) artistWeights[clean] = 2.0
+                }
+                if (artistWeights.size < 4) {
+                    storeState.likedTracks.take(16).forEach { tr ->
+                        val primary = tr.artist.split(",", "&", "feat.", "ft.").firstOrNull()?.trim().orEmpty()
+                        if (primary.isNotEmpty()) {
+                            artistWeights[primary] = maxOf(artistWeights[primary] ?: 0.0, 1.4)
+                        }
+                    }
+                    storeState.recentTracks.take(16).forEach { tr ->
+                        val primary = tr.artist.split(",", "&", "feat.", "ft.").firstOrNull()?.trim().orEmpty()
+                        if (primary.isNotEmpty()) {
+                            artistWeights[primary] = maxOf(artistWeights[primary] ?: 0.0, 1.1)
+                        }
+                    }
+                }
+                // Cold-start fallback when user has zero taste seeds and zero listening history
+                if (artistWeights.isEmpty()) {
+                    listOf("Billie Eilish", "The Weeknd", "Arctic Monkeys", "Tame Impala").forEach {
+                        artistWeights[it] = 0.8
+                    }
+                }
+                val trackSeeds = (storeState.likedTracks.take(12) + storeState.recentTracks.take(12))
+                    .distinctBy { it.stableKey }
+                    .take(16)
+                    .map { tr ->
+                        TasteTrackSeed(
+                            id = tr.id,
+                            title = tr.title,
+                            artist = tr.artist,
+                            duration = tr.duration,
+                            weight = 1.2,
+                        )
+                    }
                 homeData = GlassApi.recommendHome(
                     RecommendHomeRequest(
-                        artistSeeds = storeState.tasteArtists.map { TasteArtistSeed(it) },
+                        artistSeeds = artistWeights.entries.take(8).map { TasteArtistSeed(it.key, it.value) },
+                        trackSeeds = trackSeeds,
                         recentKeys = storeState.recentTracks.take(20).map { it.stableKey },
                         likedKeys = storeState.likedTracks.take(40).map { it.stableKey },
                         refreshSeed = refreshSeed,
