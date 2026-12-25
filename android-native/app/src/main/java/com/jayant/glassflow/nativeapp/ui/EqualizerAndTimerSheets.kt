@@ -86,6 +86,9 @@ fun EqualizerBottomSheet(
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = contrastOn(accent),
                         checkedTrackColor = accent,
+                        uncheckedThumbColor = palette.textSecondary,
+                        uncheckedTrackColor = palette.bgElevated,
+                        uncheckedBorderColor = palette.border,
                     ),
                 )
             }
@@ -145,9 +148,9 @@ fun EqualizerBottomSheet(
                                 thumbColor = if (eqEnabled) accent else palette.textSecondary,
                                 activeTrackColor = accent,
                                 inactiveTrackColor = palette.border,
-                                disabledThumbColor = palette.textSecondary.copy(alpha = 0.3f),
+                                disabledThumbColor = palette.textSecondary.copy(alpha = 0.45f),
                                 disabledActiveTrackColor = palette.border,
-                                disabledInactiveTrackColor = palette.border.copy(alpha = 0.5f),
+                                disabledInactiveTrackColor = palette.border.copy(alpha = palette.border.alpha * 0.5f),
                             ),
                             modifier = Modifier.weight(1f).height(32.dp),
                         )
