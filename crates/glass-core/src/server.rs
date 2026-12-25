@@ -2145,6 +2145,7 @@ async fn static_handler(uri: Uri) -> Response {
             StatusCode::OK,
             [
                 (header::CONTENT_TYPE, mime.as_ref()),
+                (header::CACHE_CONTROL, "no-store"),
                 (HeaderName::from_static("x-content-type-options"), "nosniff"),
                 (HeaderName::from_static("referrer-policy"), "no-referrer"),
             ],

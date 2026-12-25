@@ -53,16 +53,77 @@ function emptyProfile() {
 
 let profile = loadProfile();
 
+function normalizeStoredTasteTrack(fallbackKey, raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const title = String(raw.title || "").trim();
+  const artist = String(raw.artist || "").trim();
+  const key =
+    typeof raw.key === "string" && raw.key.trim()
+      ? raw.key.trim()
+      : title
+        ? normKey(title, artist)
+        : String(fallbackKey || "").trim();
+  if (!key) return null;
+  return {
+    ...raw,
+    key,
+    title,
+    artist,
+    id: raw.id || null,
+    duration: Number.isFinite(Number(raw.duration)) ? Math.round(Number(raw.duration)) : 0,
+    score: Number.isFinite(Number(raw.score)) ? Number(raw.score) : 0,
+    plays: Number.isFinite(Number(raw.plays)) ? Number(raw.plays) : 0,
+    completions: Number.isFinite(Number(raw.completions)) ? Number(raw.completions) : 0,
+    skips: Number.isFinite(Number(raw.skips)) ? Number(raw.skips) : 0,
+    liked: Boolean(raw.liked),
+    disliked: Boolean(raw.disliked),
+    lastPlayedMs: Number.isFinite(Number(raw.lastPlayedMs)) ? Number(raw.lastPlayedMs) : 0,
+  };
+}
+
+function normalizeStoredRecentPlay(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const title = String(raw.title || "").trim();
+  const artist = String(raw.artist || "").trim();
+  const key =
+    typeof raw.key === "string" && raw.key.trim()
+      ? raw.key.trim()
+      : title
+        ? normKey(title, artist)
+        : "";
+  if (!key && !title) return null;
+  return {
+    ...raw,
+    key,
+    title,
+    artist,
+    id: raw.id || null,
+    duration: Number.isFinite(Number(raw.duration)) ? Math.round(Number(raw.duration)) : 0,
+    plays: Number.isFinite(Number(raw.plays)) ? Number(raw.plays) : 1,
+    ts: Number.isFinite(Number(raw.ts)) ? Number(raw.ts) : 0,
+  };
+}
+
 function loadProfile() {
   try {
     const raw = localStorage.getItem(TASTE_STORAGE_KEY);
     if (!raw) return emptyProfile();
     const parsed = JSON.parse(raw);
     const dp = parsed.dayparts && typeof parsed.dayparts === "object" ? parsed.dayparts : {};
+    const tracks = {};
+    if (parsed.tracks && typeof parsed.tracks === "object") {
+      for (const [k, v] of Object.entries(parsed.tracks)) {
+        const clean = normalizeStoredTasteTrack(k, v);
+        if (clean) tracks[clean.key] = clean;
+      }
+    }
+    const recentPlays = Array.isArray(parsed.recentPlays)
+      ? parsed.recentPlays.map(normalizeStoredRecentPlay).filter(Boolean)
+      : [];
     return {
       artists: parsed.artists && typeof parsed.artists === "object" ? parsed.artists : {},
-      tracks: parsed.tracks && typeof parsed.tracks === "object" ? parsed.tracks : {},
-      recentPlays: Array.isArray(parsed.recentPlays) ? parsed.recentPlays : [],
+      tracks,
+      recentPlays,
       starterSeeds: Array.isArray(parsed.starterSeeds) ? parsed.starterSeeds : [],
       dayparts: {
         morning: dp.morning && typeof dp.morning === "object" ? dp.morning : {},
@@ -479,40 +540,53 @@ function collectTasteSeeds(nowMs) {
 
   const dislikedArtists = [];
   for (const [key, rec] of Object.entries(profile.artists)) {
-    const decayed = rec.score * decayFactor(rec.lastPlayedMs, nowMs);
+    if (!rec || typeof rec !== "object") continue;
+    const score = Number.isFinite(Number(rec.score)) ? Number(rec.score) : 0;
+    const decayed = score * decayFactor(rec.lastPlayedMs, nowMs);
     if (decayed < -1.5 || (rec.dislikes >= 2 && rec.likes === 0)) {
-      dislikedArtists.push(rec.name);
+      if (rec.name) dislikedArtists.push(String(rec.name));
       artistMap.delete(key);
       continue;
     }
-    if (decayed > 0.4) {
+    if (decayed > 0.4 && rec.name) {
       const prev = artistMap.get(key);
       artistMap.set(key, {
-        name: rec.name,
+        name: String(rec.name),
         weight: (prev ? prev.weight : 0) + decayed,
       });
     }
   }
 
   const artistSeeds = Array.from(artistMap.values())
+    .filter((a) => a && typeof a.name === "string" && Number.isFinite(a.weight))
     .sort((a, b) => b.weight - a.weight)
     .slice(0, 10);
 
   const dislikedKeys = [];
   const positiveTracks = [];
   for (const tr of Object.values(profile.tracks)) {
+    if (!tr || typeof tr !== "object") continue;
+    const trKey =
+      typeof tr.key === "string" && tr.key.trim()
+        ? tr.key.trim()
+        : tr.title
+          ? normKey(tr.title, tr.artist)
+          : "";
+    if (!trKey) continue;
     if (tr.disliked || (tr.skips >= 2 && tr.completions === 0 && !tr.liked)) {
-      dislikedKeys.push(tr.key);
+      dislikedKeys.push(trKey);
       continue;
     }
-    const decayed = tr.score * decayFactor(tr.lastPlayedMs, nowMs);
+    const score = Number.isFinite(Number(tr.score)) ? Number(tr.score) : 0;
+    const decayed = score * decayFactor(tr.lastPlayedMs, nowMs);
     if (tr.liked || decayed >= 2.0) {
+      const weight = decayed + (tr.liked ? 5.0 : 0);
       positiveTracks.push({
         id: tr.id || null,
-        title: tr.title,
-        artist: tr.artist,
-        duration: tr.duration || 0,
-        weight: decayed + (tr.liked ? 5.0 : 0),
+        title: String(tr.title || ""),
+        artist: String(tr.artist || ""),
+        duration: Number.isFinite(Number(tr.duration)) ? Math.round(Number(tr.duration)) : 0,
+        weight: Number.isFinite(weight) ? weight : 1.0,
       });
     }
   }
@@ -601,11 +675,15 @@ function collectSoftBoostArtists(nowMs, dislikedSet) {
 export function buildHomeTastePayload(savedPlaylists = [], refreshSeed = 0) {
   const nowMs = Date.now();
   const { artistSeeds, trackSeeds, dislikedKeys, dislikedArtists } = collectTasteSeeds(nowMs);
-  const recentKeys = profile.recentPlays.slice(0, 40).map((r) => r.key);
+  const recentKeys = profile.recentPlays
+    .slice(0, 40)
+    .map((r) => (r && typeof r.key === "string" && r.key.trim() ? r.key.trim() : r?.title ? normKey(r.title, r.artist) : ""))
+    .filter(Boolean);
   const likedKeys = Object.values(profile.tracks)
-    .filter((t) => t && t.liked && t.key)
-    .slice(0, 260)
-    .map((t) => t.key);
+    .filter((t) => t && t.liked)
+    .map((t) => (typeof t.key === "string" && t.key.trim() ? t.key.trim() : t.title ? normKey(t.title, t.artist) : ""))
+    .filter(Boolean)
+    .slice(0, 260);
   const dislikedArtistSet = new Set(dislikedArtists.map((a) => normArtist(a)));
   const boostArtists = collectSoftBoostArtists(nowMs, dislikedArtistSet);
   const cooldownKeys = Object.entries(profile.shownCooldown)

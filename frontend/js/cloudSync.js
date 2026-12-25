@@ -72,6 +72,24 @@ function buildLocalPayload(getQuality) {
   };
 }
 
+function normTrackKey(title, artist) {
+  const stripped = String(title || "")
+    .replace(/[\(\[\{][^\)\]\}]*[\)\]\}]/g, " ")
+    .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const firstArtist =
+    String(artist || "").split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*/i)[0] || "";
+  const na = firstArtist
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `${stripped}|${na}`;
+}
+
 function applyMergedPayload(merged, hooks) {
   if (!merged || typeof merged !== "object") return;
   const taste = readJson(TASTE_KEY, { artists: {}, tracks: {}, recentPlays: [], starterSeeds: [] });
@@ -79,13 +97,37 @@ function applyMergedPayload(merged, hooks) {
   if (Array.isArray(merged.likedTracks)) {
     for (const tr of merged.likedTracks) {
       if (!tr || !tr.title) continue;
-      const key = `${String(tr.title).trim().toLowerCase()}::${String(tr.artist || "").trim().toLowerCase()}`;
+      const key = normTrackKey(tr.title, tr.artist);
+      if (!key || key === "|") continue;
       const existing = taste.tracks[key] || {};
-      taste.tracks[key] = { ...existing, ...tr, liked: true, lastPlayedMs: existing.lastPlayedMs || Date.now() };
+      taste.tracks[key] = {
+        ...existing,
+        ...tr,
+        key,
+        id: tr.id || existing.id || null,
+        duration: Number.isFinite(Number(tr.duration)) ? Math.round(Number(tr.duration)) : (existing.duration || 0),
+        score: Number.isFinite(Number(existing.score)) ? Number(existing.score) : 0,
+        plays: Number.isFinite(Number(existing.plays)) ? Number(existing.plays) : 0,
+        completions: Number.isFinite(Number(existing.completions)) ? Number(existing.completions) : 0,
+        skips: Number.isFinite(Number(existing.skips)) ? Number(existing.skips) : 0,
+        disliked: Boolean(existing.disliked),
+        liked: true,
+        lastPlayedMs: existing.lastPlayedMs || Date.now(),
+      };
     }
   }
   if (Array.isArray(merged.recentTracks) && merged.recentTracks.length > 0) {
-    taste.recentPlays = merged.recentTracks.slice(0, 40);
+    taste.recentPlays = merged.recentTracks
+      .slice(0, 40)
+      .filter((tr) => tr && tr.title)
+      .map((tr) => ({
+        ...tr,
+        key: normTrackKey(tr.title, tr.artist),
+        id: tr.id || null,
+        duration: Number.isFinite(Number(tr.duration)) ? Math.round(Number(tr.duration)) : 0,
+        plays: Number.isFinite(Number(tr.plays)) ? Number(tr.plays) : 1,
+        ts: Number.isFinite(Number(tr.ts)) ? Number(tr.ts) : Date.now(),
+      }));
   }
   if (Array.isArray(merged.tasteArtists)) {
     taste.starterSeeds = Array.from(new Set([...(taste.starterSeeds || []), ...merged.tasteArtists]));
