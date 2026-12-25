@@ -3,6 +3,7 @@ use crate::cloud_sync::{
     CloudAuthRequest, CloudConfigRequest, CloudSyncRequest, CloudSyncService,
 };
 use crate::connect::{is_private_lan_ip, ConnectEvent, ConnectService};
+use crate::jiosaavn::{parse_saavn_id, JioSaavnService};
 use crate::lyrics::LyricsService;
 use crate::recommend::RecommendService;
 use crate::spotify::{extract_spotify_playlist_id, SpotifyService};
@@ -57,6 +58,7 @@ pub struct AppState {
     pub artwork_http: Client,
     pub spotify: SpotifyService,
     pub lyrics: LyricsService,
+    pub jiosaavn: JioSaavnService,
     pub youtube: YouTubeService,
     pub artwork: ArtworkService,
     pub recommend: RecommendService,
@@ -89,6 +91,7 @@ impl AppState {
             artwork_http,
             spotify: SpotifyService::new(),
             lyrics: LyricsService::new(),
+            jiosaavn: JioSaavnService::new(),
             youtube: YouTubeService::new(),
             artwork: ArtworkService::new(),
             recommend: RecommendService::new(),
@@ -421,17 +424,40 @@ async fn api_search(
             .into_response();
     }
     let limit = params.limit.unwrap_or(20).clamp(1, 30);
-    match state.youtube.search_tracks(&state.http, q, limit).await {
-        Ok(mut results) => {
-            // Upgrade any remaining 16:9 YouTube thumbnails to crisp 1:1 studio album art
-            state
-                .artwork
-                .hydrate_tracks(&state.http, &state.spotify, &mut results, 12)
-                .await;
-            Json(json!({ "results": results })).into_response()
+    let mut results = state
+        .jiosaavn
+        .search_songs(&state.http, q, limit)
+        .await
+        .unwrap_or_default();
+    if results.len() < 8 {
+        match state.youtube.search_tracks(&state.http, q, limit).await {
+            Ok(mut yt_results) => {
+                // Upgrade any remaining 16:9 YouTube thumbnails to crisp 1:1 studio album art
+                state
+                    .artwork
+                    .hydrate_tracks(&state.http, &state.spotify, &mut yt_results, 12)
+                    .await;
+                let mut seen: std::collections::HashSet<String> = results
+                    .iter()
+                    .map(|t| format!("{}|{}", t.title.to_lowercase(), t.artist.to_lowercase()))
+                    .collect();
+                for tr in yt_results {
+                    let key = format!("{}|{}", tr.title.to_lowercase(), tr.artist.to_lowercase());
+                    if seen.insert(key) {
+                        results.push(tr);
+                        if results.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(msg) if results.is_empty() => {
+                return (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response();
+            }
+            Err(_) => {}
         }
-        Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
     }
+    Json(json!({ "results": results })).into_response()
 }
 
 async fn api_search_all(
@@ -451,6 +477,7 @@ async fn api_search_all(
         .recommend
         .search_catalog(
             &state.http,
+            &state.jiosaavn,
             &state.youtube,
             &state.artwork,
             &state.spotify,
@@ -472,6 +499,7 @@ const ARTWORK_ALLOWED_HOSTS: &[&str] = &[
     "dzcdn.net",
     "spotifycdn.com",
     "scdn.co",
+    "saavncdn.com",
     "ytimg.com",
     "googleusercontent.com",
     "ggpht.com",
@@ -680,6 +708,13 @@ async fn api_resolve(
         )
             .into_response();
     }
+    if let Ok(res) = state
+        .jiosaavn
+        .resolve_match(&state.http, &params.title, &params.artist, params.duration)
+        .await
+    {
+        return Json(res).into_response();
+    }
     match state
         .youtube
         .resolve_youtube_match(&state.http, &params.title, &params.artist, params.duration)
@@ -727,6 +762,33 @@ async fn api_prepare(
         .refresh
         .as_deref()
         .is_some_and(|s| matches!(s, "1" | "true" | "yes"));
+    if let Some(raw_id) = parse_saavn_id(&params.id) {
+        return match state
+            .jiosaavn
+            .prepare_track(&state.http, raw_id, quality, force_refresh)
+            .await
+        {
+            Ok(res) => Json(res).into_response(),
+            Err(msg) => (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response(),
+        };
+    }
+    if params.id.trim().is_empty() && !params.title.trim().is_empty() {
+        if let Ok(resolved) = state
+            .jiosaavn
+            .resolve_match(&state.http, &params.title, &params.artist, params.duration)
+            .await
+        {
+            if let Some(raw_id) = parse_saavn_id(&resolved.video_id) {
+                if let Ok(res) = state
+                    .jiosaavn
+                    .prepare_track(&state.http, raw_id, quality, force_refresh)
+                    .await
+                {
+                    return Json(res).into_response();
+                }
+            }
+        }
+    }
     match state
         .youtube
         .prepare_track(
@@ -848,10 +910,16 @@ async fn api_stream(
     req_headers: HeaderMap,
     Query(params): Query<StreamParams>,
 ) -> Response {
-    let video_id = match validate_video_id(&params.id) {
-        Ok(id) => id.to_string(),
-        Err(msg) => {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response()
+    let saavn_raw_id = parse_saavn_id(&params.id).map(ToString::to_string);
+    let is_saavn = saavn_raw_id.is_some();
+    let video_id = if let Some(ref raw_id) = saavn_raw_id {
+        raw_id.clone()
+    } else {
+        match validate_video_id(&params.id) {
+            Ok(id) => id.to_string(),
+            Err(msg) => {
+                return (StatusCode::BAD_REQUEST, Json(json!({ "detail": msg }))).into_response()
+            }
         }
     };
     let quality = normalize_quality(params.quality.as_deref());
@@ -860,7 +928,11 @@ async fn api_stream(
         .as_deref()
         .is_some_and(|s| matches!(s, "1" | "true" | "yes"));
     if force_initial_refresh {
-        state.youtube.invalidate_stream_cache(&video_id, quality).await;
+        if is_saavn {
+            state.jiosaavn.invalidate_stream_cache(&video_id, quality).await;
+        } else {
+            state.youtube.invalidate_stream_cache(&video_id, quality).await;
+        }
     }
     let range_header = req_headers
         .get(header::RANGE)
@@ -871,7 +943,12 @@ async fn api_stream(
 
     // Fast path: Instant serving from In-RAM AudioHeadCache (<5ms skips!)
     if !force_initial_refresh {
-        if let Some(head) = state.youtube.get_cached_head(&video_id, quality).await {
+        let cached_head = if is_saavn {
+            state.jiosaavn.get_cached_head(&video_id, quality).await
+        } else {
+            state.youtube.get_cached_head(&video_id, quality).await
+        };
+        if let Some(head) = cached_head {
         let head_len = head.bytes.len() as u64;
         if let Some(total) = head.total_length {
             let (start, req_end_opt) = parsed_range.unwrap_or((0, None));
@@ -950,11 +1027,18 @@ async fn api_stream(
                 let tail_stream = stream::once(async move {
                     for attempt in 0..2 {
                         let force_refresh = attempt > 0;
-                        let info = match state_cl
-                            .youtube
-                            .resolve_audio_stream(&state_cl.http, &vid_cl, &q_str, force_refresh)
-                            .await
-                        {
+                        let resolved = if is_saavn {
+                            state_cl
+                                .jiosaavn
+                                .resolve_audio_stream(&state_cl.http, &vid_cl, &q_str, force_refresh)
+                                .await
+                        } else {
+                            state_cl
+                                .youtube
+                                .resolve_audio_stream(&state_cl.http, &vid_cl, &q_str, force_refresh)
+                                .await
+                        };
+                        let info = match resolved {
                             Ok(i) => i,
                             Err(e) => {
                                 return stream::once(std::future::ready(Err(std::io::Error::other(e))))
@@ -988,7 +1072,11 @@ async fn api_stream(
                             Ok(resp) => {
                                 let code = resp.status().as_u16();
                                 if (code == 403 || code == 410) && attempt == 0 {
-                                    state_cl.youtube.invalidate_stream_cache(&vid_cl, &q_str).await;
+                                    if is_saavn {
+                                        state_cl.jiosaavn.invalidate_stream_cache(&vid_cl, &q_str).await;
+                                    } else {
+                                        state_cl.youtube.invalidate_stream_cache(&vid_cl, &q_str).await;
+                                    }
                                     continue;
                                 }
                                 return stream::once(std::future::ready(Err(std::io::Error::other(
@@ -998,7 +1086,11 @@ async fn api_stream(
                             }
                             Err(e) => {
                                 if attempt == 0 {
-                                    state_cl.youtube.invalidate_stream_cache(&vid_cl, &q_str).await;
+                                    if is_saavn {
+                                        state_cl.jiosaavn.invalidate_stream_cache(&vid_cl, &q_str).await;
+                                    } else {
+                                        state_cl.youtube.invalidate_stream_cache(&vid_cl, &q_str).await;
+                                    }
                                     continue;
                                 }
                                 return stream::once(std::future::ready(Err(std::io::Error::other(e))))
@@ -1026,11 +1118,18 @@ async fn api_stream(
 
     for attempt in 0..2 {
         let force_refresh = force_initial_refresh || attempt > 0;
-        let stream_info = match state
-            .youtube
-            .resolve_audio_stream(&state.http, &video_id, quality, force_refresh)
-            .await
-        {
+        let resolved = if is_saavn {
+            state
+                .jiosaavn
+                .resolve_audio_stream(&state.http, &video_id, quality, force_refresh)
+                .await
+        } else {
+            state
+                .youtube
+                .resolve_audio_stream(&state.http, &video_id, quality, force_refresh)
+                .await
+        };
+        let stream_info = match resolved {
             Ok(info) => info,
             Err(msg) => {
                 return (StatusCode::BAD_GATEWAY, Json(json!({ "detail": msg }))).into_response();
@@ -1059,10 +1158,17 @@ async fn api_stream(
             Ok(r) => r,
             Err(e) => {
                 if attempt == 0 {
-                    state
-                        .youtube
-                        .invalidate_stream_cache(&video_id, quality)
-                        .await;
+                    if is_saavn {
+                        state
+                            .jiosaavn
+                            .invalidate_stream_cache(&video_id, quality)
+                            .await;
+                    } else {
+                        state
+                            .youtube
+                            .invalidate_stream_cache(&video_id, quality)
+                            .await;
+                    }
                     continue;
                 }
                 return (
@@ -1075,10 +1181,17 @@ async fn api_stream(
 
         let status_u16 = upstream.status().as_u16();
         if (status_u16 == 403 || status_u16 == 410) && attempt == 0 {
-            state
-                .youtube
-                .invalidate_stream_cache(&video_id, quality)
-                .await;
+            if is_saavn {
+                state
+                    .jiosaavn
+                    .invalidate_stream_cache(&video_id, quality)
+                    .await;
+            } else {
+                state
+                    .youtube
+                    .invalidate_stream_cache(&video_id, quality)
+                    .await;
+            }
             continue;
         }
 
@@ -1152,7 +1265,7 @@ async fn api_stream(
 
     // Fix YouTube fragmented MP4 (ftypdash/mvex) 2x duration bug on macOS AVFoundation:
     // patch mvhd/tkhd/mdhd durations to 0 in-place with zero change to Content-Length.
-    if is_mp4 && req_start == 0 {
+    if !is_saavn && is_mp4 && req_start == 0 {
         if let Some(patched_moov) = state.youtube.get_patched_moov(&video_id, quality).await {
             let s = overlay_prefix_stream(upstream.bytes_stream(), 0, patched_moov);
             return (status, out_headers, Body::from_stream(s)).into_response();
@@ -1207,7 +1320,7 @@ async fn api_stream(
         let tail_stream = upstream_stream.map(|res| res.map_err(std::io::Error::other));
         return (status, out_headers, Body::from_stream(head_stream.chain(tail_stream)))
             .into_response();
-    } else if is_mp4 && req_start > 0 && req_start < 16384 {
+    } else if !is_saavn && is_mp4 && req_start > 0 && req_start < 16384 {
         if let Some(patched_moov) = state
             .youtube
             .fetch_and_cache_patched_moov(&state.http, &stream_info)
@@ -2083,6 +2196,7 @@ mod tests {
             artwork_http: Client::new(),
             spotify: SpotifyService::new(),
             lyrics: LyricsService::new(),
+            jiosaavn: JioSaavnService::new(),
             youtube: YouTubeService::new(),
             artwork: ArtworkService::new(),
             recommend: RecommendService::new(),

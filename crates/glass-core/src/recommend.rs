@@ -6,6 +6,7 @@ use crate::types::{
     PersonalizedHomeResponse, PlaylistDetail, RecommendHomeRequest, SmartRadioRequest,
     TasteArtistSeed, TasteTrackSeed, Track, UnifiedSearchResponse,
 };
+use crate::jiosaavn::JioSaavnService;
 use crate::youtube::{parse_duration_text, validate_video_id, YouTubeService};
 use futures_util::future::join_all;
 use lru::LruCache;
@@ -1436,6 +1437,7 @@ impl RecommendService {
     pub async fn search_catalog(
         &self,
         client: &Client,
+        jiosaavn: &JioSaavnService,
         youtube: &YouTubeService,
         artwork: &ArtworkService,
         spotify: &SpotifyService,
@@ -1446,17 +1448,36 @@ impl RecommendService {
         let track_limit = limit.clamp(1, 24);
 
         let tracks_fut = async {
-            let mut tracks = youtube
-                .search_tracks(client, q, track_limit)
+            let mut tracks = jiosaavn
+                .search_songs(client, q, track_limit)
                 .await
                 .unwrap_or_default();
+            if tracks.len() < 8 {
+                if let Ok(mut yt_tracks) = youtube.search_tracks(client, q, track_limit).await {
+                    let mut seen: HashSet<String> = tracks
+                        .iter()
+                        .map(|t| normalize_track_key(&t.title, &t.artist))
+                        .collect();
+                    let need = track_limit.saturating_sub(tracks.len());
+                    let mut added = Vec::new();
+                    for tr in yt_tracks.drain(..) {
+                        if seen.insert(normalize_track_key(&tr.title, &tr.artist)) {
+                            added.push(tr);
+                            if added.len() >= need {
+                                break;
+                            }
+                        }
+                    }
+                    if !added.is_empty() {
+                        artwork.hydrate_tracks(client, spotify, &mut added, 12).await;
+                        tracks.extend(added);
+                    }
+                }
+            }
             if !tracks.is_empty() {
-                artwork
-                    .hydrate_tracks(client, spotify, &mut tracks, 12)
-                    .await;
                 return tracks;
             }
-            // Fallback to Deezer tracks when YouTube search returns empty
+            // Fallback to Deezer tracks when both JioSaavn and YouTube return empty
             let _permit = self.deezer_sem.acquire().await.ok();
             let resp = client
                 .get("https://api.deezer.com/search/track")

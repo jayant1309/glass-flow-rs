@@ -77,6 +77,7 @@ pub fn is_square_studio_art(url: &str) -> bool {
         || l.contains("cdn-images.dzcdn.net")
         || l.contains("e-cdns-images.dzcdn.net")
         || l.contains("i.scdn.co")
+        || l.contains("saavncdn.com")
         || l.contains("lh3.googleusercontent.com")
         || l.contains("googleusercontent.com")
 }

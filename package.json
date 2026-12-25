@@ -1,7 +1,7 @@
 {
   "name": "glass-flow-desktop",
   "private": true,
-  "version": "0.1.12",
+  "version": "0.1.13",
   "scripts": {
     "tauri": "tauri",
     "build:mac": "tauri build --bundles app && if [ -f src-tauri/binaries/yt-dlp-macos ]; then cp -p src-tauri/binaries/yt-dlp-macos \"target/release/bundle/macos/Glass Flow.app/Contents/MacOS/yt-dlp\" && chmod +x \"target/release/bundle/macos/Glass Flow.app/Contents/MacOS/yt-dlp\" && codesign --force --sign - \"target/release/bundle/macos/Glass Flow.app/Contents/MacOS/yt-dlp\"; fi && codesign --force --deep --sign - \"target/release/bundle/macos/Glass Flow.app\" && codesign --verify --deep --strict \"target/release/bundle/macos/Glass Flow.app\""
