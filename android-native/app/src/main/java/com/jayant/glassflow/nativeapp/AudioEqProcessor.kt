@@ -63,6 +63,10 @@ class AudioEqProcessor : BaseAudioProcessor() {
     private val a1 = DoubleArray(10)
     private val a2 = DoubleArray(10)
 
+    // Precomputed active band indices (avoids boxed List<Int> allocations on the audio thread)
+    private val activeBandIdx = IntArray(10)
+    private var activeBandCount = 0
+
     // Delay states: [band][channel]
     private var x1 = Array(10) { DoubleArray(8) }
     private var x2 = Array(10) { DoubleArray(8) }
@@ -97,9 +101,13 @@ class AudioEqProcessor : BaseAudioProcessor() {
         val gains = AudioEqBus.gainsDb
         val q = 1.41
         var maxBoost = 0f
+        var count = 0
         for (i in 0 until 10) {
             val g = gains.getOrElse(i) { 0f }
             if (g > maxBoost) maxBoost = g
+            if (kotlin.math.abs(g) > 0.05f) {
+                activeBandIdx[count++] = i
+            }
             val fc = AudioEqBus.FREQS[i].toDouble().coerceAtMost(sampleRateHz * 0.45)
             val a = 10.0.pow(g / 40.0)
             val w0 = 2.0 * PI * fc / sampleRateHz
@@ -119,6 +127,7 @@ class AudioEqProcessor : BaseAudioProcessor() {
             a1[i] = na1 / na0
             a2[i] = na2 / na0
         }
+        activeBandCount = count
         // Soft preamp headroom so +5dB boosts never digitally clip
         preamp = if (maxBoost > 0.5f) 10.0.pow((-maxBoost * 0.65) / 20.0) else 1.0
     }
@@ -136,9 +145,8 @@ class AudioEqProcessor : BaseAudioProcessor() {
 
         refreshCoeffsIfNeeded()
         val chs = channelCount
-        val gains = AudioEqBus.gainsDb
-        val activeBands = (0 until 10).filter { kotlin.math.abs(gains.getOrElse(it) { 0f }) > 0.05f }
-        if (activeBands.isEmpty()) {
+        val count = activeBandCount
+        if (count == 0) {
             out.put(inputBuffer)
             out.flip()
             return
@@ -153,7 +161,8 @@ class AudioEqProcessor : BaseAudioProcessor() {
             for (f in 0 until frames) {
                 for (c in 0 until chs) {
                     var s = src.float.toDouble() * preamp
-                    for (b in activeBands) {
+                    for (k in 0 until count) {
+                        val b = activeBandIdx[k]
                         val y = b0[b] * s + b1[b] * x1[b][c] + b2[b] * x2[b][c] - a1[b] * y1[b][c] - a2[b] * y2[b][c]
                         x2[b][c] = x1[b][c]
                         x1[b][c] = s
@@ -170,7 +179,8 @@ class AudioEqProcessor : BaseAudioProcessor() {
             for (f in 0 until frames) {
                 for (c in 0 until chs) {
                     var s = (src.short.toDouble() / 32768.0) * preamp
-                    for (b in activeBands) {
+                    for (k in 0 until count) {
+                        val b = activeBandIdx[k]
                         val y = b0[b] * s + b1[b] * x1[b][c] + b2[b] * x2[b][c] - a1[b] * y1[b][c] - a2[b] * y2[b][c]
                         x2[b][c] = x1[b][c]
                         x1[b][c] = s

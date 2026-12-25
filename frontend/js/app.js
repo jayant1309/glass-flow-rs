@@ -5118,6 +5118,23 @@ async function init() {
     setQuality: (q) => setQuality(q),
     showToast: (msg) => showToast(msg),
   });
+  window.addEventListener("glass:cloud-synced", (ev) => {
+    const merged = ev.detail;
+    if (!merged || !Array.isArray(merged.spotifyPlaylists) || merged.spotifyPlaylists.length === 0) {
+      return;
+    }
+    let added = false;
+    for (const p of merged.spotifyPlaylists) {
+      if (p && p.id && !state.savedPlaylists.includes(p.id)) {
+        state.savedPlaylists.push(p.id);
+        added = true;
+      }
+    }
+    if (added) {
+      saveState();
+      loadHomeFeed(true);
+    }
+  });
 
   initTvAndMobileNav(platform, {
     onPrev: () => runMediaKeyAction("prev", () => playPrev({ fromKeyboard: true })),

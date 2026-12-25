@@ -179,8 +179,10 @@ class PlaybackController(
                     if (pos != _state.value.positionMs || dur != _state.value.durationMs) {
                         _state.value = _state.value.copy(positionMs = pos, durationMs = dur)
                     }
+                    delay(if (mc.isPlaying) 65L else 400L)
+                } else {
+                    delay(300L)
                 }
-                delay(65L)
             }
         }
     }

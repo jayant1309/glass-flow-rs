@@ -201,6 +201,11 @@ export function initCloudSync({ getQuality, setQuality, showToast }) {
         body: JSON.stringify({ localState: buildLocalPayload(getQuality) }),
       });
       applyMergedPayload(res.state, { setQuality });
+      try {
+        window.dispatchEvent(new CustomEvent("glass:cloud-synced", { detail: res.state }));
+      } catch {
+        /* ignore */
+      }
       render({ ...current, lastSyncMs: res.lastSyncMs });
       if (!silent && showToast) showToast("Cloud library synced");
     } catch (err) {

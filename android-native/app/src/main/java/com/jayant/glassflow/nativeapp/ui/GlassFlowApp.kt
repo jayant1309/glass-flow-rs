@@ -523,12 +523,28 @@ fun GlassFlowApp(
         }
     }
 
-    // Glass Connect: publish local playback state to LAN peers every 2s
+    // Glass Connect: publish local playback state immediately on changes, slow heartbeat when paused
     LaunchedEffect(serverReady) {
         if (!serverReady) return@LaunchedEffect
+        var lastKey = ""
+        var lastPlaying = false
+        var lastPosSec = -1.0
+        var lastSentMs = 0L
         while (true) {
-            GlassApi.connectPostState(player.buildConnectSnapshot())
-            delay(2000L)
+            val snap = player.buildConnectSnapshot()
+            val key = snap.queue.getOrNull(snap.activeIndex)?.stableKey.orEmpty()
+            val now = System.currentTimeMillis()
+            val jumped = kotlin.math.abs(snap.currentTime - lastPosSec) > 1.8 && snap.isPlaying == lastPlaying
+            val changed = key != lastKey || snap.isPlaying != lastPlaying || jumped
+            val intervalMs = if (snap.isPlaying) 1600L else 10_000L
+            if (changed || now - lastSentMs >= intervalMs) {
+                GlassApi.connectPostState(snap)
+                lastKey = key
+                lastPlaying = snap.isPlaying
+                lastPosSec = snap.currentTime
+                lastSentMs = now
+            }
+            delay(450L)
         }
     }
 

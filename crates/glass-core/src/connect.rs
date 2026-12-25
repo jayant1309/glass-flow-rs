@@ -1322,6 +1322,7 @@ impl ConnectService {
             let mut dirty = true;
             let mut has_other_online = false;
             let mut active_rt_user: String = String::new();
+            let mut active_rt_token: String = String::new();
             let mut rt_task: Option<tokio::task::JoinHandle<()>> = None;
 
             loop {
@@ -1330,6 +1331,7 @@ impl ConnectService {
                         h.abort();
                     }
                     active_rt_user.clear();
+                    active_rt_token.clear();
                     self.realtime.clear().await;
                     self.set_account_hash(String::new()).await;
                     self.clear_cloud_peers().await;
@@ -1356,18 +1358,22 @@ impl ConnectService {
                     if self.current_account_hash().await != hash {
                         self.set_account_hash(hash).await;
                     }
-                    if active_rt_user != user_id || rt_task.as_ref().is_none_or(|h| h.is_finished()) {
+                    if active_rt_user != user_id
+                        || active_rt_token != access_token
+                        || rt_task.as_ref().is_none_or(|h| h.is_finished())
+                    {
                         if let Some(h) = rt_task.take() {
                             h.abort();
                         }
                         let channel_id = crate::cloud_sync::realtime_channel_for_user(&user_id);
                         let self_ev = self.clone();
                         let hub_cl = self.realtime.clone();
+                        let token_for_task = access_token.clone();
                         rt_task = Some(crate::realtime::spawn_realtime_session_runner(
                             hub_cl,
                             base_url,
                             anon_key,
-                            access_token,
+                            token_for_task,
                             channel_id,
                             move |ev| {
                                 let svc = self_ev.clone();
@@ -1393,6 +1399,7 @@ impl ConnectService {
                             },
                         ));
                         active_rt_user = user_id;
+                        active_rt_token = access_token;
                     }
                 }
 
